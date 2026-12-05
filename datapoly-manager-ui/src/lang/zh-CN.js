@@ -472,6 +472,8 @@ export default {
     appName: '应用名称',
     description: '描述',
     appAccount: '应用账号',
+    authType: '认证算法',
+    authTypeRequired: '请选择认证算法',
     expireDuration: '过期时间',
     isExpired: '是否过期',
     expired: '已过期',

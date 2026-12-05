@@ -3,6 +3,7 @@
 package com.cs.manager.controller;
 
 import com.cs.common.consts.Constants;
+import com.cs.common.auth.ClientAuthTypeInfo;
 import com.cs.common.consts.PermissionAction;
 import com.cs.common.consts.PermissionModule;
 import com.cs.manager.security.RequireAdmin;
@@ -48,6 +49,13 @@ public class AppClientController {
     @PostMapping(value = "/list", produces = MediaType.APPLICATION_JSON_VALUE)
     public PageResult<AppClientDetailResponse> searchList(@RequestBody AppClientSearchRequest request) {
         return appClientService.searchList(request);
+    }
+
+    @Operation(summary = "查询可用的认证算法")
+    @RequirePermission(module = PermissionModule.APP_CLIENT, action = PermissionAction.R)
+    @GetMapping(value = "/auth-types", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity<List<ClientAuthTypeInfo>> authTypes() {
+        return ResultEntity.success(appClientService.authTypes());
     }
 
     @Operation(summary = "查询应用密钥")

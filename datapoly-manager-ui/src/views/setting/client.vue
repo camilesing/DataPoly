@@ -51,6 +51,10 @@
                          :label="$t('setting.appAccount')"
                          show-overflow-tooltip
                          min-width="12%"></el-table-column>
+        <el-table-column prop="authTypeName"
+                         :label="$t('setting.authType')"
+                         show-overflow-tooltip
+                         min-width="12%"></el-table-column>
         <el-table-column prop="expireDuration"
                          :label="$t('setting.expireDuration')"
                          :formatter="stringFormatExpireDuration"
@@ -151,6 +155,21 @@
                         style="width:85%">
             <el-input v-model="createform.appKey"
                       auto-complete="off"></el-input>
+          </el-form-item>
+          <el-form-item :label="$t('setting.authType')"
+                        label-width="120px"
+                        prop="authType"
+                        style="width:85%">
+            <el-select v-model="createform.authType">
+              <el-option v-for="item in authTypes"
+                         :key="item.type"
+                         :label="item.name"
+                         :value="item.type">
+                <span>{{ item.name }}</span>
+                <span v-if="item.description"
+                      style="float:right;color:#8492a6;font-size:12px;margin-left:12px">{{ item.description }}</span>
+              </el-option>
+            </el-select>
           </el-form-item>
           <el-form-item :label="$t('setting.expireDuration')"
                         label-width="120px"
@@ -261,10 +280,12 @@ export default {
       showAuthDialog: false,
       ShowSecretDialog: false,
       clientSecret: '',
+      authTypes: [{ type: 'token', name: 'Token', description: '', defaultType: true }],
       createform: {
         name: "",
         description: "",
         appKey: "",
+        authType: "token",
         expireTime: "",
         tokenAlive: "",
       },
@@ -281,6 +302,13 @@ export default {
             required: true,
             message: this.$t('setting.accountRequired'),
             trigger: "blur"
+          }
+        ],
+        authType: [
+          {
+            required: true,
+            message: this.$t('setting.authTypeRequired'),
+            trigger: "change"
           }
         ],
         expireTime: [
@@ -325,6 +353,19 @@ export default {
           alert(this.$t('setting.loadFailed') + res.data.message);
         }
       });
+    },
+    loadAuthTypes: function () {
+      this.$http.get("/datapoly/manager/api/v1/client/auth-types")
+        .then(res => {
+          if (0 === res.data.code && Array.isArray(res.data.data) && res.data.data.length > 0) {
+            this.authTypes = res.data.data;
+          }
+        }).catch(() => {
+      })
+    },
+    defaultAuthType: function () {
+      const selected = this.authTypes.find(item => item.defaultType) || this.authTypes[0];
+      return selected ? selected.type : 'token';
     },
     loadAllGroups: function () {
       this.$http({
@@ -394,7 +435,7 @@ export default {
     },
     addClient: function () {
       this.createFormVisible = true;
-      this.createform = {};
+      this.createform = { authType: this.defaultAuthType() };
     },
     handleCreate: function () {
       this.$refs['createform'].validate(valid => {
@@ -409,6 +450,7 @@ export default {
               name: this.createform.name,
               description: this.createform.description,
               appKey: this.createform.appKey,
+              authType: this.createform.authType,
               expireTime: this.createform.expireTime,
               tokenAlive: this.createform.tokenAlive,
             })
@@ -416,7 +458,7 @@ export default {
             if (0 === res.data.code) {
               this.createFormVisible = false;
               this.$message(this.$t('setting.addSuccess'));
-              this.createform = {};
+              this.createform = { authType: this.defaultAuthType() };
               this.loadData();
             } else {
               alert(this.$t('setting.addFailed') + res.data.message);
@@ -487,6 +529,7 @@ export default {
   },
   created () {
     this.loadData();
+    this.loadAuthTypes();
     this.loadAllGroups();
   }
 };

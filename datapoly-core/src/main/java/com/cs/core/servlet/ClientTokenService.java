@@ -3,6 +3,7 @@
 package com.cs.core.servlet;
 
 import com.cs.cache.CacheFactory;
+import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.AccessToken;
 import com.cs.common.enums.*;
@@ -74,6 +75,11 @@ public class ClientTokenService {
     public AccessToken generateToken(String clientId, String clientSecret) {
         AppClientEntity appClient = appClientDao.getByAppKey(clientId);
         if (null == appClient) {
+            throw new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.id.invalid");
+        }
+        // /token/generate belongs to the built-in bearer-token scheme only; a client configured for
+        // another algorithm must use that algorithm's own credential exchange.
+        if (!ClientAuthenticator.DEFAULT_TYPE.equals(ClientAuthenticator.normalizeType(appClient.getAuthType()))) {
             throw new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.id.invalid");
         }
         if (!isEqualsConstantTime(appClient.getAppSecret(), clientSecret)) {

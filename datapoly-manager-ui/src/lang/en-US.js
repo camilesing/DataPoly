@@ -472,6 +472,8 @@ export default {
     appName: 'App Name',
     description: 'Desc',
     appAccount: 'Account',
+    authType: 'Authentication Algorithm',
+    authTypeRequired: 'Select an authentication algorithm',
     expireDuration: 'Expire Duration',
     isExpired: 'Expired',
     expired: 'Expired',

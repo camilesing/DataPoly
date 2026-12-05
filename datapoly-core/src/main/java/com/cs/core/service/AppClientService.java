@@ -5,16 +5,20 @@ package com.cs.core.service;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.date.DateUtil;
 import com.cs.cache.CacheFactory;
+import com.cs.common.auth.ClientAuthTypeInfo;
+import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.*;
 import com.cs.common.enums.*;
 import com.cs.common.exception.*;
 import com.cs.common.util.TokenUtils;
+import com.cs.core.auth.ClientAuthenticators;
 import com.cs.core.dto.*;
 import com.cs.persistence.dao.AppClientDao;
 import com.cs.persistence.entity.AppClientEntity;
 import com.cs.persistence.util.PageUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
@@ -29,6 +33,8 @@ public class AppClientService {
     private AppClientDao appClientDao;
     @Resource
     private CacheFactory cacheFactory;
+    @Autowired(required = false)
+    private ClientAuthenticators clientAuthenticators = ClientAuthenticators.empty();
 
     public void create(AppClientSaveRequest request) {
         if (null != appClientDao.getByAppKey(request.getAppKey())) {
@@ -37,9 +43,17 @@ public class AppClientService {
         if (appClientDao.getByName(request.getName()).size() > 0) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Duplicate Name :" + request.getName());
         }
+        String authType = ClientAuthenticator.normalizeType(request.getAuthType());
+        boolean registered = clientAuthenticators.availableTypes().stream()
+                .anyMatch(type -> authType.equals(type.getType()));
+        if (!registered) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "client.auth.type.unknown", authType);
+        }
 
         AppClientEntity appClientEntity = new AppClientEntity();
         BeanUtil.copyProperties(request, appClientEntity);
+        appClientEntity.setAuthType(authType);
         appClientEntity.setAppSecret(TokenUtils.generateValue());
         appClientEntity.setExpireDuration(request.getExpireTime().getDuration());
         if (DurationTimeEnum.TIME_VALUE.equals(request.getExpireTime().getDuration())) {
@@ -73,6 +87,8 @@ public class AppClientService {
             return list.stream().map(appClientEntity -> {
                 AppClientDetailResponse response = new AppClientDetailResponse();
                 BeanUtil.copyProperties(appClientEntity, response);
+                response.setAuthType(ClientAuthenticator.normalizeType(appClientEntity.getAuthType()));
+                response.setAuthTypeName(clientAuthenticators.displayName(response.getAuthType()));
                 ExpireTimeEnum expireTime = ExpireTimeEnum
                         .from(appClientEntity.getExpireDuration(), appClientEntity.getExpireAt());
                 Boolean isExpired = (System.currentTimeMillis() / 1000) > response.getExpireAt();
@@ -108,6 +124,11 @@ public class AppClientService {
         return appClientDao.getGroupAuth(id).stream()
                 .map(item -> new EntityIdNameResponse(item.getId(), item.getName()))
                 .collect(Collectors.toList());
+    }
+
+    /** Selectable authentication algorithms: built-in token first, then registered extensions. */
+    public List<ClientAuthTypeInfo> authTypes() {
+        return clientAuthenticators.availableTypes();
     }
 
 }

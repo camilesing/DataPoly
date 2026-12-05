@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.9.0-client-auth-type
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_9_0__client-auth-type.sql
