@@ -207,6 +207,56 @@ Semantics and boundaries:
   belong to the host trust domain (same model as DataTaskSink) — do not forward results
   to untrusted destinations.
 
+## Application-client authentication algorithms
+
+An application client (management page `/#/setting/client`) selects its authentication
+algorithm through `DATAPOLY_APP_CLIENT.auth_type`. The built-in `token` scheme (exchange
+`appKey`/`appSecret` at `/token/generate` for a bearer token) is the default and is reserved
+for the host implementation; other values are registered by extensions and appear in the
+algorithm dropdown when a client is created. Existing clients are backfilled with `token`
+and keep their current behavior.
+
+An extension implements `com.cs.common.auth.ClientAuthenticator` (datapoly-common):
+
+```java
+public class HmacSha256Authenticator implements ClientAuthenticator {
+    public String type() { return "hmac-sha256"; }          // stored value, at most 64 chars
+    public String displayName() { return "HMAC-SHA256"; }   // dropdown label
+    public boolean requiresRequestBody() { return true; }   // when the body is signed
+    public boolean supports(ClientAuthenticationContext ctx) {
+        // credential shape only (e.g. X-App-Key/X-Signature/X-Timestamp present);
+        // must be cheap and must not read the body
+    }
+    public String authenticate(ClientAuthenticationContext ctx) {
+        // ctx.request() (replay-safe body), ctx.apiPath(), ctx.body(), ctx.client(appKey)
+        // throw UnAuthorizedException on failure
+    }
+}
+```
+
+Registration, either way:
+
+1. `META-INF/services/com.cs.common.auth.ClientAuthenticator` (recommended, no Spring coupling);
+2. a Spring bean (Boot auto-configuration inside the extension jar, or a host-scanned `@Bean`),
+   ordered by `@Order`.
+
+Semantics and boundaries:
+
+- an unrecognized credential shape, two providers claiming the same request, a missing
+  implementation for a stored `auth_type`, or a mismatch between the configured algorithm and
+  the credentials actually used all answer 401 (fail-closed);
+- the `token` type is reserved and cannot be overridden; non-`token` clients cannot call
+  `/token/generate`;
+- extension jars go through `lib-extra/` into `lib/common/` and are loaded by both the manager
+  (configuration/validation) and the executor (enforcement); the gateway forwards custom
+  request headers, so no gateway change is needed;
+- with `requiresRequestBody() == true` the framework buffers and replays the body bounded by
+  `datapoly.auth.max-body-bytes` (1 MiB by default) and answers 400 when exceeded;
+  `ClientAccount` exposes `appSecret` to implementations (required for signature verification);
+  implementations must not log or forward it;
+- a client row is cached locally for 10s (`datapoly.executor.metadata-cache.*`), so deletions
+  and edits become visible on the same window as API deployments and auth groups.
+
 ## MCP services (data tools + entity CRUD for agents)
 
 The manager hosts **two independent MCP servers**, both authenticated through the

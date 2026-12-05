@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.controller;
 
+import com.cs.common.auth.ClientAuthTypeInfo;
 import com.cs.common.dto.PageResult;
 import com.cs.common.dto.ResultEntity;
 import com.cs.core.datatask.DataTaskTestSupport;
@@ -76,6 +77,18 @@ public class AppClientControllerTest {
     }
 
     @Test
+    public void authTypesReturnsServiceValue() {
+        ClientAuthTypeInfo info = ClientAuthTypeInfo.builder()
+                .type("token").name("Token").defaultType(true).build();
+        service.authTypesResult = Collections.singletonList(info);
+
+        ResultEntity<List<ClientAuthTypeInfo>> result = controller.authTypes();
+
+        assertEquals(Integer.valueOf(0), result.getCode());
+        assertSame(info, result.getData().get(0));
+    }
+
+    @Test
     public void getGroupAuthDelegatesId() {
         EntityIdNameResponse row = new EntityIdNameResponse();
         service.groupAuthResult = Collections.singletonList(row);
@@ -88,6 +101,7 @@ public class AppClientControllerTest {
         PageResult<AppClientDetailResponse> searchListResult = new PageResult<>();
         String secretResult;
         List<EntityIdNameResponse> groupAuthResult = Collections.emptyList();
+        List<ClientAuthTypeInfo> authTypesResult = Collections.emptyList();
 
         AppClientSaveRequest createRequest;
         Long deletedId;
@@ -127,6 +141,11 @@ public class AppClientControllerTest {
         public List<EntityIdNameResponse> getGroupAuth(Long id) {
             groupAuthId = id;
             return groupAuthResult;
+        }
+
+        @Override
+        public List<ClientAuthTypeInfo> authTypes() {
+            return authTypesResult;
         }
     }
 }

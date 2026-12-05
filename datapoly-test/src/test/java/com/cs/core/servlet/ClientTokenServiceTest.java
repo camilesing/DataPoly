@@ -244,6 +244,21 @@ public class ClientTokenServiceTest {
     }
 
     @Test
+    public void clientConfiguredForAnotherAlgorithmCannotExchangeForAToken() {
+        AppClientEntity entity = entity("app-hmac", DurationTimeEnum.FOR_EVER);
+        entity.setAuthType("hmac-sha256");
+        appClientDao.byAppKey.put("app-hmac", entity);
+
+        try {
+            service.generateToken("app-hmac", "sec-app-hmac");
+            Assert.fail("a non-token client must not obtain a bearer token");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, e.getCode());
+        }
+        Assert.assertTrue("no token may be issued or cached", cacheMap.isEmpty());
+    }
+
+    @Test
     public void wrongSecretIsRejected() {
         appClientDao.byAppKey.put("app-sec", entity("app-sec", DurationTimeEnum.FOR_EVER));
         try {

@@ -4,12 +4,16 @@ package com.cs.core.servlet;
 
 import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.thread.ExecutorBuilder;
+import com.cs.common.auth.ClientAccount;
+import com.cs.common.auth.ClientAuthenticationContext;
+import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.consts.Constants;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.exception.*;
 import com.cs.common.service.FlowControlLease;
 import com.cs.common.service.FlowControlManger;
 import com.cs.common.util.*;
+import com.cs.core.auth.ClientAuthenticators;
 import com.cs.core.exec.*;
 import com.cs.core.exec.logger.RequestParamLogger;
 import com.cs.core.executor.UnifyAlarmOpsService;
@@ -21,6 +25,7 @@ import com.cs.persistence.mapper.AccessRecordMapper;
 import com.google.common.base.Charsets;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 
@@ -53,9 +58,17 @@ public class AuthenticationFilter implements Filter {
     @Resource
     private ClientTokenService clientTokenService;
     @Resource
+    private ClientAuthenticators clientAuthenticators;
+    @Resource
+    private ClientAccountLookup clientAccountLookup;
+    @Resource
     private AccessRecordMapper accessRecordMapper;
     @Resource
     private UnifyAlarmOpsService unifyAlarmOpsService;
+
+    /** Upper bound for a request body buffered for a signature-based authenticator. */
+    @Value("${datapoly.auth.max-body-bytes:1048576}")
+    private int maxAuthBodyBytes = 1048576;
 
     @Override
     public void doFilter(ServletRequest req, ServletResponse resp, FilterChain chain)
@@ -115,29 +128,40 @@ public class AuthenticationFilter implements Filter {
         HttpMethodEnum method = apiConfigEntity.getMethod();
 
         try {
+            HttpServletRequest effectiveRequest = request;
             if (!Boolean.TRUE.equals(apiConfigEntity.getOpen())) {
-                String tokenStr = TokenUtils.getRequestToken(request);
-                if (StringUtils.isBlank(tokenStr)) {
-                    throw new UnAuthorizedException("Need bearer token.");
+                ClientAuthenticationContext authContext = new ClientAuthenticationContextImpl(
+                        effectiveRequest, path, clientAccountLookup::findByAppKey);
+                ClientAuthenticator authenticator = clientAuthenticators.select(authContext);
+                if (null == authenticator) {
+                    throw new UnAuthorizedException("Need credentials.");
                 }
-                String appKey = clientTokenService.verifyTokenAndGetAppKey(tokenStr);
+                if (authenticator.requiresRequestBody()) {
+                    CachedBodyHttpServletRequest cachedRequest =
+                            new CachedBodyHttpServletRequest(effectiveRequest, maxAuthBodyBytes);
+                    effectiveRequest = cachedRequest;
+                    authContext = new ClientAuthenticationContextImpl(
+                            cachedRequest, path, clientAccountLookup::findByAppKey, cachedRequest);
+                }
+                String appKey = authenticate(authenticator, authContext);
+                ClientAccount account = authContext.client(appKey);
+                if (null == account
+                        || !ClientAuthenticator.normalizeType(account.getAuthType())
+                        .equals(ClientAuthenticator.normalizeType(authenticator.type()))) {
+                    log.warn("Client authentication type mismatch: appKey [{}], configured [{}], used [{}], path [{}]",
+                            appKey, null == account ? null : account.getAuthType(), authenticator.type(), path);
+                    throw new UnAuthorizedException("Invalid credentials.");
+                }
                 accessRecordEntity.setClientKey(appKey);
-                if (null == appKey) {
-                    log.error("Failed get app key from token [{}], maybe is invalid or expired. ",
-                            ParamMaskUtils.maskValue(tokenStr));
-                    throw new UnAuthorizedException("Invalid or Expired Token.");
-                } else {
-                    boolean verify = clientTokenService.verifyAuthGroup(appKey, apiConfigEntity.getGroupId());
-                    if (!verify) {
-                        log.error("Failed verify group from token [{}] , app key [{}].",
-                                ParamMaskUtils.maskValue(tokenStr), appKey);
-                        String message = String.format("/%s/%s[%s]", Constants.API_PATH_PREFIX, path, method.name());
-                        // NOTE the explicit Object[]: a bare String binds to the defaultMessage overload and {0} stays
-                        throw new UnPermissionException(I18nUtils.getMessage("auth.no.permission", new Object[]{message}));
-                    }
+                boolean verify = clientTokenService.verifyAuthGroup(appKey, apiConfigEntity.getGroupId());
+                if (!verify) {
+                    log.error("Failed verify group for appKey [{}], path [{}].", appKey, path);
+                    String message = String.format("/%s/%s[%s]", Constants.API_PATH_PREFIX, path, method.name());
+                    // NOTE the explicit Object[]: a bare String binds to the defaultMessage overload and {0} stays
+                    throw new UnPermissionException(I18nUtils.getMessage("auth.no.permission", new Object[]{message}));
                 }
             }
-            chain.doFilter(request, response);
+            chain.doFilter(effectiveRequest, response);
         } catch (UnAuthorizedException e) {
             accessRecordEntity.setException(e.getMessage());
             accessRecordEntity.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -172,6 +196,22 @@ public class AuthenticationFilter implements Filter {
             accessRecordEntity.setClientKey(fit(accessRecordEntity.getClientKey(), COLUMN_CLIENT_KEY));
             accessRecordEntity.setException(fit(accessRecordEntity.getException(), COLUMN_EXCEPTION));
             alarmExecutor.submit(() -> doRecord(apiConfigEntity, accessRecordEntity, httpStatus, accessTime));
+        }
+    }
+
+    private String authenticate(ClientAuthenticator authenticator, ClientAuthenticationContext context) {
+        try {
+            String appKey = authenticator.authenticate(context);
+            if (StringUtils.isBlank(appKey)) {
+                throw new UnAuthorizedException("Invalid credentials.");
+            }
+            return appKey;
+        } catch (UnAuthorizedException | CommonException e) {
+            throw e;
+        } catch (Throwable t) {
+            log.error("Client authenticator [{}] failed on path [{}]: {}",
+                    authenticator.type(), context.apiPath(), t.getMessage(), t);
+            throw new UnAuthorizedException("Authentication failed.");
         }
     }
 

@@ -2,12 +2,16 @@
 package com.cs.core.servlet;
 
 import cn.hutool.extra.spring.SpringUtil;
+import com.cs.common.auth.ClientAccount;
+import com.cs.common.auth.ClientAuthenticationContext;
+import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.service.FlowControlLease;
 import com.cs.common.service.FlowControlManger;
 import com.cs.common.util.I18nUtils;
+import com.cs.core.auth.ClientAuthenticators;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.exec.ExecutorMetadataCache;
 import com.cs.core.executor.UnifyAlarmOpsService;
@@ -25,15 +29,20 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.ByteArrayInputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -96,6 +105,60 @@ public class AuthenticationFilterTest {
         }
     }
 
+    /** Client row lookup without a database; the auth type is switchable per test. */
+    private static class StubClientAccountLookup extends ClientAccountLookup {
+        String authType = "token";
+
+        @Override
+        public ClientAccount findByAppKey(String appKey) {
+            if (null == appKey) {
+                return null;
+            }
+            return ClientAccount.builder()
+                    .id(1L)
+                    .name("client")
+                    .appKey(appKey)
+                    .appSecret("secret")
+                    .authType(authType)
+                    .build();
+        }
+    }
+
+    /** Extension authenticator used to prove the request-body replay path. */
+    private static class HeaderAuthenticator implements ClientAuthenticator {
+        private final String type;
+        private final String header;
+        private final String expected;
+        final List<byte[]> bodies = new CopyOnWriteArrayList<>();
+
+        private HeaderAuthenticator(String type, String header, String expected) {
+            this.type = type;
+            this.header = header;
+            this.expected = expected;
+        }
+
+        @Override
+        public String type() {
+            return type;
+        }
+
+        @Override
+        public boolean requiresRequestBody() {
+            return true;
+        }
+
+        @Override
+        public boolean supports(ClientAuthenticationContext context) {
+            return expected.equals(context.request().getHeader(header));
+        }
+
+        @Override
+        public String authenticate(ClientAuthenticationContext context) {
+            bodies.add(context.body());
+            return "custom-client";
+        }
+    }
+
     private static class StubAlarmService extends UnifyAlarmOpsService {
         final List<Map<String, String>> alarms = new CopyOnWriteArrayList<>();
 
@@ -110,6 +173,8 @@ public class AuthenticationFilterTest {
     private MapperRecorder accessRecorder;
     private StubTokenService tokenService;
     private StubAlarmService alarmService;
+    private StubClientAccountLookup accountLookup;
+    private TokenClientAuthenticator tokenAuthenticator;
     private final AtomicInteger flowChecks = new AtomicInteger();
     private volatile boolean flowAllowed = true;
     private final AtomicInteger chainCalls = new AtomicInteger();
@@ -124,6 +189,9 @@ public class AuthenticationFilterTest {
         accessRecorder = new MapperRecorder();
         tokenService = new StubTokenService();
         alarmService = new StubAlarmService();
+        accountLookup = new StubClientAccountLookup();
+        tokenAuthenticator = new TokenClientAuthenticator();
+        DataTaskTestSupport.setField(tokenAuthenticator, "clientTokenService", tokenService);
 
         ApiOnlineDao apiOnlineDao = new ApiOnlineDao();
         DataTaskTestSupport.setField(apiOnlineDao, "apiOnlineMapper",
@@ -153,6 +221,9 @@ public class AuthenticationFilterTest {
         DataTaskTestSupport.setField(filter, "executorMetadataCache", metadataCache);
         DataTaskTestSupport.setField(filter, "flowControlManger", flowControl);
         DataTaskTestSupport.setField(filter, "clientTokenService", tokenService);
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Collections.singletonList(tokenAuthenticator)));
+        DataTaskTestSupport.setField(filter, "clientAccountLookup", accountLookup);
         DataTaskTestSupport.setField(filter, "accessRecordMapper", accessRecorder.create(AccessRecordMapper.class));
         DataTaskTestSupport.setField(filter, "unifyAlarmOpsService", alarmService);
 
@@ -182,6 +253,10 @@ public class AuthenticationFilterTest {
     }
 
     private HttpServletRequest request(String uri, String method, Map<String, String> headers) {
+        return request(uri, method, headers, new byte[0]);
+    }
+
+    private HttpServletRequest request(String uri, String method, Map<String, String> headers, byte[] body) {
         HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{HttpServletRequest.class},
                 (proxy, m, a) -> {
@@ -194,12 +269,43 @@ public class AuthenticationFilterTest {
                             return headers.get(String.valueOf(a[0]));
                         case "getRemoteAddr":
                             return "10.0.0.1";
+                        case "getInputStream":
+                            return servletInputStream(body);
                         default:
                             return null;
                     }
                 });
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         return request;
+    }
+
+    private static ServletInputStream servletInputStream(byte[] body) {
+        ByteArrayInputStream delegate = new ByteArrayInputStream(body);
+        return new ServletInputStream() {
+            @Override
+            public int read() {
+                return delegate.read();
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                return delegate.read(b, off, len);
+            }
+
+            @Override
+            public boolean isFinished() {
+                return delegate.available() == 0;
+            }
+
+            @Override
+            public boolean isReady() {
+                return true;
+            }
+
+            @Override
+            public void setReadListener(ReadListener readListener) {
+            }
+        };
     }
 
     private FilterChain chain() {
@@ -294,6 +400,87 @@ public class AuthenticationFilterTest {
         headers.put("Authorization", "Bearer expired");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
         assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void bearerTokenForClientConfiguredWithAnotherAlgorithmYields401() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.authType = "custom";
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer token-1");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void requestShapedForUnregisteredAlgorithmYields401() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void customAuthenticatorReceivesBodyAndDownstreamCanReplayIt() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.authType = "custom";
+        HeaderAuthenticator custom = new HeaderAuthenticator("custom", "X-Custom-Auth", "yes");
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Arrays.asList(tokenAuthenticator, custom)));
+
+        byte[] body = "{\"id\":33105}".getBytes(StandardCharsets.UTF_8);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        AtomicReference<String> downstreamBody = new AtomicReference<>();
+        FilterChain capturing = (req, resp) -> {
+            chainCalls.incrementAndGet();
+            downstreamBody.set(new String(((HttpServletRequest) req).getInputStream().readAllBytes(),
+                    StandardCharsets.UTF_8));
+        };
+
+        filter.doFilter(request("/api/ping", "POST", headers, body), response, capturing);
+
+        assertEquals(1, chainCalls.get());
+        assertArrayEquals(body, custom.bodies.get(0));
+        assertEquals(new String(body, StandardCharsets.UTF_8), downstreamBody.get());
+    }
+
+    @Test
+    public void ambiguousCredentialShapesYield401() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.authType = "custom";
+        HeaderAuthenticator custom = new HeaderAuthenticator("custom", "X-Custom-Auth", "yes");
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Arrays.asList(tokenAuthenticator, custom)));
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer token-1");
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void oversizedBodyForSignatureAlgorithmYields400() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.authType = "custom";
+        HeaderAuthenticator custom = new HeaderAuthenticator("custom", "X-Custom-Auth", "yes");
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Arrays.asList(tokenAuthenticator, custom)));
+        DataTaskTestSupport.setField(filter, "maxAuthBodyBytes", 4);
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "POST", headers, "0123456789".getBytes(StandardCharsets.UTF_8)),
+                response, chain());
+
+        assertEquals(400, statusRef[0].intValue());
         assertEquals(0, chainCalls.get());
     }
 

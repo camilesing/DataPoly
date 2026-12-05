@@ -26,6 +26,12 @@ public class AppClientDetailResponse {
     @Schema(description = "应用AppKey账号")
     private String appKey;
 
+    @Schema(description = "认证算法类型")
+    private String authType;
+
+    @Schema(description = "认证算法名称")
+    private String authTypeName;
+
     @Schema(description = "到期类型")
     private DurationTimeEnum expireDuration;
 

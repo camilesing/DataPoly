@@ -24,6 +24,10 @@ public class AppClientSaveRequest {
     @Schema(description = "应用AppKey账号")
     private String appKey;
 
+    @Size(max = 64, message = "authType长度不能超过64")
+    @Schema(description = "认证算法类型，缺省为内置 token")
+    private String authType;
+
     @NotNull(message = "expireTime不能为null")
     @Schema(description = "到期时间")
     private ExpireTimeEnum expireTime;

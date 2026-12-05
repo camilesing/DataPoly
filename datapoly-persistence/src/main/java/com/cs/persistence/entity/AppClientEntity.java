@@ -31,6 +31,9 @@ public class AppClientEntity {
     @TableField("app_secret")
     private String appSecret;
 
+    @TableField("auth_type")
+    private String authType;
+
     @TableField(value = "expire_duration", typeHandler = EnumTypeHandler.class)
     private DurationTimeEnum expireDuration;
 

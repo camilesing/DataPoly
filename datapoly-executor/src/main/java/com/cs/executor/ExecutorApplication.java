@@ -17,6 +17,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         scanBasePackages = {
                 "com.cs.persistence",
                 "com.cs.core.driver",
+                "com.cs.core.auth",
                 "com.cs.core.servlet",
                 "com.cs.core.exec",
                 "com.cs.core.executor",

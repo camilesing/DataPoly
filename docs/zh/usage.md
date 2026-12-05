@@ -186,6 +186,48 @@ public class AuditPostProcessor implements com.cs.core.extension.ApiAssignmentPo
 - 单个处理器抛异常只记 warn 日志，不影响管理接口响应、其余处理器与事件发布；更新在钩子触发前已提交，扩展失败不会回滚业务更新。
 - 调试上下文携带完整查询结果与执行日志，扩展 jar 属宿主信任域（与 DataTaskSink 同一信任模型），请勿转发到不受信目的地。
 
+## 应用客户端认证算法扩展点
+
+应用客户端（管理页 `/#/setting/client`）的认证算法**按客户端**选择，存于
+`DATAPOLY_APP_CLIENT.auth_type`：内置 `token`（在 `/token/generate` 用 `appKey`/`appSecret`
+换取 Bearer Token）是默认值并保留给宿主实现；其他取值由扩展注册，新建客户端时在下拉中选择。
+存量客户端升级后自动为 `token`，认证行为不变。
+
+扩展实现 `com.cs.common.auth.ClientAuthenticator`（datapoly-common）：
+
+```java
+public class HmacSha256Authenticator implements ClientAuthenticator {
+    public String type() { return "hmac-sha256"; }          // 落库值，不超过 64 字符
+    public String displayName() { return "HMAC-SHA256"; }   // 下拉显示名
+    public boolean requiresRequestBody() { return true; }   // 需要签名请求体时开启
+    public boolean supports(ClientAuthenticationContext ctx) {
+        // 只按凭证形状判断（如 X-App-Key/X-Signature/X-Timestamp 同时存在），必须廉价且不读 body
+    }
+    public String authenticate(ClientAuthenticationContext ctx) {
+        // ctx.request()（body 可重放）、ctx.apiPath()、ctx.body()、ctx.client(appKey)
+        // 校验失败抛 UnAuthorizedException
+    }
+}
+```
+
+注册二选一：
+
+1. `META-INF/services/com.cs.common.auth.ClientAuthenticator`（推荐，零 Spring 耦合）；
+2. Spring Bean（扩展 jar 内 Boot 自动配置，或宿主可扫描的 `@Bean`），按 `@Order` 排序。
+
+语义与边界：
+
+- 请求形状无人认领、多个实现同时认领、客户端 `auth_type` 对应实现缺失、或实际使用的算法与
+  客户端行声明不一致，一律 401（fail-closed）；
+- `token` 类型保留，扩展不能覆盖；非 `token` 客户端不能调用 `/token/generate`；
+- 扩展 jar 经 `lib-extra/` 进入 `lib/common/`，manager（配置/校验）与 executor（执行）都会加载；
+  网关默认透传自定义请求头，无需改动；
+- 声明 `requiresRequestBody()=true` 后，框架按 `datapoly.auth.max-body-bytes`（默认 1 MiB）缓存并
+  重放请求体，超限返回 400；`ClientAccount` 会向实现暴露 `appSecret`（签名校验所需），实现不得
+  记录或外传；
+- 客户端行在本机有 10s 元数据缓存（`datapoly.executor.metadata-cache.*`），删除/修改的生效窗口
+  与 API 上线、授权分组一致。
+
 ## MCP 服务（数据工具 + 管理实体增删改查）
 
 manager 内置**两个相互独立的 MCP Server**，均通过 `?token=` 查询参数或 `Authorization: Bearer <令牌>`

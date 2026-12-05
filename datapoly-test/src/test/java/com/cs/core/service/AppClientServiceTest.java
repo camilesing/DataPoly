@@ -3,12 +3,15 @@ package com.cs.core.service;
 
 import com.cs.cache.CacheFactory;
 import com.cs.cache.DistributedCache;
+import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.dto.AccessToken;
 import com.cs.common.dto.PageResult;
 import com.cs.common.dto.IdWithName;
 import com.cs.common.enums.*;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.core.auth.ClientAuthenticators;
+import com.cs.core.auth.TestSpiClientAuthenticator;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.AppClientDetailResponse;
 import com.cs.core.dto.AppClientSaveRequest;
@@ -108,6 +111,37 @@ public class AppClientServiceTest {
         service.create(saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_ONLY_ONCE));
         assertEquals(Long.valueOf(0L), dao.inserted.get(0).getExpireAt());
         assertEquals(DurationTimeEnum.ONLY_ONCE, dao.inserted.get(0).getExpireDuration());
+    }
+
+    @Test
+    public void createDefaultsToBuiltInTokenAuthType() {
+        service.create(saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_FOR_EVER));
+        assertEquals(ClientAuthenticator.DEFAULT_TYPE, dao.inserted.get(0).getAuthType());
+    }
+
+    @Test
+    public void createRejectsUnknownAuthType() {
+        AppClientSaveRequest request = saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_FOR_EVER);
+        request.setAuthType("missing-algorithm");
+        try {
+            service.create(request);
+            fail("an unregistered auth type must be rejected");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(dao.inserted.isEmpty());
+    }
+
+    @Test
+    public void createAcceptsRegisteredSpiAuthType() {
+        DataTaskTestSupport.setField(service, "clientAuthenticators",
+                new ClientAuthenticators(Collections.emptyList()));
+        AppClientSaveRequest request = saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_FOR_EVER);
+        request.setAuthType(TestSpiClientAuthenticator.TYPE);
+
+        service.create(request);
+
+        assertEquals(TestSpiClientAuthenticator.TYPE, dao.inserted.get(0).getAuthType());
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
@@ -212,6 +246,28 @@ public class AppClientServiceTest {
         String expireType = page.getData().get(0).getExpireType();
         assertNotNull(expireType);
         assertEquals(ExpireTimeEnum.EXPIRE_01_DAY.getDescription(), expireType);
+    }
+
+    @Test
+    public void searchListRendersAuthTypeName() {
+        AppClientEntity entity = entity("ak", "app");
+        entity.setAuthType(ClientAuthenticator.DEFAULT_TYPE);
+        entity.setExpireDuration(DurationTimeEnum.FOR_EVER);
+        entity.setExpireAt(-1L);
+        dao.searchResult = Collections.singletonList(entity);
+        AppClientSearchRequest request = new AppClientSearchRequest();
+        request.setPage(1);
+        request.setSize(10);
+
+        PageResult<AppClientDetailResponse> page;
+        try {
+            page = service.searchList(request);
+        } finally {
+            PageHelper.clearPage();
+        }
+
+        assertEquals(ClientAuthenticator.DEFAULT_TYPE, page.getData().get(0).getAuthType());
+        assertEquals("Token", page.getData().get(0).getAuthTypeName());
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
