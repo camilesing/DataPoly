@@ -5,6 +5,7 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.auth.ClientAccount;
 import com.cs.common.auth.ClientAuthenticationContext;
 import com.cs.common.auth.ClientAuthenticator;
+import com.cs.common.enums.DurationTimeEnum;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
@@ -105,9 +106,11 @@ public class AuthenticationFilterTest {
         }
     }
 
-    /** Client row lookup without a database; the auth type is switchable per test. */
+    /** Client row lookup without a database; the auth type and expiry are switchable per test. */
     private static class StubClientAccountLookup extends ClientAccountLookup {
         String authType = "token";
+        DurationTimeEnum expireDuration = DurationTimeEnum.FOR_EVER;
+        Long expireAt = -1L;
 
         @Override
         public ClientAccount findByAppKey(String appKey) {
@@ -120,6 +123,8 @@ public class AuthenticationFilterTest {
                     .appKey(appKey)
                     .appSecret("secret")
                     .authType(authType)
+                    .expireDuration(expireDuration)
+                    .expireAt(expireAt)
                     .build();
         }
     }
@@ -482,6 +487,110 @@ public class AuthenticationFilterTest {
 
         assertEquals(400, statusRef[0].intValue());
         assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void expiredClientIsDeniedUnderACustomAlgorithm() throws Exception {
+        // An extension only proves who the caller is: unless the host judges the row, a client past its
+        // expire_at keeps its access for as long as its signature verifies
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.TIME_VALUE;
+        accountLookup.expireAt = System.currentTimeMillis() / 1000 - 60;
+        useCustomAuthenticator();
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void timeLimitedClientIsDeniedEvenWithoutADeadline() throws Exception {
+        // same rule as the token scheme: a TIME_VALUE row with no positive expire_at counts as expired
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.TIME_VALUE;
+        accountLookup.expireAt = 0L;
+        useCustomAuthenticator();
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void clientWithinItsExpiryPassesUnderACustomAlgorithm() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.TIME_VALUE;
+        accountLookup.expireAt = System.currentTimeMillis() / 1000 + 3600;
+        useCustomAuthenticator();
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(200, statusRef[0].intValue());
+        assertEquals(1, chainCalls.get());
+    }
+
+    @Test
+    public void expiredClientIsDeniedEvenWithATokenThatStillVerifies() throws Exception {
+        // the row is the authority for every algorithm: a token outliving its client row grants nothing
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.TIME_VALUE;
+        accountLookup.expireAt = System.currentTimeMillis() / 1000 - 60;
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer token-1");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    @Test
+    public void foreverAndOneShotTokenClientsAreNotMistakenForExpired() throws Exception {
+        // expire_at is -1 / 0 for these; only a positive deadline can be missed
+        onlineRecorder.stub("selectOne", entity(false, false, false), entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.ONLY_ONCE;
+        accountLookup.expireAt = 0L;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer token-1");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+        assertEquals(1, chainCalls.get());
+
+        accountLookup.expireDuration = DurationTimeEnum.FOR_EVER;
+        accountLookup.expireAt = -1L;
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+        assertEquals(2, chainCalls.get());
+    }
+
+    @Test
+    public void oneShotClientIsDeniedUnderACustomAlgorithm() throws Exception {
+        // single-use comes from the one token being consumed by the first request; another algorithm has
+        // nothing to consume, so the client would never be limited
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.expireDuration = DurationTimeEnum.ONLY_ONCE;
+        accountLookup.expireAt = 0L;
+        useCustomAuthenticator();
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "GET", headers), response, chain());
+
+        assertEquals(401, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+    }
+
+    private void useCustomAuthenticator() {
+        accountLookup.authType = "custom";
+        HeaderAuthenticator custom = new HeaderAuthenticator("custom", "X-Custom-Auth", "yes");
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Arrays.asList(tokenAuthenticator, custom)));
     }
 
     @Test

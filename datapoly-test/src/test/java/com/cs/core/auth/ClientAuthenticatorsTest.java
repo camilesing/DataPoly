@@ -115,6 +115,23 @@ public class ClientAuthenticatorsTest {
     }
 
     @Test
+    public void sameClassInBothChannelsRegistersTheSpringInstanceOnce() {
+        // the provider class is also listed in the test META-INF/services file, so this constructor loads
+        // an SPI instance of it; the Spring instance replaces it instead of doubling the type
+        TestSpiClientAuthenticator bean = new TestSpiClientAuthenticator();
+        ClientAuthenticators registry = new ClientAuthenticators(Collections.singletonList(bean));
+
+        List<ClientAuthenticator> ofThatClass = registry.registered().stream()
+                .filter(provider -> provider instanceof TestSpiClientAuthenticator)
+                .collect(Collectors.toList());
+        assertEquals(1, ofThatClass.size());
+        assertSame(bean, ofThatClass.get(0));
+        assertEquals("the type is listed once", 1, registry.availableTypes().stream()
+                .filter(type -> TestSpiClientAuthenticator.TYPE.equals(type.getType()))
+                .count());
+    }
+
+    @Test
     public void selectReturnsTheSingleMatchingProvider() {
         StubAuthenticator matching = new StubAuthenticator("a", true);
         StubAuthenticator other = new StubAuthenticator("b", false);

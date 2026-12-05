@@ -144,6 +144,23 @@ public class AppClientServiceTest {
         assertEquals(TestSpiClientAuthenticator.TYPE, dao.inserted.get(0).getAuthType());
     }
 
+    @Test
+    public void createRejectsOneTimeExpiryForAnotherAlgorithm() {
+        // single-use is the one token being consumed by the first request; another algorithm has nothing
+        // to consume, so such a client would never be limited
+        DataTaskTestSupport.setField(service, "clientAuthenticators",
+                new ClientAuthenticators(Collections.emptyList()));
+        AppClientSaveRequest request = saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_ONLY_ONCE);
+        request.setAuthType(TestSpiClientAuthenticator.TYPE);
+        try {
+            service.create(request);
+            fail("one-time expiry is the built-in token's alone");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(dao.inserted.isEmpty());
+    }
+
     /////////////////////////////////////////////////////////////////////////////////////
     // delete
     /////////////////////////////////////////////////////////////////////////////////////

@@ -40,6 +40,8 @@ public class ClientAccountLookup {
                 .appKey(entity.getAppKey())
                 .appSecret(entity.getAppSecret())
                 .authType(ClientAuthenticator.normalizeType(entity.getAuthType()))
+                .expireDuration(entity.getExpireDuration())
+                .expireAt(entity.getExpireAt())
                 .build();
     }
 }

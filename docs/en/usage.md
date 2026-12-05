@@ -234,11 +234,12 @@ public class HmacSha256Authenticator implements ClientAuthenticator {
 }
 ```
 
-Registration, either way:
+Registration, either way (or both):
 
 1. `META-INF/services/com.cs.common.auth.ClientAuthenticator` (recommended, no Spring coupling);
-2. a Spring bean (Boot auto-configuration inside the extension jar, or a host-scanned `@Bean`),
-   ordered by `@Order`.
+2. a Spring bean (Boot auto-configuration inside the extension jar, or a host-scanned `@Bean`).
+
+Providers are matched in ascending `order()`; Spring beans sharing an `order()` keep their `@Order`.
 
 Semantics and boundaries:
 
@@ -247,6 +248,11 @@ Semantics and boundaries:
   the credentials actually used all answer 401 (fail-closed);
 - the `token` type is reserved and cannot be overridden; non-`token` clients cannot call
   `/token/generate`;
+- client expiry is judged by the executor's `AuthenticationFilter` for **every** algorithm
+  (`ClientAccount.isExpired`, the rule the tokens follow): a request past `expire_at` answers
+  401, so an implementation neither has to nor should decide it itself. One-shot expiry is
+  delivered by the built-in token being consumed, which makes it a `token`-only choice — the
+  server rejects the combination and the page greys the option out under another algorithm;
 - extension jars go through `lib-extra/` into `lib/common/` and are loaded by both the manager
   (configuration/validation) and the executor (enforcement); the gateway forwards custom
   request headers, so no gateway change is needed;

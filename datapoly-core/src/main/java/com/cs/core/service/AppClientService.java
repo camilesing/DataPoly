@@ -50,6 +50,13 @@ public class AppClientService {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                     "client.auth.type.unknown", authType);
         }
+        // A one-shot client is single-use because /token/generate issues exactly one token and the first request
+        // consumes it; another algorithm has no such token, so the client would never be limited
+        if (DurationTimeEnum.ONLY_ONCE.equals(request.getExpireTime().getDuration())
+                && !ClientAuthenticator.DEFAULT_TYPE.equals(authType)) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "client.auth.type.once.unsupported", authType);
+        }
 
         AppClientEntity appClientEntity = new AppClientEntity();
         BeanUtil.copyProperties(request, appClientEntity);

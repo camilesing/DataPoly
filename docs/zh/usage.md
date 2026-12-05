@@ -210,16 +210,21 @@ public class HmacSha256Authenticator implements ClientAuthenticator {
 }
 ```
 
-注册二选一：
+注册二选一（也可并存）：
 
 1. `META-INF/services/com.cs.common.auth.ClientAuthenticator`（推荐，零 Spring 耦合）；
-2. Spring Bean（扩展 jar 内 Boot 自动配置，或宿主可扫描的 `@Bean`），按 `@Order` 排序。
+2. Spring Bean（扩展 jar 内 Boot 自动配置，或宿主可扫描的 `@Bean`）。
+
+匹配顺序统一按 `order()` 升序；同为 Spring Bean 且 `order()` 相同时沿用 `@Order`。
 
 语义与边界：
 
 - 请求形状无人认领、多个实现同时认领、客户端 `auth_type` 对应实现缺失、或实际使用的算法与
   客户端行声明不一致，一律 401（fail-closed）；
 - `token` 类型保留，扩展不能覆盖；非 `token` 客户端不能调用 `/token/generate`；
+- 客户端到期由 executor 的 `AuthenticationFilter` 对**所有算法**统一判定（`ClientAccount.isExpired`，
+  与 token 令牌同一规则）：过了 `expire_at` 即 401，实现不必也不应自行判断；「一次性」到期靠内置
+  token 的一次性令牌兑现，仅 `token` 算法可选——服务端拒绝该组合，页面切到其他算法时该选项置灰；
 - 扩展 jar 经 `lib-extra/` 进入 `lib/common/`，manager（配置/校验）与 executor（执行）都会加载；
   网关默认透传自定义请求头，无需改动；
 - 声明 `requiresRequestBody()=true` 后，框架按 `datapoly.auth.max-body-bytes`（默认 1 MiB）缓存并

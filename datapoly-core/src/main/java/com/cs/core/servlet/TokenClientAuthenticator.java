@@ -5,6 +5,8 @@ import com.cs.common.auth.ClientAuthenticationContext;
 import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.exception.UnAuthorizedException;
 import com.cs.common.util.TokenUtils;
+import com.cs.core.util.ParamMaskUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.Ordered;
@@ -18,8 +20,10 @@ import jakarta.annotation.Resource;
  *
  * <p>Bean registration lives in the executor-only component-scan package {@code com.cs.core.servlet},
  * so the manager node (which never authenticates data requests) can still list the built-in type
- * without instantiating this class.</p>
+ * without instantiating this class. That listed name and description come from the registry's own
+ * descriptor, never from here.</p>
  */
+@Slf4j
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class TokenClientAuthenticator implements ClientAuthenticator {
@@ -30,16 +34,6 @@ public class TokenClientAuthenticator implements ClientAuthenticator {
     @Override
     public String type() {
         return DEFAULT_TYPE;
-    }
-
-    @Override
-    public String displayName() {
-        return "Token";
-    }
-
-    @Override
-    public String description() {
-        return "Bearer token issued by /token/generate";
     }
 
     @Override
@@ -55,6 +49,8 @@ public class TokenClientAuthenticator implements ClientAuthenticator {
         }
         String appKey = clientTokenService.verifyTokenAndGetAppKey(token);
         if (null == appKey) {
+            log.error("Failed get app key from token [{}], maybe is invalid or expired. ",
+                    ParamMaskUtils.maskValue(token));
             throw new UnAuthorizedException("Invalid or Expired Token.");
         }
         return appKey;

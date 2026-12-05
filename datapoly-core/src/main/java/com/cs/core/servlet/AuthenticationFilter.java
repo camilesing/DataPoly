@@ -8,6 +8,7 @@ import com.cs.common.auth.ClientAccount;
 import com.cs.common.auth.ClientAuthenticationContext;
 import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.consts.Constants;
+import com.cs.common.enums.DurationTimeEnum;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.exception.*;
 import com.cs.common.service.FlowControlLease;
@@ -153,6 +154,7 @@ public class AuthenticationFilter implements Filter {
                     throw new UnAuthorizedException("Invalid credentials.");
                 }
                 accessRecordEntity.setClientKey(appKey);
+                verifyClientUsable(account, authenticator, path);
                 boolean verify = clientTokenService.verifyAuthGroup(appKey, apiConfigEntity.getGroupId());
                 if (!verify) {
                     log.error("Failed verify group for appKey [{}], path [{}].", appKey, path);
@@ -196,6 +198,27 @@ public class AuthenticationFilter implements Filter {
             accessRecordEntity.setClientKey(fit(accessRecordEntity.getClientKey(), COLUMN_CLIENT_KEY));
             accessRecordEntity.setException(fit(accessRecordEntity.getException(), COLUMN_EXCEPTION));
             alarmExecutor.submit(() -> doRecord(apiConfigEntity, accessRecordEntity, httpStatus, accessTime));
+        }
+    }
+
+    /**
+     * Client expiry is judged here for every algorithm. A built-in token already dies with its client, but an
+     * extension only proves who the caller is: left alone, a client past its {@code expire_at} would keep its
+     * access, and a one-shot client — single-use because its one token is consumed by the first request — would
+     * never be limited at all.
+     */
+    private void verifyClientUsable(ClientAccount account, ClientAuthenticator authenticator, String path) {
+        long now = System.currentTimeMillis() / 1000;
+        if (ClientAccount.isExpired(account.getExpireDuration(), account.getExpireAt(), now)) {
+            log.warn("Expired client [{}] denied on path [{}], algorithm [{}]",
+                    account.getAppKey(), path, authenticator.type());
+            throw new UnAuthorizedException(I18nUtils.getMessage("client.id.expired"));
+        }
+        if (DurationTimeEnum.ONLY_ONCE == account.getExpireDuration()
+                && !ClientAuthenticator.DEFAULT_TYPE.equals(ClientAuthenticator.normalizeType(authenticator.type()))) {
+            log.warn("One-shot client [{}] denied on path [{}]: algorithm [{}] has no one-time token",
+                    account.getAppKey(), path, authenticator.type());
+            throw new UnAuthorizedException("Invalid credentials.");
         }
     }
 
