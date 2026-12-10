@@ -173,8 +173,8 @@
                          min-width="180"></el-table-column>
         <!-- Width comes from utils/operationColumn (measured from the buttons, never from
              the room the table happens to have); see that mixin for why min-width is wrong
-             here. Only the lifecycle action (上线/下线) and 编辑 stay on the row — 快速上线,
-             发版, 历史版本 and 删除 live in the 更多 menu — so the column is about 240px
+             here. Only the primary lifecycle action (快速上线/下线) and 编辑 stay on the row —
+             上线, 发版, 历史版本 and 删除 live in the 更多 menu — so the column is about 240px
              instead of the ~500px six text buttons need, and the path column keeps its room. -->
         <el-table-column :label="$t('common.operation')"
                          fixed="right"
@@ -183,9 +183,9 @@
             <el-button-group class="interface-row-actions">
               <el-button v-if="$can('API','U') && scope.row.status===false" size="small"
                          type="primary"
-                         icon="el-icon-timer"
-                         @click="handleOnline(scope.$index, scope.row)"
-                         round>{{ $t('interface.goOnline') }}</el-button>
+                         icon="el-icon-s-promotion"
+                         @click="handleQuickOnline(scope.$index, scope.row)"
+                         round>{{ $t('interface.quickOnline') }}</el-button>
               <el-button v-if="$can('API','U') && scope.row.status===true" size="small"
                          type="info"
                          icon="el-icon-delete-location"
@@ -207,8 +207,8 @@
                            round>{{ $t('interface.more') }}</el-button>
                 <el-dropdown-menu slot="dropdown">
                   <el-dropdown-item v-if="$can('API','U') && scope.row.status===false"
-                                    command="quickOnline"
-                                    icon="el-icon-s-promotion">{{ $t('interface.quickOnline') }}</el-dropdown-item>
+                                    command="online"
+                                    icon="el-icon-timer">{{ $t('interface.goOnline') }}</el-dropdown-item>
                   <el-dropdown-item v-if="$can('API','U')"
                                     command="publish"
                                     icon="el-icon-position">{{ $t('interface.publish') }}</el-dropdown-item>
@@ -681,12 +681,13 @@ export default {
     },
     /**
      * Row actions that do not earn a button of their own — the table's 操作 column only
-     * shows the lifecycle action, 编辑 and the 更多 menu; the commands below are its items.
-     * The handlers ignore the row index, so 0 is passed like the other callers do.
+     * shows the primary lifecycle action (快速上线/下线), 编辑 and the 更多 menu; 上线, 发版,
+     * 历史版本 and 删除 are its items. The handlers ignore the row index, so 0 is passed
+     * like the other callers do.
      */
     handleMoreCommand: function (command, row) {
-      if (command === 'quickOnline') {
-        this.handleQuickOnline(0, row);
+      if (command === 'online') {
+        this.handleOnline(0, row);
       } else if (command === 'publish') {
         this.handlePublish(0, row);
       } else if (command === 'history') {
