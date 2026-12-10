@@ -269,6 +269,7 @@ export default {
     open: 'Open',
     docOn: 'Doc On',
     docOff: 'Doc Off',
+    docSwitch: 'Doc Switch',
     loadFailed: 'Failed to load list:',
     operationFailed: 'Operation failed:',
     deleteFailed: 'Delete failed:',

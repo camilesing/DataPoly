@@ -269,6 +269,7 @@ export default {
     open: '打 开',
     docOn: '文档开',
     docOff: '文档关',
+    docSwitch: '文档开关',
     loadFailed: '加载列表失败:',
     operationFailed: '操作失败:',
     deleteFailed: '删除失败:',

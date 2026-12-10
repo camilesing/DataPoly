@@ -58,39 +58,45 @@
                      size="mini"
                      icon="el-icon-search"
                      @click="handleSearch">{{ $t('common.search') }}</el-button>
-          <el-switch v-model="apiDocStatus"
-                     active-color="#13ce66"
-                     inactive-color="#ff4949"
-                     :active-value=true
-                     :inactive-value=false
-                     :active-text="$t('interface.docOn')"
-                     :inactive-text="$t('interface.docOff')"
-                     @change="hanldeSwitchApiDoc()">
-          </el-switch>
         </div>
         <div class="right-button-group">
-          <el-button type="warning"
-                     size="mini"
-                     :disabled="isSelected"
-                     plain
-                     icon="el-icon-download"
-                     @click="handleBatchExport">{{ $t('interface.export') }}</el-button>
-          <el-upload :action="uploadAssignmentPath"
-                     accept="application/json"
-                     :http-request="handleFileUpload"
-                     :multiple="false"
-                     :show-file-list="false"
-                     :auto-upload="true">
+          <!-- Toolbar actions that do not need a button of their own live in this menu; only
+               新建接口 stays outside. The menu is appended to body (el-dropdown's default),
+               so the switch inside it is not affected by the card's overflow. -->
+          <el-dropdown trigger="click"
+                       placement="bottom-end"
+                       @command="handleToolbarCommand">
             <el-button type="warning"
                        size="mini"
                        plain
-                       icon="el-icon-upload2">{{ $t('interface.import') }}</el-button>
-          </el-upload>
-          <el-button type="warning"
-                     size="mini"
-                     :disabled="apiDocStatus==false"
-                     icon="el-icon-document-add"
-                     @click="openOnlineApiDoc">{{ $t('interface.onlineDoc') }}</el-button>
+                       icon="el-icon-more">{{ $t('interface.more') }}</el-button>
+            <el-dropdown-menu slot="dropdown">
+              <el-dropdown-item class="doc-switch-item">
+                <span class="doc-switch-label"
+                      @click.stop="handleApiDocToggle">{{ $t('interface.docSwitch') }}</span>
+                <span class="doc-switch-control">
+                  <span class="doc-switch-state">{{ apiDocStatus ? $t('interface.docOn') : $t('interface.docOff') }}</span>
+                  <el-switch v-model="apiDocStatus"
+                             active-color="#13ce66"
+                             inactive-color="#ff4949"
+                             :active-value=true
+                             :inactive-value=false
+                             @click.native.stop
+                             @change="hanldeSwitchApiDoc()">
+                  </el-switch>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="export"
+                                icon="el-icon-download"
+                                :disabled="isSelected"
+                                divided>{{ $t('interface.export') }}</el-dropdown-item>
+              <el-dropdown-item command="import"
+                                icon="el-icon-upload2">{{ $t('interface.import') }}</el-dropdown-item>
+              <el-dropdown-item command="onlineDoc"
+                                icon="el-icon-document-add"
+                                :disabled="apiDocStatus==false">{{ $t('interface.onlineDoc') }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </el-dropdown>
           <el-button v-if="$can('API','C')" type="primary"
                      size="mini"
                      icon="el-icon-document-add"
@@ -370,6 +376,13 @@
       </div>
     </el-dialog>
 
+    <!-- The 更多 menu cannot host el-upload, so the import action opens this file picker itself. -->
+    <input ref="importInput"
+           type="file"
+           accept="application/json"
+           style="display:none"
+           @change="handleImportFileChange">
+
   </div>
 </template>
 
@@ -406,7 +419,6 @@ export default {
       selectedOpenApiDocType: "swagger",
       isSelected: true,
       idsSelected: [],
-      uploadAssignmentPath: process.env.API_ROOT + '/datapoly/manager/api/v1/assignment/import',
     };
   },
   methods: {
@@ -517,6 +529,27 @@ export default {
           }
         }
       });
+    },
+    /**
+     * The switch lives in the 更多 menu together with a label; clicking the label toggles it
+     * too (a change made by v-model does not fire the switch's own @change).
+     */
+    handleApiDocToggle: function () {
+      this.apiDocStatus = !this.apiDocStatus;
+      this.hanldeSwitchApiDoc();
+    },
+    /**
+     * Toolbar 更多 menu — export, import and the online doc entry. Row actions keep their
+     * own menu in handleMoreCommand.
+     */
+    handleToolbarCommand: function (command) {
+      if (command === 'export') {
+        this.handleBatchExport();
+      } else if (command === 'import') {
+        this.triggerImport();
+      } else if (command === 'onlineDoc') {
+        this.openOnlineApiDoc();
+      }
     },
     boolFormatOpen (row) {
       if (row.open === true) {
@@ -866,6 +899,17 @@ export default {
         window.navigator.msSaveBlob(blob, fileName);
       }
     },
+    triggerImport: function () {
+      this.$refs.importInput.click();
+    },
+    handleImportFileChange: function (event) {
+      const file = event.target.files && event.target.files[0];
+      // reset first: picking the same file twice in a row must fire change again
+      event.target.value = '';
+      if (file) {
+        this.handleFileUpload({ file: file });
+      }
+    },
     handleFileUpload: function (options) {
       const formData = new FormData();
       formData.append("file", options.file);
@@ -976,5 +1020,22 @@ export default {
   flex-shrink: 0;
   margin-left: 10px;
   gap: 5px;
+}
+
+/* The doc switch row in the 更多 menu: Element's item is a 36px line box, so lay the
+   label and the switch out as a flex row instead of inline text. */
+.doc-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.doc-switch-label {
+  margin-right: 16px;
+}
+
+.doc-switch-state {
+  margin-right: 8px;
+  color: #909399;
 }
 </style>
