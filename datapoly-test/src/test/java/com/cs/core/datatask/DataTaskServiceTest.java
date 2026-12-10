@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.datatask;
 
+import com.cs.common.dto.ItemParam;
 import com.cs.common.enums.DataTaskStatus;
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
@@ -22,6 +23,7 @@ public class DataTaskServiceTest {
     private RecordingDefDao defDao;
     private RecordingJobDao jobDao;
     private DataTaskService service;
+    private RecordingEnumService enumService;
 
     @Before
     public void setUp() {
@@ -35,6 +37,8 @@ public class DataTaskServiceTest {
         DataTaskTestSupport.setField(service, "sinkRegistry",
                 new DataTaskSinkRegistry(Collections.emptyList()));
         DataTaskTestSupport.setField(service, "dataTaskJobEngine", engine);
+        enumService = new RecordingEnumService();
+        DataTaskTestSupport.setField(service, "dataTaskEnumService", enumService);
     }
 
     // ------------------------------------------------------------------ fakes
@@ -190,6 +194,35 @@ public class DataTaskServiceTest {
         };
     }
 
+    /** Enum facade stub: records what the save path validated and keeps values per definition. */
+    private static class RecordingEnumService extends DataTaskEnumService {
+        final Map<Long, Map<String, List<String>>> values = new LinkedHashMap<>();
+        final List<String> validatedConfigs = new ArrayList<>();
+
+        @Override
+        public void validateDefinition(DataSourceEntity datasource, String sqlText,
+                                       List<ItemParam> params, String enumConfig) {
+            validatedConfigs.add(enumConfig);
+        }
+
+        @Override
+        public Map<String, List<String>> values(Long defId) {
+            return values.getOrDefault(defId, Collections.emptyMap());
+        }
+
+        @Override
+        public void replaceValues(Long defId, Map<String, List<String>> newValues, List<ItemParam> params) {
+            if (null != newValues) {
+                values.put(defId, newValues);
+            }
+        }
+
+        @Override
+        public void deleteValues(Long defId) {
+            values.remove(defId);
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private DataTaskSaveRequest validRequest() {
@@ -234,6 +267,40 @@ public class DataTaskServiceTest {
         Assert.assertEquals(1, saved.getResponseFormat().size());
         Assert.assertEquals("yyyy-MM-dd HH:mm:ss",
                 saved.getResponseFormat().get(com.cs.common.enums.DataTypeFormatEnum.TIMESTAMP));
+    }
+
+    @Test
+    public void createAndDetailCarryEnumConfigAndValues() {
+        DataTaskSaveRequest request = validRequest();
+        request.setName("task-enum");
+        ItemParam dt = new ItemParam();
+        dt.setName("dt");
+        dt.setType(com.cs.common.enums.ParamTypeEnum.STRING);
+        dt.setIsEnum(true);
+        request.setParams(Collections.singletonList(dt));
+        request.setEnumConfig("{\"refresh_cron\":\"@daily\"}");
+        Map<String, List<String>> values = new LinkedHashMap<>();
+        values.put("dt", Arrays.asList("20261110", "20261111"));
+        request.setEnumValues(values);
+
+        Long id = service.create(request);
+
+        DataTaskDetailResponse detail = service.detail(id);
+        Assert.assertEquals("{\"refresh_cron\":\"@daily\"}", detail.getEnumConfig());
+        Assert.assertEquals(values, detail.getEnumValues());
+        // the save path hands the enum configuration to the facade's validation
+        Assert.assertEquals(Collections.singletonList("{\"refresh_cron\":\"@daily\"}"),
+                enumService.validatedConfigs);
+
+        // an update that knows nothing about enums (null map) leaves the stored values alone
+        request.setId(id);
+        request.setEnumValues(null);
+        service.update(request);
+        Assert.assertEquals(values, service.detail(id).getEnumValues());
+
+        // the enum values of a deleted definition go with it
+        service.delete(id);
+        Assert.assertFalse(enumService.values.containsKey(id));
     }
 
     @Test

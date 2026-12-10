@@ -62,6 +62,17 @@ public class DataTaskSaveRequest {
     @Schema(description = "投递实现的私有配置JSON（原样透传；请勿存放明文口令）")
     private String sinkConfig;
 
+    @Schema(description = "参数枚举刷新配置JSON：distinct_sql_<参数名> 与 refresh_cron")
+    private String enumConfig;
+
+    /**
+     * Fetched enum values, echoed back by the edit form. A null map leaves the stored values
+     * untouched (older callers); an empty map clears them. Only keys of parameters currently
+     * marked {@code isEnum} are accepted.
+     */
+    @Schema(description = "参数枚举值（参数名 -> 值列表；null=不修改，空对象=清空）")
+    private Map<String, List<String>> enumValues;
+
     @Schema(description = "是否启用")
     private Boolean enabled;
 }

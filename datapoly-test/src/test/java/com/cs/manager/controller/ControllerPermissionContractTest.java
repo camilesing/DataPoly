@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.controller;
 
+import com.cs.core.dto.DataTaskEnumRefreshRequest;
 import com.cs.manager.security.RequireAdmin;
 import com.cs.manager.security.RequirePermission;
 import org.junit.Assert;
@@ -46,6 +47,7 @@ public class ControllerPermissionContractTest {
             AuthenticationController.class,
             DataSourceController.class,
             DataTaskController.class,
+            DataTaskEnumController.class,
             FirewallController.class,
             McpClientController.class,
             McpToolController.class,
@@ -75,6 +77,15 @@ public class ControllerPermissionContractTest {
         }
         Assert.assertTrue("Endpoints without a permission mark (annotate them or extend the "
                 + "allowlist deliberately): " + unmarked, unmarked.isEmpty());
+    }
+
+    @Test
+    public void enumRefreshIsAdminOnly() throws Exception {
+        // the refresh reads a business datasource: admin-only by design, deliberately not a
+        // matrix cell (a granted USER must not run statements against business datasources)
+        Method refresh = DataTaskEnumController.class.getMethod("refresh", DataTaskEnumRefreshRequest.class);
+        Assert.assertNotNull(refresh.getAnnotation(RequireAdmin.class));
+        Assert.assertNull(refresh.getAnnotation(RequirePermission.class));
     }
 
     private static boolean isEndpoint(Method method) {

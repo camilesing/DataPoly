@@ -19,6 +19,14 @@ public class ItemParam extends BaseParam {
     @Schema(description = "Object类型的子元素")
     private List<BaseParam> children;
 
+    /**
+     * Export definitions only: the parameter's value may be picked from a stored enum
+     * dictionary (see the data-task enum config). Interface parameters leave it null, and
+     * child parameters are never enum — only a top-level scalar/array parameter can be.
+     */
+    @Schema(description = "是否导出枚举参数（仅数据任务/导出配置使用）")
+    private Boolean isEnum;
+
     public void checkValid(HttpMethodEnum method) {
         if (StringUtils.isBlank(getName())) {
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.name.blank");

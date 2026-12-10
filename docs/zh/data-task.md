@@ -68,6 +68,31 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
 消费产物所需的任何标识（下载地址、对象存储 key 等）；`artifactInfo` 另含引擎侧统计（`sinkType`、
 `deliveredRows`、`truncated`、`updateCount` 等）与 sink 自定义字段的合并 JSON。
 
+**参数枚举（可选）**：导出配置可把顶层标量/数组参数标记为枚举（`params[].isEnum`），服务端把候选值另存在
+`DATAPOLY_DATA_TASK_PARAM_ENUM`，随 `GET {V1}/data-task/detail/{id}` 的 `enumValues` 返回——前端页面的
+「执行/预览」弹窗对这些参数改为下拉选择（宿主 UI 不含数据任务页面，页面由前端扩展提供）；运行时仍走原来的
+`DataTaskParamBinder` 绑定，枚举只改变取值来源，不改变参数类型规则。枚举配置是
+`DATAPOLY_DATA_TASK_DEF.enum_config` 里的 JSON（保存接口的 `enumConfig` 字段），当前只支持两类键（未知键在保存时
+报错）：
+
+- `distinct_sql_<参数名>`：该参数的取值 SQL，必须是单条 SELECT，不能含 `#{}`/`${}` 或分号；
+- `refresh_cron`：定时刷新表达式。秒必须是字面量 `0`、分必须是单个固定数字（最低每小时一次），
+  支持 `@daily` 等宏；秒/分粒度的表达式（`*/5`、`0/5`、列表、区间）在保存时拒绝。
+
+没有 `distinct_sql_*` 时，内置 SQL provider 从定义 SQL 的**第一个** `FROM` 取表、参数名作列，生成
+`SELECT DISTINCT <参数> FROM <表> LIMIT 32`；数据源是 MaxCompute（ODPS）时再追加
+`WHERE dt = (SELECT MAX(dt) FROM <表>)` 取最新分区（表没有 `dt` 或表名无法解析时，为该参数写
+`distinct_sql_*` 覆盖）。`POST {V1}/data-task/enum/refresh`（仅管理员）执行一次取值：同一「数据源 + SQL 中写出的
+schema/table」每分钟只允许一次（超限返回 429）；编辑已有配置时刷新成功即落库，新建页先展示、随保存落库
+（`enumValues`：`null` = 不修改，空对象 = 清空）。
+`refresh_cron` 由 manager 每分钟的 tick 判定到期，实际取值在**单线程池**里逐条执行（单条 SQL 超时默认 120 秒），
+某个参数失败只记 WARN 并保留旧值。
+
+取值来源是可替换的 SPI：`com.cs.common.datatask.DataTaskEnumValueProvider`（Spring Bean 或
+`META-INF/services` 注册，照 `DataTaskSink` 的口径）。内置实现 `JdbcDataTaskEnumValueProvider` 的
+`type()` 是 `sql`，只负责“执行 SQL 取数”；后续远程元数据实现只要能 `supports(request)` 就会被优先选中，
+存储、节流、定时调度与前端都不用改。
+
 ## 4、端到端上手（curl）
 
 以下示例假设 gateway 在 `http://localhost:8091`（docker-compose 默认），变量：

@@ -8,6 +8,9 @@ import org.springframework.scheduling.annotation.SchedulingConfigurer;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 @Configuration
 public class SchedulingConfiguration implements SchedulingConfigurer {
 
@@ -27,6 +30,20 @@ public class SchedulingConfiguration implements SchedulingConfigurer {
     @Override
     public void configureTasks(ScheduledTaskRegistrar scheduledTaskRegistrar) {
         scheduledTaskRegistrar.setTaskScheduler(taskScheduler());
+    }
+
+    /**
+     * Enum refreshes must reach the source one statement at a time: a single worker thread with
+     * an unbounded queue, as required by the 参数枚举 refresh contract. Daemon + shutdownNow
+     * keeps test contexts and graceful shutdown from waiting on a stuck source read.
+     */
+    @Bean(name = "dataTaskEnumRefreshExecutor", destroyMethod = "shutdownNow")
+    public ExecutorService dataTaskEnumRefreshExecutor() {
+        return Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "data-task-enum-refresh");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
 }

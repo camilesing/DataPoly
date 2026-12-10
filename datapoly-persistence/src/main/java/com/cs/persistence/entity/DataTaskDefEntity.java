@@ -87,6 +87,15 @@ public class DataTaskDefEntity {
     @TableField("sink_config")
     private String sinkConfig;
 
+    /**
+     * Enum-refresh configuration JSON: {@code distinct_sql_<param>} overrides plus an optional
+     * {@code refresh_cron}. Parsed by {@code DataTaskEnumConfig}; values themselves live in
+     * {@code DATAPOLY_DATA_TASK_PARAM_ENUM}. ALWAYS on update so clearing the editor clears the
+     * column instead of silently keeping the old configuration.
+     */
+    @TableField(value = "enum_config", updateStrategy = FieldStrategy.ALWAYS)
+    private String enumConfig;
+
     @TableField("enabled")
     private Boolean enabled;
 

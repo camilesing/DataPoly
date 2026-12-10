@@ -18,6 +18,7 @@ import com.cs.persistence.util.PageUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 
 import jakarta.annotation.Resource;
@@ -48,17 +49,22 @@ public class DataTaskService {
     private DataTaskSinkRegistry sinkRegistry;
     @Resource
     private DataTaskJobEngine dataTaskJobEngine;
+    @Resource
+    private DataTaskEnumService dataTaskEnumService;
 
     // ------------------------------------------------------------------ definitions
 
+    @Transactional(rollbackFor = Exception.class)
     public Long create(DataTaskSaveRequest request) {
         validate(request, true);
         DataTaskDefEntity entity = buildEntity(request);
         dataTaskDefDao.insert(entity);
+        dataTaskEnumService.replaceValues(entity.getId(), request.getEnumValues(), request.getParams());
         warnUnregisteredSink(entity.getSinkType());
         return entity.getId();
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void update(DataTaskSaveRequest request) {
         if (null == request.getId()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.id.not.found", (Object) null);
@@ -72,6 +78,7 @@ public class DataTaskService {
         DataTaskDefEntity entity = buildEntity(request);
         entity.setId(exists.getId());
         dataTaskDefDao.update(entity);
+        dataTaskEnumService.replaceValues(entity.getId(), request.getEnumValues(), request.getParams());
         warnUnregisteredSink(entity.getSinkType());
     }
 
@@ -85,6 +92,8 @@ public class DataTaskService {
                     "datatask.active.job.exists");
         }
         dataTaskDefDao.deleteById(id);
+        // the enum values of a removed definition can never legitimately be shown again
+        dataTaskEnumService.deleteValues(id);
     }
 
     public DataTaskDetailResponse detail(Long id) {
@@ -205,8 +214,9 @@ public class DataTaskService {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS,
                     "datatask.name.exists", request.getName());
         }
-        if (null == request.getDatasourceId()
-                || null == dataSourceDao.getById(request.getDatasourceId())) {
+        DataSourceEntity datasource = null == request.getDatasourceId()
+                ? null : dataSourceDao.getById(request.getDatasourceId());
+        if (null == datasource) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.invalid.datasourceId");
         }
         if (StringUtils.isBlank(request.getSqlText())) {
@@ -228,6 +238,10 @@ public class DataTaskService {
                 itemParam.checkValid(com.cs.common.enums.HttpMethodEnum.POST);
             }
         }
+        // enum configuration is part of the definition: reject malformed JSON/cron now, and let
+        // the resolved provider check its own source rules (no connection is opened here)
+        dataTaskEnumService.validateDefinition(datasource, request.getSqlText(),
+                request.getParams(), request.getEnumConfig());
         if (request.getColumnOrder() != null) {
             request.setColumnOrder(request.getColumnOrder().stream()
                     .filter(StringUtils::isNotBlank)
@@ -249,6 +263,7 @@ public class DataTaskService {
                         ? Collections.emptyList() : request.getColumnOrder())
                 .sinkType(request.getSinkType().trim())
                 .sinkConfig(request.getSinkConfig())
+                .enumConfig(request.getEnumConfig())
                 .dollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(Boolean.FALSE))
                 .applyFormatToString(Optional.ofNullable(request.getApplyFormatToString()).orElse(Boolean.FALSE))
                 .maxRows(request.getMaxRows())
@@ -336,6 +351,8 @@ public class DataTaskService {
                 .maxRows(entity.getMaxRows())
                 .sinkType(entity.getSinkType())
                 .sinkConfig(entity.getSinkConfig())
+                .enumConfig(entity.getEnumConfig())
+                .enumValues(dataTaskEnumService.values(entity.getId()))
                 .enabled(entity.getEnabled())
                 .build();
     }

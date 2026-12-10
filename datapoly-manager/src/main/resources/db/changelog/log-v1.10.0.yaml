@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.10.0-data-task-param-enum-ddl
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_10_0__data-task-param-enum-ddl.sql

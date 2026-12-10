@@ -62,6 +62,12 @@ public class DataTaskDetailResponse {
     @Schema(description = "投递私有配置JSON")
     private String sinkConfig;
 
+    @Schema(description = "参数枚举刷新配置JSON")
+    private String enumConfig;
+
+    @Schema(description = "已保存的参数枚举值（参数名 -> 值列表）")
+    private Map<String, List<String>> enumValues;
+
     @Schema(description = "是否启用")
     private Boolean enabled;
 }
