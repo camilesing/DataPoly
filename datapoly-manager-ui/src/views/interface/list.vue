@@ -173,23 +173,19 @@
                          min-width="180"></el-table-column>
         <!-- Width comes from utils/operationColumn (measured from the buttons, never from
              the room the table happens to have); see that mixin for why min-width is wrong
-             here. The buttons themselves are untouched. -->
+             here. Only the lifecycle action (上线/下线) and 编辑 stay on the row — 快速上线,
+             发版, 历史版本 and 删除 live in the 更多 menu — so the column is about 240px
+             instead of the ~500px six text buttons need, and the path column keeps its room. -->
         <el-table-column :label="$t('common.operation')"
                          fixed="right"
                          :width="operationColumnWidth">
           <template slot-scope="scope">
-            <el-button-group>
+            <el-button-group class="interface-row-actions">
               <el-button v-if="$can('API','U') && scope.row.status===false" size="small"
                          type="primary"
                          icon="el-icon-timer"
                          @click="handleOnline(scope.$index, scope.row)"
                          round>{{ $t('interface.goOnline') }}</el-button>
-              <el-button v-if="$can('API','U') && scope.row.status===false" size="small"
-                         type="primary"
-                         plain
-                         icon="el-icon-s-promotion"
-                         @click="handleQuickOnline(scope.$index, scope.row)"
-                         round>{{ $t('interface.quickOnline') }}</el-button>
               <el-button v-if="$can('API','U') && scope.row.status===true" size="small"
                          type="info"
                          icon="el-icon-delete-location"
@@ -200,22 +196,30 @@
                          icon="el-icon-edit"
                          @click="handleUpdate(scope.$index, scope.row)"
                          round>{{ $t('common.edit') }}</el-button>
-              <el-button v-if="$can('API','U')" size="small"
-                         type="success"
-                         icon="el-icon-position"
-                         @click="handlePublish(scope.$index, scope.row)"
-                         round>{{ $t('interface.publish') }}</el-button>
-              <el-button size="small"
-                         type="primary"
-                         plain
-                         icon="el-icon-time"
-                         @click="handleShowHistoryVersion(scope.$index, scope.row)"
-                         round>{{ $t('interface.historyVersion') }}</el-button>
-              <el-button v-if="$can('API','D') && scope.row.status===false" size="small"
-                         type="danger"
-                         icon="el-icon-delete"
-                         @click="handleDelete(scope.$index, scope.row)"
-                         round>{{ $t('common.delete') }}</el-button>
+              <!-- The menu is appended to body (el-dropdown's default), so it escapes the
+                   fixed column's overflow clipping. Its items keep the $can gates the row
+                   buttons used to carry. -->
+              <el-dropdown trigger="click"
+                           placement="bottom-end"
+                           @command="command => handleMoreCommand(command, scope.row)">
+                <el-button size="small"
+                           icon="el-icon-more"
+                           round>{{ $t('interface.more') }}</el-button>
+                <el-dropdown-menu slot="dropdown">
+                  <el-dropdown-item v-if="$can('API','U') && scope.row.status===false"
+                                    command="quickOnline"
+                                    icon="el-icon-s-promotion">{{ $t('interface.quickOnline') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="$can('API','U')"
+                                    command="publish"
+                                    icon="el-icon-position">{{ $t('interface.publish') }}</el-dropdown-item>
+                  <el-dropdown-item command="history"
+                                    icon="el-icon-time">{{ $t('interface.historyVersion') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="$can('API','D') && scope.row.status===false"
+                                    command="delete"
+                                    icon="el-icon-delete"
+                                    divided>{{ $t('common.delete') }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </el-dropdown>
             </el-button-group>
           </template>
         </el-table-column>
@@ -674,6 +678,22 @@ export default {
       // back to the draft, so the content is shown by that one renderer instead of a second copy here
       this.historyDialogVisible = false;
       this.$router.push({ path: '/interface/detail', query: { id: this.selectRowId, commitId: row.commitId } });
+    },
+    /**
+     * Row actions that do not earn a button of their own — the table's 操作 column only
+     * shows the lifecycle action, 编辑 and the 更多 menu; the commands below are its items.
+     * The handlers ignore the row index, so 0 is passed like the other callers do.
+     */
+    handleMoreCommand: function (command, row) {
+      if (command === 'quickOnline') {
+        this.handleQuickOnline(0, row);
+      } else if (command === 'publish') {
+        this.handlePublish(0, row);
+      } else if (command === 'history') {
+        this.handleShowHistoryVersion(0, row);
+      } else if (command === 'delete') {
+        this.handleDelete(0, row);
+      }
     },
     formatVersionOnline: function (row) {
       if (row.online === true) {

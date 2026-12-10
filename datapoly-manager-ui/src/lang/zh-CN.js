@@ -253,6 +253,7 @@ export default {
     goOffline: '下线',
     publish: '发版',
     historyVersion: '历史版本',
+    more: '更多',
     publishNewVersion: '发布新版本',
     versionDesc: '版本描述',
     selectOnlineVersion: '选择上线版本',

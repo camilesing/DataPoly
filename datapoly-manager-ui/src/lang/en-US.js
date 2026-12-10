@@ -253,6 +253,7 @@ export default {
     goOffline: 'Offline',
     publish: 'Publish',
     historyVersion: 'Version History',
+    more: 'More',
     publishNewVersion: 'Publish New Version',
     versionDesc: 'Version Description',
     selectOnlineVersion: 'Select Online Version',
