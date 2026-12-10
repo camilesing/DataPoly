@@ -3,6 +3,7 @@
 package com.cs.core.servlet;
 
 import com.cs.cache.CacheFactory;
+import com.cs.common.auth.ClientAccount;
 import com.cs.common.auth.ClientAuthenticator;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.AccessToken;
@@ -244,14 +245,7 @@ public class ClientTokenService {
     }
 
     private boolean isTokenExpired(AppClientEntity appClient, long currentTimestamp) {
-        Long expireAt = appClient.getExpireAt();
-        if (Objects.nonNull(expireAt) && expireAt > 0) {
-            return expireAt <= currentTimestamp;
-        }
-        if (DurationTimeEnum.TIME_VALUE == appClient.getExpireDuration()) {
-            return true;
-        }
-        return false;
+        return ClientAccount.isExpired(appClient.getExpireDuration(), appClient.getExpireAt(), currentTimestamp);
     }
 
     private boolean isOneTimeToken(AppClientEntity appClient) {

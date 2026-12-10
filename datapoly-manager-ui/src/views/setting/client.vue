@@ -160,7 +160,8 @@
                         label-width="120px"
                         prop="authType"
                         style="width:85%">
-            <el-select v-model="createform.authType">
+            <el-select v-model="createform.authType"
+                       @change="onAuthTypeChange">
               <el-option v-for="item in authTypes"
                          :key="item.type"
                          :label="item.name"
@@ -179,7 +180,8 @@
               <el-option :label="$t('setting.neverExpire')"
                          value="EXPIRE_FOR_EVER"></el-option>
               <el-option :label="$t('setting.onceExpire')"
-                         value="EXPIRE_ONLY_ONCE"></el-option>
+                         value="EXPIRE_ONLY_ONCE"
+                         :disabled="!isBuiltInAuth"></el-option>
               <el-option :label="'5' + $t('common.minutes')"
                          value="EXPIRE_05_MIN"></el-option>
               <el-option :label="'30' + $t('common.minutes')"
@@ -329,6 +331,13 @@ export default {
       createFormVisible: false
     }
   },
+  computed: {
+    // 「一次性」到期靠内置 token 的一次性令牌兑现，其他算法没有这个令牌，服务端会拒绝该组合
+    isBuiltInAuth: function () {
+      const selected = this.authTypes.find(item => item.type === this.createform.authType)
+      return !selected || selected.defaultType
+    }
+  },
   methods: {
     loadData: function () {
       this.$http({
@@ -366,6 +375,12 @@ export default {
     defaultAuthType: function () {
       const selected = this.authTypes.find(item => item.defaultType) || this.authTypes[0];
       return selected ? selected.type : 'token';
+    },
+    // 切到非内置算法时清掉已选的「一次性」，否则下拉会停在一个已置灰的选项上
+    onAuthTypeChange: function () {
+      if (!this.isBuiltInAuth && this.createform.expireTime === 'EXPIRE_ONLY_ONCE') {
+        this.createform.expireTime = ''
+      }
     },
     loadAllGroups: function () {
       this.$http({
