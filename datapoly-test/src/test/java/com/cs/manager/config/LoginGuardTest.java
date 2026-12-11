@@ -3,10 +3,13 @@
 package com.cs.manager.config;
 
 import com.cs.common.exception.*;
+import com.cs.manager.WarnLogCapture;
 import org.junit.*;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -200,6 +203,78 @@ public class LoginGuardTest {
         // the stored window is past 60s: this call opens a fresh window (count=1, allowed)
         // instead of incrementing the stale one to 2 and rejecting
         guard.checkAllowed("admin", "10.0.0.1");
+    }
+
+    // ------------------------------------------------------------------
+    // log forgery
+    // ------------------------------------------------------------------
+
+    /** The log-safe form: no line break survives, and the rest is cut to the 64 characters the log shows. */
+    @Test
+    public void logSafeRemovesLineBreaksAndCapsTheLength() {
+        Assert.assertEquals("adminEVIL injected", LoginGuard.logSafe("admin\r\nEVIL\n injected"));
+        Assert.assertEquals("", LoginGuard.logSafe("\r\n"));
+        Assert.assertEquals("10.0.0.1", LoginGuard.logSafe("10.0.0.1"));
+        Assert.assertNull(LoginGuard.logSafe(null));
+
+        String longName = String.join("", Collections.nCopies(200, "x"));
+        Assert.assertEquals(64, LoginGuard.logSafe(longName).length());
+        Assert.assertEquals(longName.substring(0, 64), LoginGuard.logSafe(longName));
+
+        // the breaks go before the cut, so nothing cut off the end can smuggle one in
+        String tricky = String.join("", Collections.nCopies(63, "x")) + "\r\nFORGED";
+        String safe = LoginGuard.logSafe(tricky);
+        Assert.assertEquals(64, safe.length());
+        Assert.assertFalse(safe, safe.contains("\n") || safe.contains("\r"));
+    }
+
+    /**
+     * Regression: the username is the caller's choice and the logback pattern prints {@code %msg}
+     * unescaped, so a name with CR/LF in it could forge log lines (a fake lock notice, or a blank
+     * line hiding the real one). Both of the guard's own log lines go through log-safe values.
+     */
+    @Test
+    public void theGuardsLogLinesCannotBeForgedThroughUsernameOrAddress() {
+        WarnLogCapture captured = WarnLogCapture.attach(LoginGuard.class);
+        try {
+            guard.rateLimitPerMinute = 1;
+            guard.checkAllowed("admin\r\n[INFO ] forged line", "10.0.0.1\n[WARN ] forged");
+            try {
+                guard.checkAllowed("admin\r\n[INFO ] forged line", "10.0.0.1\n[WARN ] forged");
+                Assert.fail("expected rate limited exception");
+            } catch (CommonException expected) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, expected.getCode());
+            }
+            guard.failLockThreshold = 1;
+            guard.recordFailure("victim\r\nFORGED", "10.0.0.2\rFORGED");
+
+            List<String> messages = captured.messages();
+            Assert.assertEquals(2, messages.size());
+            for (String message : messages) {
+                Assert.assertFalse(message, message.contains("\n") || message.contains("\r"));
+            }
+            Assert.assertTrue(messages.get(0), messages.get(0).contains("Login rate limited, key:admin[info ] forged line@10.0.0.1[WARN ] forged"));
+            Assert.assertTrue(messages.get(1), messages.get(1).contains("Login locked for [300] seconds, key:victimforged@10.0.0.2FORGED"));
+        } finally {
+            captured.detach();
+        }
+    }
+
+    /** The buckets themselves are untouched by the log-safe form: the key keeps its full, raw input. */
+    @Test
+    public void logSafeOnlyChangesWhatIsLoggedNotTheBuckets() {
+        guard.failLockThreshold = 1;
+        guard.recordFailure("a\r\nb", "10.0.0.1");
+
+        // folded like the account lookup: a line break inside the name makes it another bucket,
+        // so the raw spelling stays locked while its log-safe spelling is a different bucket
+        guard.checkAllowed("ab", "10.0.0.1");
+        try {
+            guard.checkAllowed("a\r\nb", "10.0.0.1");
+            Assert.fail("expected the raw spelling to be locked");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
+        }
     }
 
     @SuppressWarnings("unchecked")

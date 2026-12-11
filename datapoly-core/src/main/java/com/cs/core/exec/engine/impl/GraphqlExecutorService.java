@@ -25,6 +25,7 @@ import graphql.GraphQL;
 import graphql.GraphqlErrorBuilder;
 import graphql.analysis.MaxQueryDepthInstrumentation;
 import graphql.execution.DataFetcherResult;
+import graphql.introspection.Introspection;
 import graphql.schema.DataFetcher;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.transform.FieldVisibilitySchemaTransformation;
@@ -106,18 +107,27 @@ public class GraphqlExecutorService extends AbstractExecutorEngine {
 
         RequestContext context = new RequestContext(this.dataSource, this.productType, strategy,
                 dollarSubstitutionAllowed, this.printSqlLog, variables);
-        ExecutionInput input = ExecutionInput.newExecutionInput()
+        ExecutionInput.Builder executionInput = ExecutionInput.newExecutionInput()
                 .query(query)
                 .variables(variables)
-                .context(context)
-                .build();
+                .context(context);
+        if (!Boolean.parseBoolean(getProperty(INTROSPECTION_KEY, "true"))) {
+            // Introspection off: graphql-java answers __schema/__type with a GraphQL error on this request.
+            // The __-prefixed fields are also pruned from the cached schema at build time, but that alone
+            // never blocked the meta-fields: they are system fields the library resolves irrespective of
+            // the query type it was handed
+            executionInput.graphQLContext(graphQLContext ->
+                    graphQLContext.put(Introspection.INTROSPECTION_DISABLED, true));
+        }
+        ExecutionInput input = executionInput.build();
         long timeoutSeconds = getIntegerProperty(TIMEOUT_KEY, DEFAULT_TIMEOUT_SECONDS);
         Future<ExecutionResult> future = graphql.executeAsync(input);
         try {
             ExecutionResult result = future.get(timeoutSeconds, TimeUnit.SECONDS);
             return Collections.singletonList(result.toSpecification());
         } catch (TimeoutException e) {
-            // cancel the abandoned execution: fetchers keep holding JDBC connections otherwise
+            // Only stops this thread waiting: CompletableFuture.cancel(true) does not interrupt a
+            // fetcher that is already running, so its SQL runs until the statement timeout releases it.
             future.cancel(true);
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "api.graphql.execute.timeout",
                     timeoutSeconds);
@@ -176,7 +186,9 @@ public class GraphqlExecutorService extends AbstractExecutorEngine {
         GraphQLSchema schema = template.buildGraphQLSchema(
                 (coordinates, sql) -> sqlDataFetcher(new XmlSqlTemplate(sql)));
         if (!Boolean.parseBoolean(getProperty(INTROSPECTION_KEY, "true"))) {
-            // Introspection off: strip the __schema/__type meta-fields from the assembled schema
+            // Introspection off: hide the __-prefixed fields from the assembled schema. This is not what
+            // blocks __schema/__type (system fields, see the per-request switch in execute()) — it keeps
+            // the library from exposing the remaining introspection surface
             schema = new FieldVisibilitySchemaTransformation(
                     environment -> !environment.getSchemaElement().getName().startsWith("__")).apply(schema);
         }

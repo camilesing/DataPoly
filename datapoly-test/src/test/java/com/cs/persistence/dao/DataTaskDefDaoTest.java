@@ -138,13 +138,17 @@ public class DataTaskDefDaoTest {
     @Test
     public void searchAllWithoutTextKeepsTheFilterEmpty() {
         DataTaskDefEntity entity = DataTaskDefEntity.builder().build();
-        for (String noText : new String[]{null, ""}) {
+        String[] noTexts = {null, ""};
+        for (int round = 0; round < noTexts.length; round++) {
+            String noText = noTexts[round];
             recorder.stub("selectList", Collections.singletonList(entity));
             assertSame(entity, dao.searchAll(noText).get(0));
 
-            QueryWrapper<DataTaskDefEntity> wrapper = wrapperOf(recorder.argsOf("selectList"));
+            // the wrapper of this round — the first one used to be inspected twice, so the
+            // empty-text branch was never really looked at
+            QueryWrapper<DataTaskDefEntity> wrapper = wrapperOf(recorder.calls.get("selectList").get(round));
             wrapper.getSqlSegment();
-            assertTrue("no like parameters may leak in for empty text",
+            assertTrue("no like parameters may leak in for empty text '" + noText + "'",
                     wrapper.getParamNameValuePairs().isEmpty());
         }
     }

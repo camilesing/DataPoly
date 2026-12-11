@@ -49,6 +49,24 @@ public class PageUtilsTest {
     }
 
     @Test
+    public void testInMemoryPaginationWithAnOffsetThatOverflowsAnIntYieldsAnEmptyPage() {
+        // (pageNum - 1) * pageSize wrapped around to a negative int, and list.get(negative) answered with an
+        // IndexOutOfBoundsException instead of the empty page such an offset describes
+        List<Integer> data = Arrays.asList(1, 2, 3);
+        int[][] pagings = {
+                {Integer.MAX_VALUE, 2},
+                {Integer.MAX_VALUE, Integer.MAX_VALUE},
+                {46342, 46342},          // (page - 1) * page size just past Integer.MAX_VALUE
+                {Integer.MAX_VALUE, 1},  // the offset itself still fits: simply past the end
+                {2, Integer.MAX_VALUE}};
+        for (int[] paging : pagings) {
+            PageResult<Integer> page = PageUtils.getPage(data, paging[0], paging[1]);
+            assertTrue(paging[0] + "/" + paging[1], page.getData().isEmpty());
+            assertEquals(paging[0] + "/" + paging[1], 3, page.getPagination().getTotal());
+        }
+    }
+
+    @Test
     public void testInMemoryPaginationInvalidInputReturnsWholeList() {
         PageResult<Integer> page = PageUtils.getPage(Arrays.asList(1, 2, 3), 0, 0);
         assertEquals(Arrays.asList(1, 2, 3), page.getData());

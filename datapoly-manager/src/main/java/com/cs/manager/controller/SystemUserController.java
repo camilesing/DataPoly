@@ -5,6 +5,8 @@ package com.cs.manager.controller;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.PageResult;
 import com.cs.common.dto.ResultEntity;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.EntitySearchRequest;
 import com.cs.core.dto.SystemUserCreateRequest;
 import com.cs.core.dto.SystemUserDetailResponse;
@@ -14,6 +16,7 @@ import com.cs.core.dto.SystemUserUpdateRequest;
 import com.cs.core.dto.UserPermissionResponse;
 import com.cs.core.dto.UserPermissionSaveRequest;
 import com.cs.core.service.SystemUserService;
+import com.cs.manager.config.LoginGuard;
 import com.cs.manager.security.RequireAdmin;
 import com.cs.manager.service.PermissionService;
 import com.cs.manager.service.SystemUserManageService;
@@ -40,6 +43,9 @@ public class SystemUserController {
 
     @Resource
     private PermissionService permissionService;
+
+    @Resource
+    private LoginGuard loginGuard;
 
     @Operation(summary = "用户详情", description = "根据用户ID获取用户详情")
     @GetMapping(value = "/detail/id", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -73,7 +79,21 @@ public class SystemUserController {
     public ResultEntity changeOwnPassword(HttpServletRequest request,
                                           @RequestParam("oldPassword") String oldPassword,
                                           @RequestParam("newPassword") String newPassword) {
-        systemUserService.changeOwnPassword(request, oldPassword, newPassword);
+        String username = request.getAttribute("username").toString();
+        String remoteAddr = request.getRemoteAddr();
+        // The login guard, for the same reason as on /user/login: without it whoever holds a session
+        // could guess that account's password online (rate limit + consecutive-failure lockout)
+        loginGuard.checkAllowed(username, remoteAddr);
+        try {
+            systemUserService.changeOwnPassword(request, oldPassword, newPassword);
+        } catch (CommonException e) {
+            // only a wrong old password counts as a guess; a rejected new password (length policy) does not
+            if (ResponseErrorCode.ERROR_USER_PASSWORD_WRONG == e.getCode()) {
+                loginGuard.recordFailure(username, remoteAddr);
+            }
+            throw e;
+        }
+        loginGuard.recordSuccess(username, remoteAddr);
         return ResultEntity.success();
     }
 

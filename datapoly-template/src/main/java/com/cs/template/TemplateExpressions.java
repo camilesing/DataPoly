@@ -25,8 +25,12 @@ import java.util.Set;
  * executor host, which is exactly what the script sandbox (S1) exists to prevent.
  *
  * <p>The verdict is taken on OGNL's own syntax tree, i.e. by the very parser MyBatis evaluates with:
- * property paths, literals, operators and methods on the request's own values are untouched, and no
- * quoting or spelling of a forbidden construct can hide it.
+ * property paths, literals, operators and methods on the request's own values are untouched. What is
+ * matched is a name as it is written: a constant property name ({@code x.class} and {@code x['class']}
+ * alike) and a method name, which OGNL keeps as a parse-time constant. A property name assembled at
+ * runtime ({@code x['cla' + 'ss']}) is no constant and is outside this static check; it would only
+ * matter for a value that already is a Class or a class loader, and every construct that produces one
+ * is rejected here.
  */
 final class TemplateExpressions {
 
@@ -38,9 +42,13 @@ final class TemplateExpressions {
                     "getConstructor", "getConstructors", "getDeclaredConstructor",
                     "getResource", "getResourceAsStream")));
 
-    /** Navigation paths to the same: {@code x.class} and {@code x['class']} both lead to a Class. */
+    /**
+     * Navigation paths to the same: {@code x.class} and {@code x['class']} both lead to a Class;
+     * {@code classLoader}, {@code protectionDomain} (which hands out the class loader and the code
+     * location) and {@code contextClassLoader} lead on from one.
+     */
     private static final Set<String> REFLECTION_PROPERTIES = Collections.unmodifiableSet(
-            new HashSet<>(Arrays.asList("class", "classLoader")));
+            new HashSet<>(Arrays.asList("class", "classLoader", "protectionDomain", "contextClassLoader")));
 
     private TemplateExpressions() {
         throw new IllegalStateException("Utility class");

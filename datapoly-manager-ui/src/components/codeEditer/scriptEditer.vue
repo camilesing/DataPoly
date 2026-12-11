@@ -63,17 +63,28 @@ export default {
       require('brace/theme/chrome')   // theme
       require('brace/theme/vibrant_ink') // theme
       require('brace/snippets/groovy') //snippet
-      this.setCompletionHints(this.keywordHints)
+      this.registerCompleter()
     },
-    setCompletionHints: function (data) {
+    /**
+     * One completer per editor instance, registered once when the editor is created. ace keeps
+     * every completer for the life of the page (its list has no removal API), so registering
+     * again on each setTableHints piled up closures that all kept answering, each with the hint
+     * list of its own day. This one reads this.keywordHints at call time; setTableHints only
+     * replaces the data.
+     */
+    registerCompleter: function () {
       let langTools = ace.acequire('ace/ext/language_tools')
       const completer = {
-        getCompletions: function (editors, session, pos, prefix, callback) {
+        getCompletions: (editor, session, pos, prefix, callback) => {
+          // ace 的补全器列表全局共享、没有移除 API：每次进页面新建的编辑器都会再注册一个，
+          // 每个补全器只应答自己那个编辑器的请求，否则重进 N 次后同一份提示会重复 N 份
+          if (editor !== this.editor) {
+            return callback(null, [])
+          }
           if (prefix.length === 0) {
             return callback(null, [])
-          } else {
-            return callback(null, data)
           }
+          return callback(null, this.keywordHints)
         }
       }
       langTools.addCompleter(completer)
@@ -98,14 +109,12 @@ export default {
       for (let i = 0; i < data.length; i++) {
         this.keywordHints.push(data[i]);
       }
-      this.setCompletionHints(this.keywordHints)
     },
     queryContent: function () {
       return [this.editor.getValue()]
     },
     resetEditor: function (value) {
       this.editor.setValue(value);
-      console.log("scriptEditor.reset:"+value)
     }
   },
   mounted () {

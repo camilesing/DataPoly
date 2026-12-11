@@ -3,6 +3,8 @@
 package com.cs.core.util;
 
 import com.cs.common.consts.Constants;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import org.junit.*;
 
 import java.util.*;
@@ -55,6 +57,30 @@ public class PageSizeUtilsTest {
         Map<String, Object> params = new HashMap<>();
         params.put(Constants.PARAM_PAGE_SIZE, 20);
         Assert.assertTrue(PageSizeUtils.shouldAppendPagination(params));
+    }
+
+    @Test
+    public void offsetOverflowIsRejectedWithoutCappingThePageSize() {
+        // any size on the first page is fine: the guard bounds the page window, not the size itself
+        PageSizeUtils.checkPageOffset(1, Integer.MAX_VALUE);
+        // half the int range per page: the second page still ends exactly at Integer.MAX_VALUE
+        PageSizeUtils.checkPageOffset(2, 1073741823);
+
+        // apiPageSize=2000000000 with page=2: the offset fits, but the Oracle/DB2/Sybase upper bound
+        // page * size wraps to a negative int
+        assertPageRejected(2, 2000000000);
+        // the plain offset overflows from the third page on
+        assertPageRejected(3, 2000000000);
+        assertPageRejected(Integer.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    private static void assertPageRejected(int page, int size) {
+        try {
+            PageSizeUtils.checkPageOffset(page, size);
+            Assert.fail("page=" + page + " size=" + size + " must be rejected");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
     }
 
     @Test

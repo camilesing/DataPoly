@@ -1,6 +1,9 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
+import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.LoginTokenEntity;
@@ -10,7 +13,6 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.lang.reflect.Proxy;
-import java.sql.Timestamp;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -171,13 +173,23 @@ public class LoginTokenDaoTest {
         assertTrue(wrapper.getParamNameValuePairs().containsValue(12345L));
     }
 
+    /**
+     * The entity must map onto exactly the columns of DATAPOLY_LOGIN_TOKEN: the five of the
+     * V1_7_0 migration, the same in its MySQL and PostgreSQL flavor. The lambda wrappers above
+     * resolve their column names through this TableInfo, so a name that drifted from the schema
+     * would only ever surface as an SQL error once the statement runs.
+     */
     @Test
     public void entityColumnsResolveAgainstRealSchemaNaming() {
-        // sanity for the TableInfo registration the lambda wrappers above relied on:
-        // every column referenced by the dao must map onto the declared @TableField names
-        LoginTokenEntity probe = LoginTokenEntity.builder().accessToken("a").username("u").build();
-        probe.setCreateAt(Timestamp.valueOf("2026-01-01 00:00:00").getTime() / 1000);
-        probe.setExpireAt(probe.getCreateAt() + 60L);
-        assertEquals(Long.valueOf(probe.getCreateAt() + 60L), probe.getExpireAt());
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(LoginTokenEntity.class);
+        assertNotNull("the entity must be registered through initTableInfo", tableInfo);
+
+        Set<String> columns = new TreeSet<>();
+        columns.add(tableInfo.getKeyColumn());
+        for (TableFieldInfo field : tableInfo.getFieldList()) {
+            columns.add(field.getColumn());
+        }
+        assertEquals(new TreeSet<>(Arrays.asList("id", "access_token", "username", "create_at", "expire_at")),
+                columns);
     }
 }

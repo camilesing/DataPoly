@@ -13,7 +13,11 @@ import com.cs.core.datatask.DataTaskSinkRegistry;
 import com.cs.core.dto.*;
 import com.cs.core.service.ApiAssignmentService;
 import com.cs.manager.service.PermissionService;
+import com.cs.persistence.util.PageUtils;
+import com.github.pagehelper.Page;
+import com.github.pagehelper.PageHelper;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.security.authorization.AuthorizationDeniedException;
@@ -26,7 +30,9 @@ import static org.junit.Assert.*;
 /**
  * Every endpoint is a thin delegation over {@link DataTaskService}: the service result
  * (or plain success) is wrapped untouched, the submit user comes from the request
- * attribute the session interceptor set, and list/jobs default missing paging to 0.
+ * attribute the session interceptor set, and list is paged in the database (missing paging falls
+ * back to the PageUtils defaults). The job search returns the page the service built (database
+ * paging) untouched.
  */
 public class DataTaskControllerTest {
 
@@ -41,6 +47,11 @@ public class DataTaskControllerTest {
         Long jobViewed;
         Long cancelled;
         DataTaskSearchRequest listed;
+        /** The page PageHelper armed when the service ran its search query. */
+        Page<?> armedPage;
+        /** When set, the stub answers like the PageHelper interceptor: a window of {@code dbRows} and {@code dbTotal}. */
+        List<DataTaskBaseResponse> dbRows;
+        long dbTotal;
         DataTaskJobSearchRequest jobsQueried;
 
         Long createResult = 1L;
@@ -49,7 +60,7 @@ public class DataTaskControllerTest {
         DataTaskDetailResponse detailResult = DataTaskDetailResponse.builder().build();
         List<DataTaskBaseResponse> listResult = new ArrayList<>();
         DataTaskJobView jobViewResult = DataTaskJobView.builder().build();
-        List<DataTaskJobView> jobViewsResult = new ArrayList<>();
+        PageResult<DataTaskJobView> jobViewsResult = pagedJobViews();
 
         @Override
         public Long create(DataTaskSaveRequest request) {
@@ -74,8 +85,16 @@ public class DataTaskControllerTest {
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public List<DataTaskBaseResponse> list(DataTaskSearchRequest request) {
             listed = request;
+            armedPage = PageHelper.getLocalPage();
+            if (null != dbRows) {
+                Page<DataTaskBaseResponse> window = (Page<DataTaskBaseResponse>) armedPage;
+                window.setTotal(dbTotal);
+                window.addAll(dbRows);
+                return window;
+            }
             return listResult;
         }
 
@@ -104,9 +123,21 @@ public class DataTaskControllerTest {
         }
 
         @Override
-        public List<DataTaskJobView> jobViews(DataTaskJobSearchRequest request) {
+        public PageResult<DataTaskJobView> jobViews(DataTaskJobSearchRequest request) {
             jobsQueried = request;
             return jobViewsResult;
+        }
+
+        /** One job on page 2 of 41: lets the test tell the service's page from a fresh default. */
+        private static PageResult<DataTaskJobView> pagedJobViews() {
+            PageResult<DataTaskJobView> page = new PageResult<>();
+            page.setData(Collections.singletonList(DataTaskJobView.builder().id(6L).build()));
+            PageResult.Pagination pagination = new PageResult.Pagination();
+            pagination.setPage(2);
+            pagination.setTotal(41);
+            pagination.setSize(20);
+            page.setPagination(pagination);
+            return page;
         }
     }
 
@@ -308,26 +339,74 @@ public class DataTaskControllerTest {
         return param;
     }
 
+    @After
+    public void releaseArmedPage() {
+        // the stub runs no MyBatis query, so nothing clears the page PageHelper armed on this thread
+        PageHelper.clearPage();
+    }
+
+    /**
+     * The list is paged in the database: the paging of the request is what PageHelper arms for the
+     * service's search query, a missing page or size falls back to the PageUtils defaults (not the
+     * whole table), and the window the query returned is handed back untouched.
+     */
     @Test
-    public void listReturnsPagedResultAndDefaultsMissingPaging() {
+    public void listIsPagedByTheDatabaseAndMissingPagingTakesTheDefaults() {
+        controller.list(new DataTaskSearchRequest());
+        assertNotNull("the list query must be paged", service.armedPage);
+        assertEquals(1, service.armedPage.getPageNum());
+        assertEquals(PageUtils.MAX_PAGE_SIZE, service.armedPage.getPageSize());
+
+        // page 2 of 41 rows: only that window crossed the database
+        service.dbTotal = 41L;
+        service.dbRows = Collections.singletonList(DataTaskBaseResponse.builder().id(21L).build());
+        DataTaskSearchRequest paged = new DataTaskSearchRequest();
+        paged.setPage(2);
+        paged.setSize(20);
+        PageResult<DataTaskBaseResponse> result = controller.list(paged);
+
+        assertSame(paged, service.listed);
+        assertEquals(2, service.armedPage.getPageNum());
+        assertEquals(20, service.armedPage.getPageSize());
+        assertEquals(1, result.getData().size());
+        assertEquals(Long.valueOf(21L), result.getData().get(0).getId());
+        assertEquals(41, result.getPagination().getTotal());
+        assertEquals(2, result.getPagination().getPage());
+        assertEquals(20, result.getPagination().getSize());
+    }
+
+    /** A size above the PageUtils cap is cut to the cap before it reaches the query. */
+    @Test
+    public void listCapsAnOversizedPageBeforeTheQuery() {
+        DataTaskSearchRequest request = new DataTaskSearchRequest();
+        request.setPage(1);
+        request.setSize(PageUtils.MAX_PAGE_SIZE * 10);
+        controller.list(request);
+
+        assertEquals(PageUtils.MAX_PAGE_SIZE, service.armedPage.getPageSize());
+    }
+
+    /**
+     * The enabled flag is not a column of the search query: the service filters it in memory
+     * afterwards, so an enabled-filtered request still pages after that filter (in memory) — a
+     * LIMIT before it would hand back short pages and a total of the unfiltered rows.
+     */
+    @Test
+    public void enabledFilterKeepsPagingAfterTheInMemoryFilter() {
         service.listResult = new ArrayList<>(Arrays.asList(
                 DataTaskBaseResponse.builder().id(1L).build(),
                 DataTaskBaseResponse.builder().id(2L).build()));
 
-        DataTaskSearchRequest unpaged = new DataTaskSearchRequest();
-        PageResult<DataTaskBaseResponse> whole = controller.list(unpaged);
-        assertSame(service.listResult, whole.getData());
-        assertEquals(2, whole.getData().size());
-        assertEquals(0, whole.getPagination().getPage());
-        assertEquals(0, whole.getPagination().getSize());
-        assertEquals(2, whole.getPagination().getTotal());
+        DataTaskSearchRequest request = new DataTaskSearchRequest();
+        request.setEnabled(true);
+        request.setPage(2);
+        request.setSize(1);
+        PageResult<DataTaskBaseResponse> slice = controller.list(request);
 
-        DataTaskSearchRequest paged = new DataTaskSearchRequest();
-        paged.setPage(2);
-        paged.setSize(1);
-        PageResult<DataTaskBaseResponse> slice = controller.list(paged);
+        assertNull("no database page may be armed before an in-memory filter", service.armedPage);
         assertEquals(1, slice.getData().size());
         assertEquals(Long.valueOf(2L), slice.getData().get(0).getId());
+        assertEquals(2, slice.getPagination().getTotal());
         assertEquals(2, slice.getPagination().getPage());
         assertEquals(1, slice.getPagination().getSize());
     }
@@ -361,10 +440,14 @@ public class DataTaskControllerTest {
         assertEquals(Long.valueOf(6L), service.jobViewed);
 
         DataTaskJobSearchRequest search = new DataTaskJobSearchRequest();
-        service.jobViewsResult = Collections.singletonList(DataTaskJobView.builder().id(6L).build());
         PageResult<DataTaskJobView> jobs = controller.jobs(search);
-        assertSame(service.jobViewsResult, jobs.getData());
-        assertEquals(1, jobs.getPagination().getTotal());
+        // the page the service resolved in the database is handed back as it is — not re-paged
+        // in memory from whatever paging the request carried (here: none)
+        assertSame(service.jobViewsResult, jobs);
+        assertEquals(Long.valueOf(6L), jobs.getData().get(0).getId());
+        assertEquals(41, jobs.getPagination().getTotal());
+        assertEquals(2, jobs.getPagination().getPage());
+        assertEquals(20, jobs.getPagination().getSize());
         assertSame(search, service.jobsQueried);
 
         ResultEntity cancel = controller.cancel(6L);

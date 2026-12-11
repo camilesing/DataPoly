@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 
 import { getAuth, clearAuth } from './authStorage'
+import { resetPermissions } from './permissions'
 
 /**
  * Log out: revoke the session on the server and drop the local login state.
@@ -23,6 +24,10 @@ export function logout (http, router) {
     })
   }
   clearAuth()
+  // The permission matrix is module state that outlives the login state: drop it with the
+  // token, or the next account that signs in inside this tab starts with the buttons the
+  // previous one was allowed to see (refreshPermissions re-fetches its own matrix).
+  resetPermissions()
   router.push('/login').catch(() => {
   })
 }

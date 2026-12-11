@@ -5,6 +5,7 @@ import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.*;
 import com.cs.core.dto.DatabaseTypeDriverResponse;
 import org.junit.*;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.IOException;
@@ -21,6 +22,10 @@ import static org.junit.Assert.*;
  * and empty version folders must not break or pollute the resulting driver registry.
  */
 public class DriverLoadServiceTest {
+
+    /** Every driver tree lives under a folder the rule removes again: the temp directories used to stay behind for good. */
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     private DriverLoadService service;
     private File mysqlDriverFile;
@@ -122,7 +127,7 @@ public class DriverLoadServiceTest {
 
     @Test
     public void loadDriversFailsWhenBasePathMissing() throws Exception {
-        setBasePath(service, Files.createTempDirectory("no-drivers").resolve("absent").toString());
+        setBasePath(service, tempDirectory("no-drivers").resolve("absent").toString());
         try {
             service.loadDrivers();
             fail("missing base path must fail startup");
@@ -174,7 +179,7 @@ public class DriverLoadServiceTest {
 
     @Test
     public void getDriversListsJarFilesAndSkipsDotFiles() throws Exception {
-        Path dir = Files.createTempDirectory("driver-version");
+        Path dir = tempDirectory("driver-version");
         touch(dir.resolve("a.jar"));
         touch(dir.resolve("b.jar"));
         touch(dir.resolve(".DS_Store"));
@@ -198,8 +203,13 @@ public class DriverLoadServiceTest {
         assertTrue(service.getDrivers(ProductTypeEnum.HIVE).isEmpty());
     }
 
-    private static Path newBase() throws IOException {
-        return Files.createTempDirectory("dp-drivers");
+    private Path newBase() throws IOException {
+        return tempDirectory("dp-drivers");
+    }
+
+    /** A uniquely named directory under the rule's root: unique per call, deleted after the test. */
+    private Path tempDirectory(String prefix) throws IOException {
+        return Files.createTempDirectory(temporaryFolder.getRoot().toPath(), prefix);
     }
 
     private static void touch(Path file) throws IOException {

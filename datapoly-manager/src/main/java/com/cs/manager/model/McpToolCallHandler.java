@@ -7,6 +7,7 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.*;
 import com.cs.common.enums.ParamTypeEnum;
+import com.cs.common.exception.CommonException;
 import com.cs.core.exec.ApiExecuteService;
 import com.cs.core.service.SystemParamService;
 import com.cs.core.util.JacksonUtils;
@@ -19,6 +20,7 @@ import com.google.common.collect.Lists;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 
 import java.util.*;
@@ -26,6 +28,7 @@ import java.util.*;
 /**
  * https://mcp-docs.cn/docs/concepts/tools
  */
+@Slf4j
 public class McpToolCallHandler {
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
@@ -123,13 +126,21 @@ public class McpToolCallHandler {
         }
         // tools/call may omit `arguments` altogether; the tool then simply runs with none
         Map<String, Object> callArguments = null == arguments ? new HashMap<>() : arguments;
-        prepareArgumentsPageSizeParameter(online, callArguments);
         try {
+            // Argument preparation belongs inside the guarded block: a stored default value that does
+            // not convert to its parameter type must answer as a failed tool call, not as a 500 from
+            // the transport layer
+            prepareArgumentsPageSizeParameter(online, callArguments);
             ResultEntity<Object> resultEntity = apiExecuteService.execute(online, callArguments, true);
             String json = JacksonUtils.toJsonStr(resultEntity.getData(), online.getResponseFormat());
             McpSchema.TextContent content = new McpSchema.TextContent("操作成功，JSON格式的响应数据为:\n " + json);
             return new McpSchema.CallToolResult(Lists.newArrayList(content), false);
         } catch (Throwable t) {
+            // A business failure is the API's own answer; anything else (NPE, lost connection, a
+            // DataAccessException) is a server fault and must leave a stack trace to debug
+            if (!(t instanceof CommonException)) {
+                log.warn("MCP tool [{}] failed, apiId={}", toolName, config.getId(), t);
+            }
             String message = null != t.getMessage() ? t.getMessage() : ExceptionUtil.getRootCauseMessage(t);
             return failure(message);
         }

@@ -2,6 +2,7 @@
 package com.cs.core.datatask;
 
 import com.cs.common.dto.ItemParam;
+import com.cs.common.dto.PageResult;
 import com.cs.common.enums.DataTaskStatus;
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
@@ -12,6 +13,7 @@ import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
+import com.cs.persistence.util.PageUtils;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -89,12 +91,26 @@ public class DataTaskServiceTest {
         final List<Map<String, Object>> finishFailureCalls = new ArrayList<>();
         final List<Boolean> pendingCancels = new ArrayList<>();
         final List<Boolean> runningCancelMarks = new ArrayList<>();
+        /** ids the cancel paths were asked to act on */
+        final List<Long> cancelledIds = new ArrayList<>();
+        private long idSequence;
         boolean hasActive;
         boolean cancelIfPendingResult = true;
         List<DataTaskJobEntity> searchResult = Collections.emptyList();
+        long searchTotal;
+        Long searchOffset;
+        Integer searchLimit;
+        Long searchDefId;
+        DataTaskStatus searchStatus;
+        boolean countCalled;
 
         @Override
         public void insert(DataTaskJobEntity entity) {
+            // IdType.AUTO: the database hands out the key and MyBatis-Plus writes it back into the entity,
+            // so submit() returns a real id and getById(null) must find nothing
+            if (null == entity.getId()) {
+                entity.setId(++idSequence);
+            }
             inserted.add(entity);
         }
 
@@ -132,13 +148,19 @@ public class DataTaskServiceTest {
 
         @Override
         public boolean cancelIfPending(Long id) {
+            cancelledIds.add(id);
             pendingCancels.add(Boolean.TRUE);
+            if (cancelIfPendingResult) {
+                getById(id).setStatus(DataTaskStatus.CANCELED);
+            }
             return cancelIfPendingResult;
         }
 
         @Override
         public boolean markCancelRequested(Long id) {
+            cancelledIds.add(id);
             runningCancelMarks.add(Boolean.TRUE);
+            getById(id).setCancelRequested(Boolean.TRUE);
             return true;
         }
 
@@ -148,8 +170,18 @@ public class DataTaskServiceTest {
         }
 
         @Override
-        public List<DataTaskJobEntity> search(Long defId, DataTaskStatus status) {
+        public List<DataTaskJobEntity> search(Long defId, DataTaskStatus status, long offset, int limit) {
+            searchDefId = defId;
+            searchStatus = status;
+            searchOffset = offset;
+            searchLimit = limit;
             return searchResult;
+        }
+
+        @Override
+        public long count(Long defId, DataTaskStatus status) {
+            countCalled = true;
+            return searchTotal;
         }
     }
 
@@ -408,6 +440,7 @@ public class DataTaskServiceTest {
         DataTaskRunRequest request = DataTaskRunRequest.builder().defId(11L).params(body).build();
 
         Long jobId = service.submit(request, "alice");
+        Assert.assertNotNull("the auto-increment key comes back from the insert", jobId);
 
         DataTaskJobEntity job = jobDao.getById(jobId);
         Assert.assertNotNull(job);
@@ -710,6 +743,7 @@ public class DataTaskServiceTest {
     public void jobViewParsesArtifactInfoAndSurvivesBadJson() {
         seedDef(27L, "task-view", true);
         Long jobId = service.submit(DataTaskRunRequest.builder().defId(27L).build(), "bob");
+        Assert.assertNotNull(jobId);
         DataTaskJobEntity job = jobDao.getById(jobId);
         job.setArtifactUri("oss://bucket/x");
         job.setArtifactInfo("{\"rows\":9,\"provider\":\"stub\"}");
@@ -728,6 +762,37 @@ public class DataTaskServiceTest {
                 service.jobView(jobId).getArtifactInfo().isEmpty());
     }
 
+    /**
+     * Regression: the fake used to leave the inserted id null, so submit() returned null and cancel/jobView
+     * resolved it through getById(null) to whatever row came first — with two jobs in one case that is the
+     * wrong one. Every job must be addressed by the id its own submit returned.
+     */
+    @Test
+    public void cancelAndJobViewAddressTheJobTheirOwnSubmitReturned() {
+        seedDef(29L, "task-two-jobs", true);
+        Long first = service.submit(DataTaskRunRequest.builder().defId(29L).build(), "alice");
+        Long second = service.submit(DataTaskRunRequest.builder().defId(29L).build(), "bob");
+        Assert.assertNotNull(first);
+        Assert.assertNotNull(second);
+        Assert.assertNotEquals("two inserts hand out two different keys", first, second);
+        Assert.assertNotSame(jobDao.getById(first), jobDao.getById(second));
+
+        service.cancel(second);
+
+        // the cancel reached exactly the second row; the first one is untouched
+        Assert.assertEquals(Collections.singletonList(second), jobDao.cancelledIds);
+        Assert.assertEquals(DataTaskStatus.CANCELED, jobDao.getById(second).getStatus());
+        Assert.assertEquals(DataTaskStatus.PENDING, jobDao.getById(first).getStatus());
+        Assert.assertEquals(Boolean.FALSE, jobDao.getById(first).getCancelRequested());
+
+        // and each view is built from its own record
+        Assert.assertEquals(second, service.jobView(second).getId());
+        Assert.assertEquals("bob", service.jobView(second).getSubmittedBy());
+        Assert.assertEquals(first, service.jobView(first).getId());
+        Assert.assertEquals("alice", service.jobView(first).getSubmittedBy());
+        Assert.assertEquals(DataTaskStatus.PENDING.name(), service.jobView(first).getStatus());
+    }
+
     @Test
     public void jobViewUnknownJobIsRejected() {
         try {
@@ -739,22 +804,77 @@ public class DataTaskServiceTest {
     }
 
     @Test
-    public void jobViewsMapsEveryRecordOfTheSearch() {
+    public void jobViewsMapsEveryRecordOfTheDatabasePage() {
         DataTaskJobEntity job = DataTaskJobEntity.builder()
                 .id(31L).defId(5L).defName("t").status(DataTaskStatus.RUNNING)
                 .cancelRequested(Boolean.TRUE).errorMessage("halfway").build();
         jobDao.searchResult = Collections.singletonList(job);
+        jobDao.searchTotal = 57L;
 
         DataTaskJobSearchRequest request = new DataTaskJobSearchRequest();
         request.setDefId(5L);
         request.setStatus(DataTaskStatus.RUNNING);
-        List<DataTaskJobView> views = service.jobViews(request);
+        request.setPage(3);
+        request.setSize(20);
+        PageResult<DataTaskJobView> page = service.jobViews(request);
 
+        List<DataTaskJobView> views = page.getData();
         Assert.assertEquals(1, views.size());
         Assert.assertEquals(Long.valueOf(31L), views.get(0).getId());
         Assert.assertEquals(Boolean.TRUE, views.get(0).getCancelRequested());
         Assert.assertEquals("RUNNING", views.get(0).getStatus());
         Assert.assertEquals("halfway", views.get(0).getErrorMessage());
+
+        // Regression: the window and the total are resolved in the database — the old path
+        // loaded the whole table (snapshot / params_json included) and sliced it in memory
+        Assert.assertEquals(Long.valueOf(5L), jobDao.searchDefId);
+        Assert.assertEquals(DataTaskStatus.RUNNING, jobDao.searchStatus);
+        Assert.assertEquals(Long.valueOf(40L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(20), jobDao.searchLimit);
+        Assert.assertTrue(jobDao.countCalled);
+
+        // the same envelope PageUtils.getPage always produced for this endpoint
+        Assert.assertEquals(Integer.valueOf(0), page.getCode());
+        Assert.assertEquals("success", page.getMessage());
+        Assert.assertEquals(57, page.getPagination().getTotal());
+        Assert.assertEquals(3, page.getPagination().getPage());
+        Assert.assertEquals(20, page.getPagination().getSize());
+    }
+
+    @Test
+    public void jobViewsAppliesThePageUtilsDefaultsCapAndLongOffset() {
+        jobDao.searchResult = Collections.emptyList();
+        jobDao.searchTotal = 0L;
+
+        // omitted paging: page 1 with the bounded default size, never an unbounded load
+        PageResult<DataTaskJobView> page = service.jobViews(new DataTaskJobSearchRequest());
+        Assert.assertTrue(page.getData().isEmpty());
+        Assert.assertEquals(1, page.getPagination().getPage());
+        Assert.assertEquals(PageUtils.MAX_PAGE_SIZE, page.getPagination().getSize());
+        Assert.assertEquals(0, page.getPagination().getTotal());
+        Assert.assertEquals(Long.valueOf(0L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(PageUtils.MAX_PAGE_SIZE), jobDao.searchLimit);
+
+        // non-positive values fall back the same way, an oversized size is capped
+        DataTaskJobSearchRequest request = new DataTaskJobSearchRequest();
+        request.setPage(0);
+        request.setSize(Integer.MAX_VALUE);
+        service.jobViews(request);
+        Assert.assertEquals(Long.valueOf(0L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(PageUtils.MAX_PAGE_SIZE), jobDao.searchLimit);
+
+        request.setPage(-7);
+        request.setSize(0);
+        service.jobViews(request);
+        Assert.assertEquals(Long.valueOf(0L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(PageUtils.MAX_PAGE_SIZE), jobDao.searchLimit);
+
+        // the offset is computed as a long: page 3,000,000 x size 1000 does not fit in an int
+        request.setPage(3_000_000);
+        request.setSize(1000);
+        service.jobViews(request);
+        Assert.assertEquals(Long.valueOf(2_999_999_000L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(1000), jobDao.searchLimit);
     }
 
     @Test

@@ -1,0 +1,76 @@
+// Use of this source code is governed by a BSD license
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { URL as NodeURL } from 'node:url'
+
+const source = relative => readFileSync(new NodeURL(relative, import.meta.url), 'utf8')
+
+/** The whole opening tag of the element that carries `attribute` somewhere in it. */
+function tagOf (text, attribute) {
+  const at = text.indexOf(attribute)
+  expect(at).toBeGreaterThan(-1)
+  return text.slice(text.lastIndexOf('<', at), text.indexOf('>', at) + 1)
+}
+
+const list = source('../src/views/interface/list.vue')
+const common = source('../src/views/interface/common.vue')
+const serviceDetail = source('../src/views/service/detail.vue')
+
+// The backend answers 403 to every one of these (ApiAssignmentController, VersionCommitController,
+// SystemParamController); hiding what a user cannot use is the experience layer.
+// Regression: these write entry points were offered to read-only users as well.
+describe('write entry points are offered only to users the backend lets through', () => {
+  it('interface list toolbar: import (API C) and the online-doc switch (SYSTEM_PARAM U)', () => {
+    expect(tagOf(list, 'command="import"')).toMatch(/\sv-if="\$can\('API','C'\)"/)
+    expect(tagOf(list, 'class="doc-switch-item"')).toMatch(/\sv-if="\$can\('SYSTEM_PARAM','U'\)"/)
+  })
+
+  it('interface form: save (C while creating, U afterwards), quick online (U), debug and parse (X)', () => {
+    expect(tagOf(common, '@click="handleSave"'))
+      .toMatch(/\sv-if="!isOnlyShowDetail && \$can\('API', isUpdatePage\(\) \? 'U' : 'C'\)"/)
+    expect(tagOf(common, '@click="handleQuickOnline"'))
+      .toMatch(/\sv-if="!isOnlyShowDetail && isUpdatePage\(\) && !showVersionDetail && \$can\('API','U'\)"/)
+    expect(tagOf(common, '@click="handleDebug"')).toMatch(/\sv-if="!isOnlyShowDetail && \$can\('API','X'\)"/)
+    expect(tagOf(common, '@click="handleParseInputParams"')).toMatch(/\sv-if="!isOnlyShowDetail && \$can\('API','X'\)"/)
+  })
+
+  it('version list: rollback (VERSION U)', () => {
+    expect(tagOf(common, '@click="handleRevertVersionDetail')).toMatch(/\sv-if="\$can\('VERSION','U'\)"/)
+  })
+
+  it('online interface detail: switching the online version (API U, it deploys)', () => {
+    expect(tagOf(serviceDetail, '@click="handleSwitchVersion(interfaceDetail)"')).toMatch(/\sv-if="\$can\('API','U'\)"/)
+  })
+})
+
+// Regression: on the detail page and inside a version snapshot every other input was
+// disabled, these two stayed editable
+describe('the read-only views of an interface leave nothing editable', () => {
+  it('description and data format follow isOnlyShowDetail like the other inputs', () => {
+    expect(tagOf(common, 'v-model="createParam.description"')).toMatch(/\s:disabled="isOnlyShowDetail"/)
+    expect(tagOf(common, 'v-model="item.value"')).toMatch(/\s:disabled="isOnlyShowDetail"/)
+  })
+})
+
+describe('small source-level contracts', () => {
+  it('the header dropdown names its slot (slot, not solt)', () => {
+    const dropdown = source('../src/components/userDropdown/index.vue')
+    expect(dropdown).toMatch(/<el-dropdown-menu slot="dropdown">/)
+    expect(dropdown).not.toMatch(/solt=/)
+  })
+
+  it('the script editor logs nothing when it is reset', () => {
+    expect(source('../src/components/codeEditer/scriptEditer.vue')).not.toMatch(/console\.log\(/)
+  })
+
+  it('the SQL editor sets no option whose addon is not loaded', () => {
+    const editors = ['multiSqlEditer.vue', 'graphqlEditer.vue']
+      .map(name => source('../src/components/codeEditer/' + name))
+    editors.forEach(text => {
+      expect(text).toMatch(/import 'codemirror\/addon\/selection\/active-line'/)
+      expect(text).toMatch(/import 'codemirror\/addon\/edit\/matchbrackets'/)
+      // lint belongs to an addon that was never loaded
+      expect(text).not.toMatch(/\blint:/)
+    })
+  })
+})

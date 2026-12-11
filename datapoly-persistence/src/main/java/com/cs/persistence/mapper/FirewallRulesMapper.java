@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.*;
 
 public interface FirewallRulesMapper extends BaseMapper<FirewallRulesEntity> {
 
-    @Update("update DATAPOLY_FIREWALL_RULES set status = #{status}　where id = #{id}")
+    @Update("update DATAPOLY_FIREWALL_RULES set status = #{status} where id = #{id}")
     void updateStatus(@Param("id") Long id, @Param("status") OnOffEnum status);
 
 }

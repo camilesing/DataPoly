@@ -14,10 +14,43 @@ import org.junit.Test;
 import java.lang.reflect.Proxy;
 import java.sql.Timestamp;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
 
 public class DataTaskJobDaoTest {
+
+    /**
+     * The columns of the job list view, in the order DataTaskJobDao.search selects them: anything missing
+     * here is a column the list silently stops showing, anything extra is data dragged out of the database
+     * for nothing (snapshot and params_json above all).
+     */
+    private static final List<String> JOB_VIEW_COLUMNS = Arrays.asList(
+            "id", "def_id", "def_name", "status", "cancel_requested", "total_rows",
+            "artifact_uri", "artifact_info", "error_message", "worker_addr", "submitted_by",
+            "start_time", "finish_time", "create_time");
+
+    private static Map.Entry<String, Object> condition(String column, Object boundValue) {
+        return new AbstractMap.SimpleEntry<>(column, boundValue);
+    }
+
+    private static final Pattern CONDITION = Pattern.compile(
+            "(\\w+)\\s*=\\s*#\\{ew\\.paramNameValuePairs\\.(\\w+)[^}]*}");
+
+    /**
+     * (column, bound value) of every {@code column = #{ew.paramNameValuePairs.x...}} condition, in order
+     * (the placeholder may carry attributes such as a typeHandler). Comparing bound values alone says
+     * nothing about which column they filter.
+     */
+    private static List<Map.Entry<String, Object>> conditions(QueryWrapper<?> wrapper) {
+        List<Map.Entry<String, Object>> conditions = new ArrayList<>();
+        Matcher matcher = CONDITION.matcher(wrapper.getSqlSegment());
+        while (matcher.find()) {
+            conditions.add(condition(matcher.group(1), wrapper.getParamNameValuePairs().get(matcher.group(2))));
+        }
+        return conditions;
+    }
 
     private static class Recorder {
         final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
@@ -188,15 +221,64 @@ public class DataTaskJobDaoTest {
     }
 
     @Test
-    public void testSearchPassthrough() {
+    public void testSearchPushesThePageWindowDownAndReadsOnlyViewColumns() {
         DataTaskJobEntity entity = DataTaskJobEntity.builder().id(1L).build();
-        recorder.stub("selectList", Collections.singletonList(entity), Collections.singletonList(entity));
-        assertEquals(entity, dao.search(null, null).get(0));
-        assertEquals(entity, dao.search(5L, DataTaskStatus.RUNNING).get(0));
-        // status column carries EnumTypeHandler, so the wrapper must bind the enum itself,
-        // never status.name(): MyBatis-Plus would route a String through EnumTypeHandler and fail
-        QueryWrapper<?> wrapper = (QueryWrapper<?>) recorder.calls.get("selectList").get(1)[0];
-        wrapper.getSqlSegment();
-        assertTrue(wrapper.getParamNameValuePairs().containsValue(DataTaskStatus.RUNNING));
+        recorder.stub("selectList", Collections.singletonList(entity));
+        assertEquals(entity, dao.search(5L, DataTaskStatus.RUNNING, 40L, 20).get(0));
+        assertEquals(1, recorder.count("selectList"));
+
+        QueryWrapper<?> wrapper = (QueryWrapper<?>) recorder.argsOf("selectList")[0];
+        String sql = wrapper.getSqlSegment();
+        // each filter is bound to its own column. status carries EnumTypeHandler, so the wrapper must bind
+        // the enum itself, never status.name() (MyBatis-Plus would route a String through the handler
+        // and fail); and the def_id value must not end up on the status column or the other way round
+        assertEquals(Arrays.asList(condition("def_id", 5L), condition("status", DataTaskStatus.RUNNING)),
+                conditions(wrapper));
+        // ... and the enum is bound through its handler: the status placeholder declares it
+        assertTrue(sql, Pattern.compile("status = #\\{ew\\.paramNameValuePairs\\.\\w+,typeHandler=org\\.apache\\.ibatis\\.type\\.EnumTypeHandler}")
+                .matcher(sql).find());
+        assertTrue(sql, sql.contains("ORDER BY id DESC"));
+        assertTrue(sql, sql.contains("LIMIT 20 OFFSET 40"));
+        // exactly the fourteen view columns in order: nothing extra (the large snapshot / params_json
+        // columns stay in the database), nothing missing (error_message, def_name, ... used to be
+        // unpinned: dropping one of them from the select broke the list with this test staying green)
+        assertEquals(JOB_VIEW_COLUMNS, Arrays.asList(wrapper.getSqlSelect().split("\\s*,\\s*")));
+    }
+
+    @Test
+    public void testSearchWithoutFiltersPagesTheWholeTableNewestFirst() {
+        recorder.stub("selectList", Collections.<DataTaskJobEntity>emptyList());
+        assertTrue(dao.search(null, null, 0L, 1000).isEmpty());
+        QueryWrapper<?> wrapper = (QueryWrapper<?>) recorder.argsOf("selectList")[0];
+        String sql = wrapper.getSqlSegment();
+        assertTrue(sql, sql.contains("ORDER BY id DESC LIMIT 1000 OFFSET 0"));
+        assertEquals("no filter condition without a filter", Collections.emptyList(), conditions(wrapper));
+        assertTrue(wrapper.getParamNameValuePairs().isEmpty());
+        assertEquals("the unfiltered page reads the same view columns", JOB_VIEW_COLUMNS,
+                Arrays.asList(wrapper.getSqlSelect().split("\\s*,\\s*")));
+    }
+
+    @Test
+    public void testCountMatchesTheSearchFiltersWithoutOrderingOrPaging() {
+        recorder.stub("selectCount", 57L);
+        assertEquals(57L, dao.count(5L, DataTaskStatus.FAILED));
+        assertEquals(1, recorder.count("selectCount"));
+        QueryWrapper<?> wrapper = (QueryWrapper<?>) recorder.argsOf("selectCount")[0];
+        String sql = wrapper.getSqlSegment();
+        assertEquals("the count is filtered by the same columns as the search",
+                Arrays.asList(condition("def_id", 5L), condition("status", DataTaskStatus.FAILED)),
+                conditions(wrapper));
+        assertFalse(sql, sql.toUpperCase().contains("LIMIT"));
+        assertFalse(sql, sql.contains("ORDER BY"));
+        assertEquals("a count is never answered by the list query", 0, recorder.count("selectList"));
+
+        recorder.stub("selectCount", 0L);
+        assertEquals(0L, dao.count(null, null));
+    }
+
+    @Test
+    public void testMissingCountReadsAsZero() {
+        // the mapper returned no row/number: the page must not fail on an unboxed null
+        assertEquals(0L, dao.count(null, DataTaskStatus.PENDING));
     }
 }

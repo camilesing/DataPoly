@@ -262,7 +262,8 @@ export default {
       permissionVisible: false,
       permissionTarget: "",
       permissionTargetRole: "USER",
-      permissionRows: []
+      permissionRows: [],
+      permissionRequestId: 0
     };
   },
   computed: {
@@ -317,6 +318,8 @@ export default {
     },
     handleSizeChange (pageSize) {
       this.pageSize = pageSize;
+      // a smaller page size can leave the current page beyond the last row: back to page 1
+      this.currentPage = 1;
       this.loadData();
     },
     handleCurrentChange (currentPage) {
@@ -392,11 +395,17 @@ export default {
       });
     },
     handlePermissions (row) {
+      // Answers can come back in any order: the rows put on screen must be the ones asked for
+      // last, or they get saved under the other user's name
+      const requestId = ++this.permissionRequestId;
       this.permissionTarget = row.username;
       this.permissionTargetRole = row.role;
       this.$http.get("/datapoly/manager/api/v1/user/permission/list", {
         params: { username: row.username }
       }).then(res => {
+        if (requestId !== this.permissionRequestId) {
+          return;
+        }
         if (0 !== res.data.code) {
           alert(res.data.message);
           return;

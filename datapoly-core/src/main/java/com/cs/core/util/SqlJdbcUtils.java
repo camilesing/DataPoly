@@ -33,6 +33,10 @@ public class SqlJdbcUtils {
             // Second line of defense: clamp an illegal size passed in bypassing PageSizeUtils back to the default page size, avoiding empty LIMIT 0/TOP 0 results
             size = 10;
         }
+        if (appendPagination) {
+            // Before anything is prepared: the dialects multiply (page - 1) * size in int below
+            PageSizeUtils.checkPageOffset(page, size);
+        }
         // one dialect answers for both the paging SQL and the order of its bound values
         ProductTypeEnum pagingDialect = appendPagination
                 ? PageSqlUtils.pagingDialect(productType, connection)

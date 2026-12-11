@@ -17,6 +17,7 @@ import com.cs.persistence.entity.ApiModuleEntity;
 import com.cs.persistence.entity.SystemParamEntity;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.parameters.HeaderParameter;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.QueryParameter;
@@ -487,6 +488,75 @@ public class ApiSwaggerServiceTest {
         OpenAPI again = service.getSwaggerJson(null);
         assertTrue(again.getComponents().getSchemas().containsKey("BeanEntity00001"));
         assertEquals(4, again.getComponents().getSchemas().size());
+    }
+
+    // ------------------------------------------------------------------
+    // several methods on one path / public APIs
+    // ------------------------------------------------------------------
+
+    /**
+     * Regression: every assignment got a fresh PathItem and {@code Paths.addPathItem} is a put,
+     * so the method visited last replaced all the others on the same path.
+     */
+    @Test
+    public void samePathKeepsEveryHttpMethod() {
+        onlineDao.assignments.add(assignment(10L, 1L, HttpMethodEnum.GET, "orders", null));
+        onlineDao.assignments.add(assignment(11L, 1L, HttpMethodEnum.POST, "orders", null));
+        onlineDao.assignments.add(assignment(12L, 1L, HttpMethodEnum.DELETE, "orders", null));
+
+        OpenAPI openAPI = service.getSwaggerJson(null);
+
+        // the token endpoint plus a single entry that carries all three methods
+        assertEquals(2, openAPI.getPaths().size());
+        PathItem item = openAPI.getPaths().get("/api/orders");
+        assertNotNull(item);
+        assertEquals("10", item.getGet().getOperationId());
+        assertEquals("11", item.getPost().getOperationId());
+        assertEquals("12", item.getDelete().getOperationId());
+        assertNull(item.getPut());
+        // one response entity per operation, still numbered in visit order
+        assertEquals("#/components/schemas/BeanEntity00003", item.getGet().getResponses().get("200")
+                .getContent().get("application/json").getSchema().get$ref());
+        assertEquals("#/components/schemas/BeanEntity00005", item.getDelete().getResponses().get("200")
+                .getContent().get("application/json").getSchema().get$ref());
+    }
+
+    @Test
+    public void skippedRowOnAnExistingPathLeavesThePathItemAlone() {
+        // a hand-edited row without a method is skipped; sharing a path with a real one, it must
+        // not rename that one while the PathItem is being reused
+        ApiAssignmentEntity broken = assignment(11L, null, null, "orders", "broken description");
+        onlineDao.assignments.add(assignment(10L, 1L, HttpMethodEnum.GET, "orders", "real description"));
+        onlineDao.assignments.add(broken);
+
+        OpenAPI openAPI = service.getSwaggerJson(null);
+
+        PathItem item = openAPI.getPaths().get("/api/orders");
+        assertEquals("api-orders", item.getSummary());
+        assertEquals("real description", item.getDescription());
+        assertNotNull(item.getGet());
+        assertEquals(2, openAPI.getPaths().size());
+    }
+
+    @Test
+    public void publicApiCarriesNoBearerRequirement() {
+        // open=true APIs answer without a token: the doc must not send callers hunting for one
+        ApiAssignmentEntity open = assignment(10L, null, HttpMethodEnum.GET, "public-api", null);
+        open.setOpen(true);
+        onlineDao.assignments.add(open);
+        ApiAssignmentEntity closed = assignment(11L, null, HttpMethodEnum.POST, "closed-api", null);
+        closed.setOpen(false);
+        onlineDao.assignments.add(closed);
+
+        OpenAPI openAPI = service.getSwaggerJson(null);
+
+        Operation publicOperation = openAPI.getPaths().get("/api/public-api").getGet();
+        assertTrue(null == publicOperation.getSecurity() || publicOperation.getSecurity().isEmpty());
+        List<SecurityRequirement> security = openAPI.getPaths().get("/api/closed-api").getPost().getSecurity();
+        assertEquals(1, security.size());
+        assertTrue(security.get(0).containsKey("Authorization"));
+        // the scheme itself stays registered for the APIs that do need it
+        assertNotNull(openAPI.getComponents().getSecuritySchemes().get("Authorization"));
     }
 
     // ------------------------------------------------------------------

@@ -7,11 +7,15 @@
 
 ## 一、准备镜像
 
-compose 默认使用 Docker Hub 上的 `camilesing/datapoly-{manager,executor,gateway}` 镜像。
-如镜像不可用或你需要自行构建，可在项目根目录执行：
+compose 默认使用 Docker Hub 上的 `camilesing/datapoly-{manager,executor,gateway}` 镜像；命名空间可用环境变量
+`IMAGE_NAMESPACE` 覆盖，compose 与下方构建脚本缺省都是 `camilesing`。两者的读取来源不同：compose 取
+命令行环境或 `install/.env` 里的值（如 `IMAGE_NAMESPACE=yourname docker compose up -d`，或写进
+`install/.env`），只影响拉取/启动的镜像名；构建脚本只读**进程环境变量**，不读 `install/.env`——
+只把变量写进 `.env`，构建与推送仍落在 `camilesing/` 下，compose 却会去拉 `yourname/…`。
+如镜像不可用或你需要自行构建，在项目根目录执行，并保证两处一致：
 
 ```
-sh build-docker/build_and_push_image.sh   # 或按脚本内的命名空间自行调整后构建
+IMAGE_NAMESPACE=yourname sh build-docker/build_and_push_image.sh   # 命名空间只从进程环境变量读取
 ```
 
 该脚本会先经 `docker-maven-build.sh` 完成打包（已内置 `build-ui.sh` 前端构建，无需另跑 npm），
@@ -27,7 +31,9 @@ cd build-docker/install
 docker compose up -d
 ```
 
-compose 会启动 5 个容器（专用 bridge 网络 `datapoly-net`，仅 gateway 对外发布 8091 端口）：
+上面的命令只使用 `docker-compose.yml`，生产部署即如此；macOS 本地调试需要叠加覆盖文件，见第五节。
+
+compose 会启动 4 个容器（专用 bridge 网络 `datapoly-net`，仅 gateway 对外发布 8091 端口）：
 
 | 容器 | 说明 | 地址 |
 |---|---|---|
@@ -61,3 +67,21 @@ docker compose start        # 启动
 docker compose restart      # 重启
 docker compose logs -f <服务名>   # 查看日志
 ```
+
+## 五、macOS 本地运行（可选）
+
+`docker-compose.macos.yaml` 是 macOS 本地运行用的覆盖文件：Docker Desktop 不共享 `/data`，MySQL 改用命名卷
+`mysql-data`；三个应用服务只用本地镜像（`pull_policy: never`，须先按第一节构建镜像）；子网与静态 IP
+整体平移到 `172.32.0.x`。它的文件名不在 compose 自动发现的覆盖名单里，**必须用 `-f` 显式指定才生效**，
+生产服务器上不带 `-f` 的 `docker compose up -d` 不会合并它：
+
+```
+cd build-docker/install
+docker compose -f docker-compose.yml -f docker-compose.macos.yaml up -d
+```
+
+同一环境的 `stop` / `restart` / `logs` / `down` 等命令也要带上这两个 `-f`（否则用的是不带覆盖的另一套模型，
+例如 `down` 不认识 `mysql-data` 卷）；嫌麻烦可在 `build-docker/install` 下先执行
+`export COMPOSE_FILE=docker-compose.yml:docker-compose.macos.yaml`，之后命令照常简写。
+显式 `-f`（或设置了 `COMPOSE_FILE`）后，compose 不再自动加载本机私有的 `docker-compose.override.yaml`，
+仍需要它时作为第三个 `-f` 追加即可。

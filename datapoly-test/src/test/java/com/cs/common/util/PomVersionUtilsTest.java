@@ -1,7 +1,9 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -23,9 +25,19 @@ import static org.junit.Assert.*;
 /**
  * Covers the version probing paths with reflection into the private static helpers plus a
  * synthetic jar loaded through an isolated URLClassLoader (parent-less so the probe class
- * really comes from that jar).
+ * really comes from that jar). Only what does not depend on the classpath layout is asserted
+ * here: which branch the live probe takes under surefire is not the test's to decide.
  */
 public class PomVersionUtilsTest {
+
+    /** Every synthetic jar and classes root lives under the rule's folder and is deleted with it. */
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    /** A uniquely named directory under the rule's root. */
+    private Path tempDirectory(String prefix) throws IOException {
+        return Files.createTempDirectory(temporaryFolder.getRoot().toPath(), prefix);
+    }
 
     /** Dummy class whose bytecode is copied into the synthetic jars as the probed class. */
     static class PomVersionProbe {
@@ -69,7 +81,7 @@ public class PomVersionUtilsTest {
 
     /**
      * The probing path is environment dependent (under surefire the test-classes directory
-     * shadows the jar package lookup and the fragile file branch throws), so the caching
+     * shadows the jar package lookup and the file branch answers null), so the caching
      * contract is verified against a seeded cache entry instead of a live probe.
      */
     @Test
@@ -97,74 +109,19 @@ public class PomVersionUtilsTest {
      * result never lands in the ConcurrentHashMap-backed cache. It stays untested here.
      */
 
-    /**
-     * An empty cache must actually run the probe lambda behind computeIfAbsent: the outcome
-     * stays environment dependent (file branch null -> "1.0.0", packaged jar -> real version,
-     * test-classes layout -> the unguarded substring crash), so every non-crashing outcome
-     * that is non-blank is accepted; a null probe result must not poison the cache either.
-     */
-    @Test
-    @SuppressWarnings("unchecked")
-    public void cachedProjectVersionRunsProbeWhenCacheIsEmpty() throws Exception {
-        java.lang.reflect.Field cacheField = PomVersionUtils.class.getDeclaredField("persistCache");
-        cacheField.setAccessible(true);
-        Map<String, String> cache = (Map<String, String>) cacheField.get(null);
-        String original = cache.remove("version=");
-        try {
-            try {
-                String version = PomVersionUtils.getCachedProjectVersion();
-                assertNotNull(version);
-                assertFalse(version.isEmpty());
-                // null probe results are not retained by the concurrent map
-                if ("1.0.0".equals(version)) {
-                    assertFalse("null probe must not be cached", cache.containsKey("version="));
-                }
-            } catch (StringIndexOutOfBoundsException envDependent) {
-                // same classpath-layout fragility as the live probe test below
-            }
-        } finally {
-            if (null == original) {
-                cache.remove("version=");
-            } else {
-                cache.put("version=", original);
-            }
-        }
-    }
-
-    @Test
-    public void liveProbeReturnsAVersionOrNullDependingOnClasspath() throws Exception {
-        // standalone runs hit the jar branch; surefire runs reach the fragile file branch
-        // whose substring crashes (see fileClassPathWithoutClassesMarker below) — both are
-        // accepted here, the probe just must not return a blank string.
-        try {
-            Object version = invokePrivate("getProjectVersion", new Class<?>[0]);
-            assertTrue(null == version || !version.toString().isEmpty());
-        } catch (java.lang.reflect.InvocationTargetException envDependent) {
-            assertTrue(envDependent.getCause() instanceof StringIndexOutOfBoundsException);
-        }
-    }
-
     @Test
     public void mainPrintsProjectVersionWithoutBreaking() {
-        try {
-            PomVersionUtils.main(new String[0]);
-        } catch (StringIndexOutOfBoundsException envDependent) {
-            // same classpath-layout fragility as the live probe; tolerated here
-        }
+        PomVersionUtils.main(new String[0]);
     }
 
     @Test
-    public void fileClassPathWithoutClassesMarkerIsNotGuarded() throws Exception {
-        // resource URLs without "/classes/" (e.g. a test-classes directory shadowing the jar
-        // package lookup under surefire) crash the substring call instead of returning null:
-        // documented product fragility, asserted here so a future fix flips this test.
-        try {
-            Object version = invokePrivate("getProjectVersionFromFile", new Class<?>[]{String.class},
-                    "file:/somewhere/else/com/cs/common/util/");
-            assertNull(version);
-        } catch (java.lang.reflect.InvocationTargetException expected) {
-            assertTrue(expected.getCause() instanceof StringIndexOutOfBoundsException);
-        }
+    public void fileClassPathWithoutClassesMarkerReturnsNull() throws Exception {
+        // A resource URL without "/classes/" (a test-classes directory shadowing the jar package lookup
+        // under surefire) names no project root: nothing is looked up, where the substring call used to
+        // throw a StringIndexOutOfBoundsException
+        Object version = invokePrivate("getProjectVersionFromFile", new Class<?>[]{String.class},
+                "file:/somewhere/else/com/cs/common/util/");
+        assertNull(version);
     }
 
     @Test
@@ -188,7 +145,7 @@ public class PomVersionUtilsTest {
 
     @Test
     public void fileClassPathReadsMavenArchiverProperties() throws Exception {
-        Path classesRoot = Files.createTempDirectory("pomver-classes");
+        Path classesRoot = tempDirectory("pomver-classes");
         Path archiver = classesRoot.resolve("maven-archiver");
         Files.createDirectories(archiver);
         Files.write(archiver.resolve("pom.properties"),
@@ -201,7 +158,7 @@ public class PomVersionUtilsTest {
 
     @Test
     public void fileClassPathWithoutArchiverPropertiesReturnsNull() throws Exception {
-        Path classesRoot = Files.createTempDirectory("pomver-empty");
+        Path classesRoot = tempDirectory("pomver-empty");
 
         Object version = invokePrivate("getProjectVersionFromFile", new Class<?>[]{String.class},
                 classesRoot + "/classes/com/cs/common/util/");
@@ -212,7 +169,7 @@ public class PomVersionUtilsTest {
     public void fileClassPathWithFileSchemePrefixStillResolvesProperties() throws Exception {
         // IDE-style resource URLs carry a "file:" prefix; normalization strips it, so the
         // maven-archiver properties are found even for that notation.
-        Path classesRoot = Files.createTempDirectory("pomver-scheme");
+        Path classesRoot = tempDirectory("pomver-scheme");
         Files.createDirectories(classesRoot.resolve("maven-archiver"));
         Files.write(classesRoot.resolve("maven-archiver/pom.properties"),
                 "version=6.6.6\n".getBytes(StandardCharsets.UTF_8));
@@ -224,7 +181,7 @@ public class PomVersionUtilsTest {
 
     @Test
     public void jarCodeSourcePrefersMavenPomProperties() throws Exception {
-        Path jar = writeJar(Files.createTempFile("probe-pom", ".jar"), null, true, "version=7.7.7\n");
+        Path jar = writeJar(temporaryFolder.newFile("probe-pom.jar").toPath(), null, true, "version=7.7.7\n");
 
         Object version = invokePrivate("getProjectVersionFromJar", new Class<?>[]{Class.class},
                 classFromJar(jar));
@@ -236,11 +193,27 @@ public class PomVersionUtilsTest {
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
         manifest.getMainAttributes().put(Attributes.Name.IMPLEMENTATION_VERSION, "4.4.4");
-        Path jar = writeJar(Files.createTempFile("probe-manifest", ".jar"), manifest, false, null);
+        Path jar = writeJar(temporaryFolder.newFile("probe-manifest.jar").toPath(), manifest, false, null);
 
         Object version = invokePrivate("getProjectVersionFromJar", new Class<?>[]{Class.class},
                 classFromJar(jar));
         assertEquals("4.4.4", version);
+    }
+
+    @Test
+    public void jarUnderADirectoryWithSpacesAndNonAsciiCharactersIsStillRead() throws Exception {
+        // The code source URL is percent-encoded; opening it by its raw path looked for "%20" on disk and
+        // answered null, which is the "1.0.0" fallback in the application
+        Path directory = tempDirectory("pom ver \u7248\u672c-");
+        Path jar = writeJar(directory.resolve("probe space.jar"), null, true, "version=5.5.5\n");
+
+        Class<?> probe = classFromJar(jar);
+        URL location = probe.getProtectionDomain().getCodeSource().getLocation();
+        assertTrue("this test only means something for an encoded URL: " + location,
+                location.toString().contains("%20"));
+
+        Object version = invokePrivate("getProjectVersionFromJar", new Class<?>[]{Class.class}, probe);
+        assertEquals("5.5.5", version);
     }
 
     @Test

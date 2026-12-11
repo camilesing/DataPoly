@@ -5,7 +5,10 @@ import com.cs.cache.redis.JedisClient;
 import com.cs.cache.redis.RedisProperties;
 import com.cs.cache.redis.RedisTestSupport;
 import org.junit.Test;
+import redis.clients.jedis.JedisClientConfig;
+import redis.clients.jedis.JedisFactory;
 import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.JedisPoolConfig;
 import redis.clients.jedis.JedisSentinelPool;
 import redis.clients.jedis.util.Pool;
 import redis.clients.jedis.Jedis;
@@ -14,6 +17,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -25,14 +29,26 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.junit.Assert.*;
 
 /**
- * RedisCacheConfig bean wiring: standalone JedisPool branch (pool settings applied), the
- * sentinel branch (backed by a tiny in-test RESP sentinel that reports the master address),
+ * RedisCacheConfig bean wiring: standalone JedisPool branch (pool settings and the two timeouts applied),
+ * the sentinel branch (backed by a tiny in-test RESP sentinel that reports the master address),
  * and the JedisClient / RedisCacheFactory beans.
  */
 public class RedisCacheConfigTest {
 
+    /**
+     * The client config the pool builds every connection from. Jedis 6 exposes no getter for it — only the
+     * JedisFactory holds it — so the timeouts and the ssl flag, which decide every connection, are read here.
+     */
+    private static JedisClientConfig clientConfig(Pool<Jedis> pool) throws Exception {
+        Object factory = pool.getFactory();
+        assertTrue("the pool's connections must come from a JedisFactory", factory instanceof JedisFactory);
+        Field clientConfig = JedisFactory.class.getDeclaredField("clientConfig");
+        clientConfig.setAccessible(true);
+        return (JedisClientConfig) clientConfig.get(factory);
+    }
+
     @Test
-    public void jedisPoolUsesStandaloneBranchWithDefaults() {
+    public void jedisPoolUsesStandaloneBranchWithDefaults() throws Exception {
         DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
         RedisProperties properties = new RedisProperties();
         // defaults: timeBetweenEvictionRuns null, maxWait -1ms, host 127.0.0.1, port 6379
@@ -42,17 +58,30 @@ public class RedisCacheConfigTest {
         try {
             assertTrue("no sentinel nodes configured must build a standalone JedisPool",
                     pool instanceof JedisPool);
+            // datapoly.cache.redis.pool.* defaults, read back from the pool itself
+            assertEquals(8, pool.getMaxTotal());
+            assertEquals(8, pool.getMaxIdle());
+            assertEquals(0, pool.getMinIdle());
+            assertEquals(-1L, pool.getMaxWaitMillis());
+            // nothing configured: the eviction interval stays what the library ships
+            assertEquals(new JedisPoolConfig().getTimeBetweenEvictionRunsMillis(),
+                    pool.getTimeBetweenEvictionRunsMillis());
+            // both timeouts default to one second, and the connection is not TLS
+            JedisClientConfig clientConfig = clientConfig(pool);
+            assertEquals(1000, clientConfig.getConnectionTimeoutMillis());
+            assertEquals(1000, clientConfig.getSocketTimeoutMillis());
+            assertFalse(clientConfig.isSsl());
         } finally {
             pool.close();
         }
     }
 
     @Test
-    public void jedisPoolAppliesEvictionAndWaitSettings() {
+    public void jedisPoolAppliesPoolSettingsAndTheReadTimeout() throws Exception {
         DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
         RedisProperties properties = new RedisProperties();
         properties.setTimeout(java.time.Duration.ofMillis(1500));
-        properties.getPool().setMinIdle(0);
+        properties.getPool().setMinIdle(1);
         properties.getPool().setMaxActive(3);
         properties.getPool().setMaxIdle(2);
         properties.getPool().setTimeBetweenEvictionRuns(java.time.Duration.ofMillis(30_000L));
@@ -61,6 +90,44 @@ public class RedisCacheConfigTest {
         Pool<Jedis> pool = config.jedisPool(properties);
         try {
             assertTrue(pool instanceof JedisPool);
+            // every datapoly.cache.redis.pool.* setting lands on the pool the connections are borrowed from
+            assertEquals(3, pool.getMaxTotal());
+            assertEquals(2, pool.getMaxIdle());
+            assertEquals(1, pool.getMinIdle());
+            assertEquals(500L, pool.getMaxWaitMillis());
+            assertEquals(30_000L, pool.getTimeBetweenEvictionRunsMillis());
+            JedisClientConfig clientConfig = clientConfig(pool);
+            assertEquals(1500, clientConfig.getSocketTimeoutMillis());
+            // 'timeout' is the read budget only: the connect budget keeps its own default
+            assertEquals(1000, clientConfig.getConnectionTimeoutMillis());
+        } finally {
+            pool.close();
+        }
+    }
+
+    @Test
+    public void jedisPoolAppliesConnectTimeoutSeparatelyAndSsl() throws Exception {
+        DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+        RedisProperties properties = new RedisProperties();
+        properties.setConnectTimeout(java.time.Duration.ofMillis(250L));
+        properties.setTimeout(java.time.Duration.ofSeconds(3));
+        properties.setUsername("app");
+        properties.setPassword("secret");
+        properties.setDatabase(4);
+        properties.setClientName("cache-client");
+        properties.setSsl(true);
+
+        Pool<Jedis> pool = config.jedisPool(properties);
+        try {
+            // connect-timeout used to be read by nothing at all: both budgets got the single 'timeout'
+            JedisClientConfig clientConfig = clientConfig(pool);
+            assertEquals(250, clientConfig.getConnectionTimeoutMillis());
+            assertEquals(3000, clientConfig.getSocketTimeoutMillis());
+            assertTrue(clientConfig.isSsl());
+            assertEquals("app", clientConfig.getUser());
+            assertEquals("secret", clientConfig.getPassword());
+            assertEquals(4, clientConfig.getDatabase());
+            assertEquals("cache-client", clientConfig.getClientName());
         } finally {
             pool.close();
         }
@@ -86,6 +153,38 @@ public class RedisCacheConfigTest {
         }
         assertTrue("the pool must have discovered the master through the sentinel",
                 sentinel.sawDiscoveryCommand());
+    }
+
+    @Test
+    public void jedisSentinelPoolAppliesTimeoutsAndSslToTheDataConnections() throws Exception {
+        FakeSentinel sentinel = FakeSentinel.start();
+        try {
+            DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+            RedisProperties properties = new RedisProperties();
+            properties.getSentinel().setMaster("mymaster");
+            properties.getSentinel().setNodes(Collections.singletonList(
+                    "127.0.0.1:" + sentinel.port()));
+            properties.setConnectTimeout(java.time.Duration.ofMillis(250L));
+            properties.setTimeout(java.time.Duration.ofSeconds(3));
+            properties.setPassword("secret");
+            properties.setSsl(true);
+
+            Pool<Jedis> pool = config.jedisPool(properties);
+            try {
+                assertTrue("sentinel nodes configured must build a JedisSentinelPool", pool instanceof JedisSentinelPool);
+                JedisClientConfig clientConfig = clientConfig(pool);
+                // The constructor the sentinel branch used had no ssl parameter, so 'ssl: true' was silently
+                // ignored there; the two timeouts are the data connections', as in the standalone branch
+                assertEquals(250, clientConfig.getConnectionTimeoutMillis());
+                assertEquals(3000, clientConfig.getSocketTimeoutMillis());
+                assertTrue(clientConfig.isSsl());
+                assertEquals("secret", clientConfig.getPassword());
+            } finally {
+                pool.close();
+            }
+        } finally {
+            sentinel.close();
+        }
     }
 
     @Test

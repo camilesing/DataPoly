@@ -45,9 +45,9 @@ const savedLocale = localStorage.getItem('locale') || defaultLocale
 Vue.use(VueI18n)
 
 // Deep-merge UI extension dictionaries into the base messages before the i18n instance
-// is created, so extension pages share the same $t() and locale handling while host keys
-// (including the shared `menu` namespace) are preserved. No-op when the '@extension'
-// entry is the in-repo stub.
+// is created, so extension pages share the same $t() and locale handling. A namespace the
+// two share (like `menu`) merges leaf by leaf: entries the extension does not define stay,
+// one it defines wins. No-op when the '@extension' entry is the in-repo stub.
 mergeExtensionI18n(messages, extension.i18n)
 
 const i18n = new VueI18n({
@@ -64,8 +64,10 @@ if (process.env.NODE_ENV !== 'production') {
 Vue.prototype.$echarts = echarts
 
 // http interceptors (token/language headers, auth-error redirect, ResultEntity
-// error normalization) — extracted to assets/http.js and covered by unit tests
-setupHttpInterceptors(axios, router, message => ElementUI.Message.error(message))
+// error normalization) — extracted to assets/http.js and covered by unit tests.
+// The toast goes through Vue.prototype.$message, i.e. the popup gate installed above: the raw
+// ElementUI.Message would bypass its de-duplication and stack one toast per failed request.
+setupHttpInterceptors(axios, router, message => Vue.prototype.$message.error(message))
 
 // Permission trimming (menu + write buttons) — the single front-side judge lives in
 // utils/permissions.js; $can/$isAdmin are thin wrappers so templates read naturally.

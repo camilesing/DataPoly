@@ -112,12 +112,19 @@ public class HttpApiServletTest {
         assertEquals(Boolean.FALSE, apiExecuteService.calls.get(0)[2]);
     }
 
+    /**
+     * The serialized ResultEntity goes to the response writer verbatim. The servlet decides no
+     * charset at all — the response encoding (UTF-8) is set by AuthenticationFilter in front of it,
+     * which is where it is asserted — and the writer fake here is a StringWriter, which would
+     * encode nothing either way.
+     */
     @Test
-    public void writesToResponseWriterInUtf8() throws Exception {
+    public void writesJsonToResponseWriter() throws Exception {
         apiExecuteService.result = ResultEntity.success("数据");
         HttpApiServlet servlet = new HttpApiServlet(apiExecuteService, false);
         servlet.service(request("GET"), response());
-        assertTrue(responseBody.toString().contains("数据"));
+        String body = responseBody.toString();
+        assertTrue("body must carry the data as it was serialized, was: " + body, body.endsWith("\"data\":\"数据\"}"));
     }
 
     private HttpServletRequest request(String method) {

@@ -80,7 +80,13 @@ public class ApiAssignmentEntity {
     @TableField(value = "cache_key_type", typeHandler = EnumTypeHandler.class)
     private CacheKeyTypeEnum cacheKeyType;
 
-    @TableField("cache_key_expr")
+    /**
+     * Written on every update, null included: switching the cache type to AUTO/NONE clears the expression,
+     * and under the default NOT_NULL strategy a null is left out of the SET clause, so the old SpEL expression
+     * outlived the switch that was meant to retire it. Both update callers hand over the whole row
+     * (the save request, and the snapshot a version revert restores).
+     */
+    @TableField(value = "cache_key_expr", updateStrategy = FieldStrategy.ALWAYS)
     private String cacheKeyExpr;
 
     @TableField("cache_expire_seconds")

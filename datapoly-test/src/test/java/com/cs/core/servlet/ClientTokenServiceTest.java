@@ -227,9 +227,13 @@ public class ClientTokenServiceTest {
         try {
             service.generateToken("app-noexpire", "sec-app-noexpire");
             Assert.fail("expected expired client rejection");
-        } catch (CommonException expected) {
-            // fail-closed on missing expireAt
+        } catch (CommonException e) {
+            // fail-closed on a missing expireAt: refused like an expired client, and by that rule only
+            Assert.assertEquals(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, e.getCode());
+            Assert.assertTrue(String.valueOf(e.getMessage()), e.getMessage().contains("client.id.expired"));
         }
+        Assert.assertTrue("no token may be issued", appClientDao.updatedTokens.isEmpty());
+        Assert.assertTrue("no token may be cached", cacheMap.isEmpty());
     }
 
     @Test
@@ -409,11 +413,18 @@ public class ClientTokenServiceTest {
     @Test
     public void periodClientWithExpireAtIsCappedToSecondsLeft() {
         AppClientEntity entity = entity("app-left", DurationTimeEnum.FOR_EVER);
-        entity.setExpireAt(System.currentTimeMillis() / 1000L + 10);
+        long fixtureAt = System.currentTimeMillis() / 1000L;
+        long expireAt = fixtureAt + 10;
+        entity.setExpireAt(expireAt);
         appClientDao.byAppKey.put("app-left", entity);
 
         AccessToken token = service.generateToken("app-left", "sec-app-left");
-        Assert.assertEquals((Long) Long.valueOf(10L), token.getExpireSeconds());
+        long after = System.currentTimeMillis() / 1000L;
+        // seconds left = expireAt - now, taken somewhere between the two clock readings: an exact 10
+        // expected one particular second and failed whenever the clock ticked in between
+        long expireSeconds = token.getExpireSeconds();
+        Assert.assertTrue("seconds left until expireAt, expected " + (expireAt - after) + "..10 but was "
+                + expireSeconds, expireSeconds >= expireAt - after && expireSeconds <= expireAt - fixtureAt);
     }
 
     @Test

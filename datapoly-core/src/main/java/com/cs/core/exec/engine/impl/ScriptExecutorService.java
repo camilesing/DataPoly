@@ -5,10 +5,12 @@ package com.cs.core.exec.engine.impl;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.enums.*;
 import com.cs.common.exception.*;
+import com.cs.common.service.DisplayRecord;
 import com.cs.common.service.VarModuleInterface;
 import com.cs.core.dto.ScriptEditorCompletion;
 import com.cs.core.exec.annotation.Module;
 import com.cs.core.exec.engine.AbstractExecutorEngine;
+import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.exec.module.*;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.zaxxer.hikari.HikariDataSource;
@@ -166,14 +168,20 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
 
             GroovyShell groovyShell = ScriptSandboxConfiguration.createGroovyShell(binding);
             Future<Object> future = null;
+            // the debug panel's records live in a ThreadLocal on the request thread; hand the list
+            // to the pool thread, otherwise log/db modules append to nothing and the panel stays empty
+            final List<DisplayRecord> debugRecords = DebugExecuteLogger.current();
             try {
                 future = SCRIPT_EXECUTOR.submit(() -> {
                     try {
+                        DebugExecuteLogger.adopt(debugRecords);
                         return (Object) groovyShell.evaluate(entity.getSqlText());
                     } finally {
                         // same thread that began the transaction: releases pooled connections of
                         // scripts that never called tx.commit()/tx.rollback()
                         TxVarModule.rollbackLeftoversOnCurrentThread();
+                        // the request thread's list must not leak into this pool thread's next task
+                        DebugExecuteLogger.adopt(null);
                     }
                 });
                 results.add(future.get(timeoutSeconds, TimeUnit.SECONDS));
@@ -188,10 +196,13 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         String.format("Script execute timeout after [%d] seconds", timeoutSeconds));
             } catch (ExecutionException e) {
                 Throwable cause = (null != e.getCause()) ? e.getCause() : e;
-                if (cause instanceof CompilationFailedException
-                        || cause instanceof RuntimeException
-                        || cause instanceof Error) {
+                if (cause instanceof CompilationFailedException || cause instanceof RuntimeException) {
                     throw (RuntimeException) cause;
+                }
+                if (cause instanceof Error) {
+                    // an Error (e.g. StackOverflowError of a runaway recursion) is rethrown as is;
+                    // the old single branch cast it to RuntimeException and reported a ClassCastException
+                    throw (Error) cause;
                 }
                 throw new RuntimeException(cause);
             } catch (InterruptedException e) {

@@ -217,7 +217,7 @@
         <div slot="footer"
              class="dialog-footer">
           <el-button @click="goBackToDbType">{{ $t('common.previous') }}</el-button>
-          <el-button type="success"
+          <el-button v-if="$can('DATASOURCE','X')" type="success"
                      @click="handlePreTest(createform,'createform')">{{ $t('datasource.test') }}</el-button>
           <el-button type="primary"
                      @click="handleCreate">{{ $t('common.confirm') }}</el-button>
@@ -338,7 +338,7 @@
         </el-form>
         <div slot="footer"
              class="dialog-footer">
-          <el-button type="success"
+          <el-button v-if="$can('DATASOURCE','X')" type="success"
                      @click="handlePreTest(updateform,'updateform')">{{ $t('datasource.test') }}</el-button>
           <el-button type="primary"
                      @click="handleSave">{{ $t('common.confirm') }}</el-button>
@@ -353,6 +353,10 @@
 <script>
 import databaseIcon from "@/components/databaseIcon/databaseIcon";
 import operationColumn from '@/utils/operationColumn'
+
+// What the list sends in place of a datasource's password (core's ParamMaskUtils.MASK); of the
+// write endpoints only "update" knows to keep the stored one behind it
+const PASSWORD_MASK = '******';
 
 export default {
   mixins: [operationColumn],
@@ -472,8 +476,13 @@ export default {
           alert(this.$t('datasource.loadFailed') + res.data.message);
         }
       },
-        function () {
-          console.log("load connection list failed");
+        () => {
+          this.$alert(this.$t('datasource.loadFailed'), this.$t('common.info'),
+            {
+              confirmButtonText: this.$t('common.confirm'),
+              type: "error"
+            }
+          );
         }
       );
     },
@@ -494,8 +503,13 @@ export default {
             alert(this.$t('datasource.loadFailed') + res.data.message);
           }
         },
-        function () {
-          console.log("failed");
+        () => {
+          this.$alert(this.$t('datasource.loadFailed'), this.$t('common.info'),
+            {
+              confirmButtonText: this.$t('common.confirm'),
+              type: "error"
+            }
+          );
         }
       );
     },
@@ -523,12 +537,14 @@ export default {
         });
       });
     },
-    handleTest: function (index, row) {
+    // successMessage: the caller that tests the connection as stored says so; a row's own 测试
+    // button keeps the plain wording
+    handleTest: function (index, row, successMessage) {
       this.$http.get(
         "/datapoly/manager/api/v1/datasource/test/" + row.id
       ).then(res => {
         if (0 === res.data.code) {
-          this.$alert(this.$t('datasource.connectionSuccess'), this.$t('common.info'),
+          this.$alert(successMessage || this.$t('datasource.connectionSuccess'), this.$t('common.info'),
             {
               confirmButtonText: this.$t('common.confirm'),
               type: "success"
@@ -566,6 +582,16 @@ export default {
       this.dbTypeDialogVisible = true;
     },
     handlePreTest: function (form, refName,) {
+      // The edit form carries the mask, not the password (the list never sends that), and preTest
+      // would try to log in with it and fail every time: test the connection as stored instead.
+      // A form without an id has nothing stored, so it goes on as before.
+      // The message has to say which connection was tested: behind the plain "connected" the user
+      // took the green test as proof of the edits in the form (host, url, username), which never
+      // took part — and 确认 then saved them untested.
+      if (form.password === PASSWORD_MASK && form.id) {
+        this.handleTest(null, form, this.$t('datasource.testStoredSuccess'));
+        return;
+      }
       let driverClass = "";
       if (this.databaseType.length > 0) {
         for (let i = 0; i < this.databaseType.length; i++) {

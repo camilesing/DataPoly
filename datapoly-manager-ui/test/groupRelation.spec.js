@@ -9,6 +9,7 @@ describe('setting group: the modify-relation dialog', () => {
     initCheckedKeys: [],
     currentGroupId: 0,
     relationReady: false,
+    relationRequestId: 0,
     relationFormVisible: false,
     uuid: methods.uuid,
     $t: key => key,

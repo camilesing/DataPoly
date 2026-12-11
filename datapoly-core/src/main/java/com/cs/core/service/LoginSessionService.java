@@ -1,6 +1,8 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.service;
 
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.util.CacheUtils;
 import com.cs.common.util.TokenUtils;
 import com.cs.persistence.dao.LoginTokenDao;
@@ -30,6 +32,9 @@ import java.util.Objects;
  *
  * <p>Deleting the row ends the session: logout, a password rotation, or the expiry sweep.
  * Deleting it in one place is enough — there is no second judgment to keep in sync.</p>
+ *
+ * <p>A locked account gets no session at all: {@link #issue} is the one place a token is handed out, so the
+ * refusal there covers the password login and every external account provider alike.</p>
  */
 @Slf4j
 @Service
@@ -58,8 +63,16 @@ public class LoginSessionService {
     /**
      * Opens a session for an authenticated account and returns its token: the row first (that is
      * what survives a restart), then the in-memory entry.
+     *
+     * @throws CommonException ERROR_ACCESS_FORBIDDEN for a locked account: whoever authenticated it
+     *         (the password login, an external account provider), no row and no cache entry are written
      */
     public String issue(SystemUserEntity user) {
+        if (Boolean.TRUE.equals(user.getLocked())) {
+            // Without this an external account provider could still obtain a token for a locked account;
+            // it would only be refused on the following requests, by the per-request read of the account row
+            throw new CommonException(ResponseErrorCode.ERROR_ACCESS_FORBIDDEN, "auth.token.user.locked");
+        }
         String accessToken = TokenUtils.generateValue();
         long currentTimestamp = currentTimestamp();
         long expireAt = currentTimestamp + ttlSeconds;

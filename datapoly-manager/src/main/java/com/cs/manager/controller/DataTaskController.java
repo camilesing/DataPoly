@@ -110,6 +110,12 @@ public class DataTaskController {
     @RequirePermission(module = PermissionModule.DATA_TASK, action = PermissionAction.R)
     @PostMapping(value = "/list", produces = MediaType.APPLICATION_JSON_VALUE)
     public PageResult<DataTaskBaseResponse> list(@RequestBody DataTaskSearchRequest request) {
+        if (null == request.getEnabled()) {
+            // the window and the total come from the database: PageHelper limits the service's search
+            // query, and the defaults/caps of a missing page or size are resolved by PageUtils
+            return PageUtils.getPage(() -> dataTaskService.list(request), request.getPage(), request.getSize());
+        }
+        // the enabled flag is filtered in memory after that query, so it has to paginate after the filter
         return PageUtils.getPage(dataTaskService.list(request),
                 null == request.getPage() ? 0 : request.getPage(),
                 null == request.getSize() ? 0 : request.getSize());
@@ -143,9 +149,8 @@ public class DataTaskController {
     @RequirePermission(module = PermissionModule.DATA_TASK, action = PermissionAction.R)
     @PostMapping(value = "/jobs/search", produces = MediaType.APPLICATION_JSON_VALUE)
     public PageResult<DataTaskJobView> jobs(@RequestBody DataTaskJobSearchRequest request) {
-        return PageUtils.getPage(dataTaskService.jobViews(request),
-                null == request.getPage() ? 0 : request.getPage(),
-                null == request.getSize() ? 0 : request.getSize());
+        // the window and the total come from the database: the service already returns the page
+        return dataTaskService.jobViews(request);
     }
 
     @Operation(summary = "取消执行（排队中直接取消；运行中的为协作式取消）")

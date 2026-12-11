@@ -91,8 +91,11 @@ public class AppClientServiceTest {
         assertEquals(1, dao.inserted.size());
         AppClientEntity saved = dao.inserted.get(0);
         assertEquals(DurationTimeEnum.TIME_VALUE, saved.getExpireDuration());
-        assertEquals(ExpireTimeEnum.EXPIRE_30_MIN.getValue() + before, saved.getExpireAt().longValue());
-        assertEquals(ExpireTimeEnum.EXPIRE_30_MIN.getValue() + after, saved.getExpireAt().longValue());
+        // the stamp lies between the two clock readings — two equality checks on a second boundary
+        // asked for one of two different values and went red whenever the second ticked in between
+        long duration = ExpireTimeEnum.EXPIRE_30_MIN.getValue();
+        assertTrue("expireAt = now + " + duration + ", but was " + saved.getExpireAt(),
+                saved.getExpireAt() >= duration + before && saved.getExpireAt() <= duration + after);
         assertNull("a fresh client carries no token", saved.getAccessToken());
         assertNotNull("the app secret is generated server side", saved.getAppSecret());
         assertFalse(saved.getAppSecret().isEmpty());
@@ -111,6 +114,30 @@ public class AppClientServiceTest {
         service.create(saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_ONLY_ONCE));
         assertEquals(Long.valueOf(0L), dao.inserted.get(0).getExpireAt());
         assertEquals(DurationTimeEnum.ONLY_ONCE, dao.inserted.get(0).getExpireDuration());
+    }
+
+    @Test
+    public void createRejectsTheUnknownExpirySentinel() {
+        // ExpireTimeEnum.from() answers EXPIRE_UNKNOWN (Long.MAX_VALUE) for an expiry it cannot map;
+        // stored as a time value it overflowed into a negative expireAt, expiring the client at once
+        try {
+            service.create(saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_UNKNOWN));
+            fail("the EXPIRE_UNKNOWN sentinel must not be accepted as an expiry");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(dao.inserted.isEmpty());
+    }
+
+    @Test
+    public void createRejectsAMissingExpiry() {
+        try {
+            service.create(saveRequest("ak", "app", null));
+            fail("a client without an expiry choice must be rejected, not fail with an NPE");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(dao.inserted.isEmpty());
     }
 
     @Test
@@ -242,27 +269,50 @@ public class AppClientServiceTest {
                 ExpireTimeEnum.EXPIRE_UNKNOWN.getDescription(), rows.get(0).getExpireType());
     }
 
+    /**
+     * Known limitation of the current implementation, not an intended contract. {@code create()} stores the
+     * absolute stamp {@code now + value}, while {@code ExpireTimeEnum.from()} only recognises a row whose
+     * expireAt equals the catalog value itself — a shape no {@code create()} can write (the fixture this
+     * test used to build by hand). Every real time-valued row therefore renders as the unknown expiry
+     * kind. This pins the behaviour as it is; teaching {@code from()} to recognise stored rows is a
+     * product decision outside this test.
+     */
     @Test
-    public void searchListRecognizesKnownExpiryKinds() {
-        AppClientEntity known = entity("ak", "app");
-        known.setExpireDuration(DurationTimeEnum.TIME_VALUE);
-        known.setExpireAt(ExpireTimeEnum.EXPIRE_01_DAY.getValue());
-        dao.searchResult = Collections.singletonList(known);
+    public void searchListRendersRealTimeValuedRowsAsTheUnknownExpiryKind() {
+        // the row exactly as create() writes it for a one-day expiry: duration + (now + value)
+        service.create(saveRequest("ak", "app", ExpireTimeEnum.EXPIRE_01_DAY));
+        AppClientEntity stored = dao.inserted.get(0);
+        assertEquals(DurationTimeEnum.TIME_VALUE, stored.getExpireDuration());
+        assertTrue("the stamp is an absolute time, not the catalog value",
+                stored.getExpireAt() > ExpireTimeEnum.EXPIRE_01_DAY.getValue());
+        AppClientDetailResponse row = searchOne(stored);
+
+        assertEquals("a stored time-valued row is reported as the unknown expiry kind",
+                ExpireTimeEnum.EXPIRE_UNKNOWN.getDescription(), row.getExpireType());
+        assertFalse("it is not expired: the stamp lies one day ahead", row.getIsExpired());
+        assertNotNull(row.getExpireAtStr());
+
+        // the only shape from() maps back to the catalog entry: expireAt equal to the value itself
+        AppClientEntity catalogShaped = entity("ak", "app");
+        catalogShaped.setExpireDuration(DurationTimeEnum.TIME_VALUE);
+        catalogShaped.setExpireAt(ExpireTimeEnum.EXPIRE_01_DAY.getValue());
+        assertEquals(ExpireTimeEnum.EXPIRE_01_DAY.getDescription(),
+                searchOne(catalogShaped).getExpireType());
+    }
+
+    private AppClientDetailResponse searchOne(AppClientEntity row) {
+        dao.searchResult = Collections.singletonList(row);
         AppClientSearchRequest request = new AppClientSearchRequest();
         request.setPage(1);
         request.setSize(10);
-
         PageResult<AppClientDetailResponse> page;
         try {
             page = service.searchList(request);
         } finally {
             PageHelper.clearPage();
         }
-
-        // a stored (duration, expireAt) pair matching a catalog entry resolves to that entry
-        String expireType = page.getData().get(0).getExpireType();
-        assertNotNull(expireType);
-        assertEquals(ExpireTimeEnum.EXPIRE_01_DAY.getDescription(), expireType);
+        assertEquals(1, page.getData().size());
+        return page.getData().get(0);
     }
 
     @Test

@@ -58,19 +58,18 @@
                :rules="rules"
                label-width="80px"
                ref="modifyPwdForm">
-        <el-form-item :minlength="6"
-                      :label="$t('user.oldPassword')"
+        <el-form-item :label="$t('user.oldPassword')"
                       prop="password">
           <el-input show-password
                     v-model="pwdModify.password"></el-input>
         </el-form-item>
-        <el-form-item :minlength="6"
+        <el-form-item :minlength="8"
                       :label="$t('user.newPassword')"
                       prop="newPassword">
           <el-input show-password
                     v-model="pwdModify.newPassword"></el-input>
         </el-form-item>
-        <el-form-item :minlength="6"
+        <el-form-item :minlength="8"
                       :label="$t('user.confirmPassword')"
                       prop="confirmPassword">
           <el-input show-password
@@ -113,17 +112,18 @@ export default {
       showPassword: false,
       pwdModify: {},
       rules: {
+        // The old password is whatever the account has today (demo accounts ship with a short
+        // one), so it gets no length rule; the new one follows the backend policy, 8-64
         password: [
-          { required: true, message: this.$t('user.passwordRequired'), trigger: "blur" },
-          { min: 6, message: this.$t('user.passwordMinLength'), trigger: "blur" }
+          { required: true, message: this.$t('user.passwordRequired'), trigger: "blur" }
         ],
         newPassword: [
           { required: true, message: this.$t('user.newPasswordRequired'), trigger: "blur" },
-          { min: 6, message: this.$t('user.passwordMinLength'), trigger: "blur" }
+          { min: 8, message: this.$t('user.passwordMinLength'), trigger: "blur" }
         ],
         confirmPassword: [
           { required: true, message: this.$t('user.confirmPasswordRequired'), trigger: "blur" },
-          { min: 6, message: this.$t('user.passwordMinLength'), trigger: "blur" },
+          { min: 8, message: this.$t('user.passwordMinLength'), trigger: "blur" },
           {
             validator: (rule, value, callback) => {
               if (value !== this.pwdModify.newPassword) {
@@ -140,7 +140,6 @@ export default {
   },
   created () {
     this.loadData();
-    console.log(this.userinfo);
   },
   methods: {
     loadData: function () {

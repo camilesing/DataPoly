@@ -16,12 +16,26 @@ import static org.junit.Assert.*;
  */
 public class TemplateExpressionPolicyTest {
 
+    /**
+     * What every sandbox rejection says ({@code "Template … expression may not use …"}). The
+     * exception type alone proves nothing: XML that does not parse and an OGNL expression that
+     * does not parse throw the very same BuilderException, and "rejected for some reason" is
+     * not what the tests here claim — they claim the sandbox said no.
+     */
+    private static final String SANDBOX_VERDICT = "may not use";
+
+    private static void assertSandboxVerdict(BuilderException rejection, String template) {
+        assertTrue("the template must be rejected by the sandbox, not for another reason — "
+                + template + " -> " + rejection.getMessage(),
+                String.valueOf(rejection.getMessage()).contains(SANDBOX_VERDICT));
+    }
+
     private static void assertRejectedAtSave(String template) {
         try {
             new XmlSqlTemplate(template).getParameterNames();
             fail("expected the template to be rejected: " + template);
         } catch (BuilderException expected) {
-            assertFalse(expected.getMessage(), expected.getMessage().isEmpty());
+            assertSandboxVerdict(expected, template);
         }
     }
 
@@ -31,6 +45,7 @@ public class TemplateExpressionPolicyTest {
             fail("expected the template to be rejected: " + template);
         } catch (BuilderException expected) {
             // rejected while building the statement, before anything is evaluated
+            assertSandboxVerdict(expected, template);
         }
     }
 
@@ -57,6 +72,48 @@ public class TemplateExpressionPolicyTest {
         assertRejectedAtSave("<if test=\"name['class'] != null\">select 1</if>");
         assertRejectedAtSave("<if test=\"name.getClass().forName('java.lang.Runtime') != null\">select 1</if>");
         assertRejectedAtSave("<bind name='q' value=\"name.getClass().getName()\"/> select #{q}");
+    }
+
+    /** The BuilderException the template is rejected with; fails the test when it is accepted instead. */
+    private static String rejectionMessage(String template) {
+        try {
+            new XmlSqlTemplate(template).getParameterNames();
+        } catch (BuilderException expected) {
+            return expected.getMessage();
+        }
+        fail("expected the template to be rejected: " + template);
+        return null;
+    }
+
+    @Test
+    public void ifAndWhenNeedTheTestAttribute() {
+        // A missing test attribute used to pass the save-time check (nothing to inspect) and only failed
+        // when the expression was evaluated, as an opaque error
+        for (String template : Arrays.asList(
+                "<if>select 1</if>",
+                "<if test=''>select 1</if>",
+                "<if test='  '>select 1</if>",
+                "<choose><when>select 1</when></choose>",
+                "<when>select 1</when>")) {
+            assertTrue(rejectionMessage(template), rejectionMessage(template).contains("test"));
+        }
+    }
+
+    @Test
+    public void reflectivePropertyNamesAreRejectedInEverySpelling() {
+        // A Class hands out its protection domain, and through it the class loader and the code location;
+        // a Thread its context class loader. The dotted and the bracketed spelling are the same property.
+        assertTrue(rejectionMessage("<if test=\"name['protectionDomain'] != null\">select 1</if>")
+                .contains("the reflective property \"protectionDomain\""));
+        assertTrue(rejectionMessage("<if test=\"name.contextClassLoader != null\">select 1</if>")
+                .contains("the reflective property \"contextClassLoader\""));
+        assertTrue(rejectionMessage("<if test=\"name['contextClassLoader'] != null\">select 1</if>")
+                .contains("the reflective property \"contextClassLoader\""));
+        // walked in order, so the first reflective property on the path is the one named
+        assertTrue(rejectionMessage("<if test=\"name.class.protectionDomain != null\">select 1</if>")
+                .contains("the reflective property \"class\""));
+        assertTrue(rejectionMessage("<bind name='q' value=\"name['protectionDomain']\"/> select #{q}")
+                .contains("the reflective property \"protectionDomain\""));
     }
 
     @Test

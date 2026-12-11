@@ -31,6 +31,7 @@ import java.io.*;
 import java.nio.charset.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -152,8 +153,9 @@ public class ApiExecuteService {
                 .collect(Collectors.joining(";"));
     }
 
-    private Map<String, Object> mergeParameters(HttpServletRequest request, List<ItemParam> params,
-                                                List<ItemParam> invalidArgs) throws IOException {
+    // package-private for the centralized same-package tests
+    Map<String, Object> mergeParameters(HttpServletRequest request, List<ItemParam> params,
+                                        List<ItemParam> invalidArgs) throws IOException {
         if (CollectionUtils.isEmpty(params)) {
             return Collections.emptyMap();
         }
@@ -169,36 +171,46 @@ public class ApiExecuteService {
             boolean required = Boolean.TRUE.equals(param.getRequired());
             String defaultValue = param.getDefaultValue();
             if (location == ParamLocationEnum.REQUEST_HEADER) {
-                List<Object> hv = Collections.list(request.getHeaders(name))
-                        .stream().map(v -> type.getConverter().apply(v))
-                        .collect(Collectors.toList());
+                List<String> headerValues = Collections.list(request.getHeaders(name));
+                List<Object> hv = new ArrayList<>(headerValues.size());
+                boolean accepted = true;
+                for (String headerValue : headerValues) {
+                    // short-circuit: one rejected value is enough, the request is answered 400 anyway
+                    accepted = accepted && convert(param, headerValue, hv, invalidArgs);
+                }
                 if (isArray) {
-                    if (CollectionUtils.isEmpty(hv)) {
+                    if (headerValues.isEmpty()) {
                         if (required) {
                             invalidArgs.add(param);
                         }
-                    } else {
+                    } else if (accepted) {
                         map.put(name, hv);
                     }
                 } else {
-                    if (CollectionUtils.isEmpty(hv)) {
+                    if (headerValues.isEmpty()) {
                         if (required) {
                             invalidArgs.add(param);
                         } else {
-                            map.put(name, type.getConverter().apply(defaultValue));
+                            putConverted(map, name, param, defaultValue, invalidArgs);
                         }
-                    } else {
+                    } else if (accepted) {
                         map.put(name, hv.get(0));
                     }
                 }
             } else if (location == ParamLocationEnum.REQUEST_BODY) {
                 Object paramValue = bodyMap.get(name);
+                if (!isArray && !type.isObject() && paramValue instanceof List) {
+                    // a scalar may arrive as a one-element array ({"id": [9]}); an empty one, or one
+                    // whose first element is null, carries no value at all
+                    List<?> values = (List<?>) paramValue;
+                    paramValue = values.isEmpty() ? null : values.get(0);
+                }
                 if (null == paramValue) {
                     if (required) {
                         invalidArgs.add(param);
                     } else {
                         if (!isArray) {
-                            map.put(name, type.getConverter().apply(defaultValue));
+                            putConverted(map, name, param, defaultValue, invalidArgs);
                         }
                     }
                 } else {
@@ -209,10 +221,15 @@ public class ApiExecuteService {
                         if (type.isObject()) {
                             map.put(name, values);
                         } else {
-                            List<Object> hv = values
-                                    .stream().map(v -> type.getConverter().apply(v.toString()))
-                                    .collect(Collectors.toList());
-                            map.put(name, hv);
+                            List<Object> hv = new ArrayList<>(values.size());
+                            boolean accepted = true;
+                            for (Object v : values) {
+                                // a null element ([null]) reads as the empty string a form submits
+                                accepted = accepted && convert(param, null == v ? "" : v.toString(), hv, invalidArgs);
+                            }
+                            if (accepted) {
+                                map.put(name, hv);
+                            }
                         }
                     } else {
                         if (type.isObject()) {
@@ -221,10 +238,7 @@ public class ApiExecuteService {
                                     : new HashMap<>();
                             map.put(name, objectMap);
                         } else {
-                            Object targetValue = (paramValue instanceof List)
-                                    ? ((List) paramValue).get(0)
-                                    : paramValue;
-                            map.put(name, type.getConverter().apply(targetValue.toString()));
+                            putConverted(map, name, param, paramValue.toString(), invalidArgs);
                         }
                     }
                 }
@@ -232,10 +246,14 @@ public class ApiExecuteService {
                 if (isArray) {
                     String[] values = request.getParameterValues(name);
                     if (ArrayUtils.isNotEmpty(values)) {
-                        List list = Arrays.asList(values).stream()
-                                .map(v -> type.getConverter().apply(v))
-                                .collect(Collectors.toList());
-                        map.put(name, list);
+                        List<Object> list = new ArrayList<>(values.length);
+                        boolean accepted = true;
+                        for (String value : values) {
+                            accepted = accepted && convert(param, value, list, invalidArgs);
+                        }
+                        if (accepted) {
+                            map.put(name, list);
+                        }
                     } else {
                         if (required) {
                             invalidArgs.add(param);
@@ -247,15 +265,45 @@ public class ApiExecuteService {
                         if (required) {
                             invalidArgs.add(param);
                         } else {
-                            map.put(name, type.getConverter().apply(defaultValue));
+                            putConverted(map, name, param, defaultValue, invalidArgs);
                         }
                     } else {
-                        map.put(name, type.getConverter().apply(value));
+                        putConverted(map, name, param, value, invalidArgs);
                     }
                 }
             }
         }
         return map;
+    }
+
+    /**
+     * Runs the declared converter on one raw value and appends the result. A value the type cannot
+     * hold ("abc" for LONG, unparsable JSON for OBJECT) is reported as an invalid argument, so the
+     * request is answered 400 — the raw converter exception used to end in a 500 plus a failure alarm.
+     * The converter itself is resolved outside the try: a declaration without a type stays an
+     * internal error rather than being blamed on the caller. Callers feed at most one rejected
+     * value per parameter in (they stop at the first false), so a parameter is listed once.
+     */
+    private boolean convert(ItemParam param, String raw, List<Object> converted, List<ItemParam> invalidArgs) {
+        Function<String, Object> converter = param.getType().getConverter();
+        try {
+            converted.add(converter.apply(raw));
+            return true;
+        } catch (RuntimeException e) {
+            // no contains() here: ItemParam.equals only compares its own fields, two different
+            // parameters without children/isEnum compare equal
+            invalidArgs.add(param);
+            return false;
+        }
+    }
+
+    /** Converts a single value and binds it, unless it was reported invalid. */
+    private void putConverted(Map<String, Object> map, String name, ItemParam param, String raw,
+                              List<ItemParam> invalidArgs) {
+        List<Object> converted = new ArrayList<>(1);
+        if (convert(param, raw, converted, invalidArgs)) {
+            map.put(name, converted.get(0));
+        }
     }
 
     public Map<String, Object> getRequestBodyMap(HttpServletRequest request) throws IOException {

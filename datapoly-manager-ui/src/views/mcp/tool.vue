@@ -53,7 +53,7 @@
                          :width="operationColumnWidth">
           <template slot-scope="scope">
             <el-button-group>
-              <el-button size="small"
+              <el-button v-if="$can('API','R')" size="small"
                          type="success"
                          icon="el-icon-document"
                          @click="handleLink(scope.$index, scope.row)"
@@ -270,6 +270,7 @@ export default {
       selectList: [],
       moduleList: [],
       apiList: [],
+      apiListRequestId: 0,
       createform: {
         name: "",
         description: "",
@@ -378,7 +379,15 @@ export default {
       this.updateFormVisible = true;
     },
     selectChangedModule: function (value) {
+      // The list loaded below belongs to the module chosen now, and an apiId kept from the module
+      // before is not in it: the box showed a bare number, and the backend took it on save all the
+      // same. (handleUpdate fills the edit form right after calling this, so its value survives.)
+      this.createform.apiId = null;
+      this.updateform.apiId = null;
       this.apiList = [];
+      // Two modules clicked in a row: both requests are on their way, and the answer of the one
+      // chosen first must not overwrite the list of the one on screen when it arrives last
+      const requestId = ++this.apiListRequestId;
       this.$http({
         method: "POST",
         headers: {
@@ -394,6 +403,9 @@ export default {
           }
         )
       }).then(res => {
+        if (requestId !== this.apiListRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.apiList = res.data.data;
         } else {

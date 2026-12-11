@@ -23,3 +23,5 @@ databaseChangeLog:
       file: classpath:db/changelog/log-v1.9.0.yaml
   - include:
       file: classpath:db/changelog/log-v1.10.0.yaml
+  - include:
+      file: classpath:db/changelog/log-v1.11.0.yaml

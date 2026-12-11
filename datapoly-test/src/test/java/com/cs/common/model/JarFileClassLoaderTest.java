@@ -1,7 +1,9 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.model;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.IOException;
@@ -15,8 +17,16 @@ import static org.junit.Assert.*;
 
 public class JarFileClassLoaderTest {
 
+    /** The jar trees live under the rule's folder and are deleted with it (they used to stay in the temp dir). */
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private Path tempDirectory(String prefix) throws IOException {
+        return Files.createTempDirectory(temporaryFolder.getRoot().toPath(), prefix);
+    }
+
     private Path tempDirWithJars() throws IOException {
-        Path root = Files.createTempDirectory("jarloader");
+        Path root = tempDirectory("jarloader");
         Files.createFile(root.resolve("a.jar"));
         Files.createFile(root.resolve("readme.txt"));
         Path sub = root.resolve("sub");
@@ -39,7 +49,7 @@ public class JarFileClassLoaderTest {
     @Test
     public void testVarargsConstructorAggregatesPaths() throws IOException {
         Path root = tempDirWithJars();
-        Path other = Files.createTempDirectory("jarloader2");
+        Path other = tempDirectory("jarloader2");
         Files.createFile(other.resolve("c.jar"));
         try (URLClassLoader loader = new JarFileClassLoader(
                 new String[]{root.toString(), other.toString()}, getClass().getClassLoader())) {
@@ -54,11 +64,12 @@ public class JarFileClassLoaderTest {
             fail("null paths array must be rejected");
         } catch (IllegalArgumentException expected) {
         }
-        // single null path: current implementation surfaces NPE while scanning the null entry
+        // single null path: rejected the same way, where it used to surface as a bare NPE
         try {
             new JarFileClassLoader((String) null, getClass().getClassLoader());
             fail("null single path must be rejected");
-        } catch (NullPointerException expected) {
+        } catch (IllegalArgumentException expected) {
+            assertFalse("the rejection must say why", expected.getMessage().isEmpty());
         }
     }
 
@@ -85,7 +96,7 @@ public class JarFileClassLoaderTest {
     @Test
     public void testRegularFilePathIsSkippedAsNonDirectory() throws IOException {
         // a path naming a plain file exists but is no directory: it contributes no jars
-        Path file = Files.createTempFile("jarloader-plain", ".txt");
+        Path file = Files.createTempFile(temporaryFolder.getRoot().toPath(), "jarloader-plain", ".txt");
         try {
             new JarFileClassLoader(file.toString(), getClass().getClassLoader());
             fail("a regular file path must raise No jar file found");

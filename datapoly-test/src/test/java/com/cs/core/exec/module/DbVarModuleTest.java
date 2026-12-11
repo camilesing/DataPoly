@@ -134,6 +134,20 @@ public class DbVarModuleTest {
     }
 
     @Test
+    public void pageRejectsAnOffsetThatWouldOverflowBeforeRunningAnySql() throws Exception {
+        // db.page() does not go through SqlJdbcUtils, so its guard has to stand on its own: (page - 1) * size
+        // used to wrap around and reach the driver as a negative LIMIT/OFFSET
+        params.put("apiPageNum", Integer.MAX_VALUE);
+        params.put("apiPageSize", 2);
+        try {
+            module().page("SELECT item_name FROM t_item ORDER BY id");
+            Assert.fail("an oversized page must be rejected");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+    }
+
+    @Test
     public void insertReturnsGeneratedKeys() throws SQLException {
         params.put("name", "durian");
         params.put("price", 20);

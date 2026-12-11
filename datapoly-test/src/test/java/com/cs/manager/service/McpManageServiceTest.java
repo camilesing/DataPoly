@@ -11,6 +11,7 @@ import com.cs.core.dto.McpServerAddrResponse;
 import com.cs.core.dto.McpToolResponse;
 import com.cs.core.dto.McpToolSaveRequest;
 import com.cs.core.service.SystemParamService;
+import com.cs.manager.EnglishMessages;
 import com.cs.persistence.dao.ApiAssignmentDao;
 import com.cs.persistence.dao.ApiModuleDao;
 import com.cs.persistence.dao.ApiOnlineDao;
@@ -203,6 +204,46 @@ public class McpManageServiceTest {
         service.updateClient(7L, "renamed", true);
 
         assertEquals(Boolean.TRUE, clientDao.updated.getManage());
+    }
+
+    /**
+     * A duplicate name is about a client or about a tool. The client rename used to blame "module
+     * name already exists", and the create paths carried untranslated literals.
+     */
+    @Test
+    public void duplicateNamesBlameTheClientOrTheToolTheyAreAbout() {
+        EnglishMessages.run(() -> {
+            clientDao.failInsertWithDuplicate = true;
+            assertEquals("MCP client name already exists",
+                    rejectionMessage(() -> service.createClient("dup")));
+
+            clientDao.rows.put(7L, client(7L, "old", "tok-7", false));
+            clientDao.failUpdateWithDuplicate = true;
+            assertEquals("MCP client name already exists",
+                    rejectionMessage(() -> service.updateClient(7L, "dup")));
+
+            assignmentDao.rows.put(100L, assignment(100L, "get-user", HttpMethodEnum.POST));
+            onlineDao.byApiId.put(100L, assignment(100L, "get-user", HttpMethodEnum.POST));
+            toolDao.failInsertWithDuplicate = true;
+            assertEquals("tool name already exists",
+                    rejectionMessage(() -> service.createTool(request(100L, "dup", "desc"))));
+
+            toolDao.rows.put(1L, tool(1L, "old-name", 100L));
+            toolDao.failUpdateWithDuplicate = true;
+            assertEquals("tool name already exists",
+                    rejectionMessage(() -> service.updateTool(requestWithName(1L, 100L, "dup-name", "d"))));
+        });
+    }
+
+    private String rejectionMessage(Runnable action) {
+        try {
+            action.run();
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, e.getCode());
+            return e.getMessage();
+        }
+        fail("expected a duplicate-name rejection");
+        return null;
     }
 
     @Test

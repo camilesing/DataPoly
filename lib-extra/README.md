@@ -10,5 +10,8 @@ classpath（三服务的 `bin/datapolyctl.sh` 均以 `lib/common/*` 通配加载
 目录不存在则无操作（纯开源构建零影响）。本地一键入口仍是 `dev-local/dev.sh`（薄包装：注入 env.sh 后转发）。第三方额外 jar 也可手工投放。
 
 - 仅 `*.jar` 参与装配；本文件与 `.gitkeep` 只占位，保证目录在干净 clone 中恒存在。
-- 手工清理（回归纯开源构建）：`rm -f lib-extra/*.jar`
+- 清理口径：`build-extension.sh` 只删除**上次由它投放**的 jar（文件名逐行记在被忽略的 `lib-extra/.deployed.list`，
+  每次投放前按清单删除、随后重建清单），手工投放的第三方 jar 不在清单里，原样保留；与本脚本投放物同名时
+  会被覆盖并记入清单。
+- 手工清理（回归纯开源构建）：`rm -f lib-extra/*.jar lib-extra/.deployed.list`
 - 清空后重新 `mvn clean package`（或 `./build.sh`）即为不含投放物的纯开源发行版。

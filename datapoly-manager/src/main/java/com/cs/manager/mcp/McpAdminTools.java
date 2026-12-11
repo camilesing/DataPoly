@@ -15,6 +15,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.Resource;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -76,7 +77,9 @@ public class McpAdminTools {
                 new McpSchema.Tool(name, description, schema.toJson()),
                 (exchange, arguments) -> {
                     try {
-                        Object data = action.apply(arguments);
+                        // tools/call may omit `arguments` altogether (the transport then hands over null);
+                        // the tools only read the map, so they run against an empty one
+                        Object data = action.apply(null == arguments ? Collections.emptyMap() : arguments);
                         return McpAdminToolSupport.ok(data);
                     } catch (Throwable t) {
                         return McpAdminToolSupport.fail(t);

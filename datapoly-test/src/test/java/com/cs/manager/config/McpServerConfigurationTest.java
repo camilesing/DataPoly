@@ -8,6 +8,7 @@ import io.modelcontextprotocol.server.transport.WebMvcSseServerAuthChecker;
 import io.modelcontextprotocol.server.transport.WebMvcSseServerTransportProvider;
 import io.modelcontextprotocol.server.transport.WebMvcStreamHttpServerProvider;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -25,11 +26,41 @@ import static org.junit.Assert.*;
  */
 public class McpServerConfigurationTest {
 
-    @After
-    public void tearDown() throws Exception {
+    /** The key of the version entry in {@code PomVersionUtils}' JVM-wide cache. */
+    private static final String VERSION_CACHE_KEY = "version=";
+
+    /** What the tests replace on the JVM level, put back after each of them. */
+    private Object previousBeanFactory;
+    private String previousProjectVersion;
+
+    @Before
+    public void rememberGlobals() throws Exception {
         java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
         field.setAccessible(true);
-        field.set(null, null);
+        previousBeanFactory = field.get(null);
+        previousProjectVersion = projectVersionCache().get(VERSION_CACHE_KEY);
+    }
+
+    @After
+    public void restoreGlobals() throws Exception {
+        // the cache is static and the seeded version is a test value: left behind it decided the
+        // version every later caller of PomVersionUtils in this JVM reported
+        if (null == previousProjectVersion) {
+            projectVersionCache().remove(VERSION_CACHE_KEY);
+        } else {
+            projectVersionCache().put(VERSION_CACHE_KEY, previousProjectVersion);
+        }
+        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
+        field.setAccessible(true);
+        field.set(null, previousBeanFactory);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> projectVersionCache() throws Exception {
+        java.lang.reflect.Field cacheField = com.cs.common.util.PomVersionUtils.class
+                .getDeclaredField("persistCache");
+        cacheField.setAccessible(true);
+        return (Map<String, String>) cacheField.get(null);
     }
 
     private void installSpringUtil(Object... beans) throws Exception {
@@ -83,13 +114,8 @@ public class McpServerConfigurationTest {
      * the live probe in PomVersionUtils is classpath-layout dependent (under surefire the
      * test-classes directory shadows the jar package lookup and the file branch throws).
      */
-    @SuppressWarnings("unchecked")
     private static void seedProjectVersion(String version) throws Exception {
-        java.lang.reflect.Field cacheField = com.cs.common.util.PomVersionUtils.class
-                .getDeclaredField("persistCache");
-        cacheField.setAccessible(true);
-        Map<String, String> cache = (Map<String, String>) cacheField.get(null);
-        cache.put("version=", version);
+        projectVersionCache().put(VERSION_CACHE_KEY, version);
     }
 
     @Test

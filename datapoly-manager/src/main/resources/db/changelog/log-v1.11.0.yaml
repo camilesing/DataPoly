@@ -1,0 +1,24 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.11.0-assignment-flow-nullable
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_11_0__assignment-flow-nullable.sql
+  - changeSet:
+      id: 1.11.0-mcp-client-token-unique
+      author: datapoly
+      runOnChange: false
+      preConditions:
+        # skip (and say so in the log) instead of failing the startup on a database with duplicate tokens
+        - onFail: MARK_RAN
+        - onFailMessage: "DATAPOLY_MCP_CLIENT holds duplicate tokens; idx_token was NOT converted to a unique index. Remove the duplicates and convert the index by hand."
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM (SELECT token FROM DATAPOLY_MCP_CLIENT GROUP BY token HAVING COUNT(*) > 1) t
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_11_0__mcp-client-token-unique.sql

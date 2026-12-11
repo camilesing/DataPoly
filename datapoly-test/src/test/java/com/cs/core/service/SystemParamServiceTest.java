@@ -3,6 +3,7 @@ package com.cs.core.service;
 
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.SystemParamEntity;
@@ -86,11 +87,8 @@ public class SystemParamServiceTest {
     @Test
     public void testGetByParamKeyMissingThrows() {
         recorder.stub("selectOne", (Object) null);
-        try {
-            service.getByParamKey("missing");
-            fail("missing key must throw");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                () -> service.getByParamKey("missing"));
     }
 
     @Test
@@ -118,16 +116,11 @@ public class SystemParamServiceTest {
     @Test
     public void testUpdateByParamKeyRejectsBlankConvertibleValue() {
         recorder.stub("selectOne", param(ParamTypeEnum.LONG, "1"), (Object) null);
-        try {
-            service.updateByParamKey("k", " ");
-            fail("blank numeric value must be rejected");
-        } catch (CommonException expected) {
-        }
-        try {
-            service.updateByParamKey("k", "1");
-            fail("missing key must throw on update");
-        } catch (CommonException expected) {
-        }
+        // a blank value converts to null: an invalid value, not a missing row
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+                () -> service.updateByParamKey("k", " "));
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                () -> service.updateByParamKey("k", "1"));
         assertEquals(0, recorder.count("update"));
     }
 

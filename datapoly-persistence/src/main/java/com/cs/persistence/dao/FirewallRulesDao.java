@@ -30,12 +30,20 @@ public class FirewallRulesDao {
     }
 
     public void update(OnOffEnum status, WhiteBlackEnum mode, String addresses) {
-        firewallRulesMapper.updateById(
-                FirewallRulesEntity.builder()
-                        .id(ID)
-                        .status(status)
-                        .mode(mode)
-                        .addresses(addresses)
-                        .build());
+        FirewallRulesEntity entity = FirewallRulesEntity.builder()
+                .id(ID)
+                .status(status)
+                .mode(mode)
+                .addresses(addresses)
+                .build();
+        int updated = firewallRulesMapper.updateById(entity);
+        // A missing row answered "0 updated" without any error: the page reported a successful save while
+        // the gateway kept evaluating "no row = deny all", with no way left to recover. The row is recreated
+        // from the submitted values. The existence check keeps a row that merely stayed unchanged (some
+        // drivers answer 0 there too) from being inserted twice. id is set explicitly, so IdType.AUTO
+        // carries it in the INSERT instead of allocating a different id.
+        if (0 == updated && null == firewallRulesMapper.selectById(ID)) {
+            firewallRulesMapper.insert(entity);
+        }
     }
 }

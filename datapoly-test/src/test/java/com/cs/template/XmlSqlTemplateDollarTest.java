@@ -132,7 +132,8 @@ public class XmlSqlTemplateDollarTest {
         Assert.assertEquals("update t set a = 1", sqlMeta.getSql());
         List<Object> parameters = new ArrayList<>(Arrays.asList("x"));
         sqlMeta.setParameter(parameters);
-        Assert.assertEquals(parameters, sqlMeta.getParameter());
+        // a literal expectation: the list used to be compared with itself
+        Assert.assertEquals(Collections.singletonList("x"), sqlMeta.getParameter());
         Assert.assertTrue(sqlMeta.toString(), sqlMeta.toString().contains("update t set a = 1"));
     }
 }

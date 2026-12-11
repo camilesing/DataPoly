@@ -50,8 +50,18 @@ sh ./docker-maven-build.sh debug
 # Or debug with docker compose: the UI is baked into the manager jar, so rebuild the images
 # before recreating the containers (docker compose up -d alone does not rebuild images)
 sh build-docker/build_and_push_image.sh debug
+# On a macOS dev machine add the override file explicitly (it is not merged automatically);
+# see section 5 of build-docker/install/README.md
 cd build-docker/install && docker compose up -d
 ```
+
+> Migration note: the Docker build runs as the host uid:gid, so new files are not owned by root. On Linux,
+> a workspace that was built with the older scripts (root inside the container) still has root-owned
+> files among its build outputs (the `target/` directories, etc.) and under `~/.m2`: before the first run of
+> the new scripts, run `sudo chown -R "$(id -u):$(id -g)" . ~/.m2` once from the repository root (`.` is
+> that checkout, entered by the `cd datapoly/` above), or clean and writes to the local repository fail
+> with permission errors. Docker Desktop on macOS and fresh CI environments have no such files and are
+> not affected.
 
 **(4) Host extension assembly (optional):**
 

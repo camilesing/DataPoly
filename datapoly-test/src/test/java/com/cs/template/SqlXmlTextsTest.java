@@ -216,8 +216,9 @@ public class SqlXmlTextsTest {
         for (Map.Entry<String, String> sample : samples.entrySet()) {
             String markup = sample.getValue();
             Assert.assertEquals(markup, SqlXmlTexts.toXmlSafe(markup));
-            // parsing proves the builder registered a handler for the name
-            new XmlSqlTemplate("select 1 " + markup);
+            // the constructor only parses XML: getParameterNames() is what runs the builder, and
+            // the builder rejects a dynamic tag that has no handler
+            new XmlSqlTemplate("select 1 " + markup).getParameterNames();
         }
     }
 

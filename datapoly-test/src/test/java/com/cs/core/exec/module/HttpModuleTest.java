@@ -10,6 +10,8 @@ import org.springframework.web.client.HttpServerErrorException;
 import java.io.*;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.URI;
+import java.net.URLDecoder;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
@@ -209,11 +211,20 @@ public class HttpModuleTest {
 
     @Test
     public void urlConstructorAndConnectTargetTheSameAddress() {
-        HttpModule viaConnect = new HttpModule().connect(server.url());
-        Assert.assertNotSame("connect returns a fresh per-request module",
-                viaConnect, new HttpModule());
+        // the http module of a script run is one shared instance: connect() has to hand out a fresh
+        // per-request module, never retarget its receiver (comparing against yet another new instance
+        // said nothing about connect at all)
+        HttpModule shared = new HttpModule();
+        HttpModule viaConnect = shared.connect(server.url());
+        Assert.assertNotSame("connect returns a fresh per-request module", shared, viaConnect);
+        Assert.assertNotSame("a second connect() gets a module of its own",
+                viaConnect, shared.connect(server.url()));
+
         viaConnect.expectString().get();
+        new HttpModule(server.url()).expectString().get();
         Assert.assertTrue(server.requests().get(0).target.startsWith("/svc"));
+        Assert.assertEquals("constructor and connect() reach the same address",
+                server.requests().get(0).target, server.requests().get(1).target);
     }
 
     @Test
@@ -339,5 +350,108 @@ public class HttpModuleTest {
         Captured captured = server.requests().get(0);
         Assert.assertEquals("POST", captured.method);
         Assert.assertTrue(captured.headers.get("content-type").startsWith("application/xml"));
+    }
+
+    // ----------------------------------------------------------- query encoding
+
+    /** Query string of a captured target, decoded the way a servlet container reads it. */
+    private static Map<String, List<String>> decodedQuery(String target) {
+        Map<String, List<String>> decoded = new LinkedHashMap<>();
+        String query = target.substring(target.indexOf('?') + 1);
+        for (String pair : query.split("&")) {
+            int equals = pair.indexOf('=');
+            String name = equals < 0 ? pair : pair.substring(0, equals);
+            String value = equals < 0 ? "" : pair.substring(equals + 1);
+            decoded.computeIfAbsent(URLDecoder.decode(name, StandardCharsets.UTF_8),
+                    key -> new ArrayList<>()).add(URLDecoder.decode(value, StandardCharsets.UTF_8));
+        }
+        return decoded;
+    }
+
+    /**
+     * Regression: values were pasted into the url as "key=value". An {@code &} or {@code =}
+     * injected further parameters, braces tripped the URI template expansion, and a space, a
+     * {@code +}, a {@code %} or non-ASCII text arrived as something else.
+     */
+    @Test
+    public void queryValuesAreEncodedAndArriveAsOneDecodedValueEach() {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("amp", "a&injected=1");
+        values.put("eq", "x=y");
+        values.put("space", "two words");
+        values.put("plus", "1+1");
+        values.put("percent", "100%");
+        values.put("braces", "{id}");
+        values.put("cjk", "中文 参数");
+        values.put("name&injected", "v"); // a key holding a separator is encoded too
+        HttpModule module = new HttpModule(server.url());
+        values.forEach((name, value) -> Assert.assertSame(module, module.param(name, value)));
+
+        ResponseEntity<?> entity = module.expectString().get();
+
+        Assert.assertEquals(200, entity.getStatusCodeValue());
+        Map<String, List<String>> received = decodedQuery(server.requests().get(0).target);
+        Assert.assertEquals("neither an injected nor a lost parameter", values.size(), received.size());
+        values.forEach((name, value) ->
+                Assert.assertEquals("value of " + name, Collections.singletonList(value), received.get(name)));
+        // on the wire everything that could break the query string is percent-encoded
+        String rawQuery = server.requests().get(0).target.substring(server.requests().get(0).target.indexOf('?') + 1);
+        Assert.assertEquals("one separator per parameter: " + rawQuery, values.size() - 1,
+                rawQuery.length() - rawQuery.replace("&", "").length());
+        Assert.assertFalse("braces never reach the wire unencoded", rawQuery.contains("{"));
+    }
+
+    @Test
+    public void repeatedAndNumericValuesKeepTheirOrder() {
+        new HttpModule(server.url())
+                .param("ids", 1L, 2)
+                .param("empty", "")
+                .expectString()
+                .get();
+        Assert.assertEquals("/svc?ids=1&ids=2&empty=", server.requests().get(0).target);
+    }
+
+    @Test
+    public void urlTemplateVariablesAreStillExpanded() throws Exception {
+        // the url's own placeholders keep the template expansion they always had; the module
+        // never fills the variables map itself, so it is set here directly
+        java.lang.reflect.Field variables = HttpModule.class.getDeclaredField("variables");
+        variables.setAccessible(true);
+        HttpModule module = new HttpModule(server.url() + "/orders/{id}");
+        Map<String, Object> vars = new HashMap<>();
+        vars.put("id", "42");
+        variables.set(module, vars);
+
+        module.param("q", "a b").expectString().get();
+
+        Assert.assertEquals("/svc/orders/42?q=a%20b", server.requests().get(0).target);
+    }
+
+    @Test
+    public void appendingTheQueryKeepsAnAuthorityThatUriGetHostDoesNotReport() {
+        // URI.getHost() is null for a name such as a container service with an underscore.
+        // UriComponentsBuilder.fromUri(URI) rebuilds the URI from that null and yields "http:/svc",
+        // so a url that always worked would lose its host; the parameters are appended to the URI
+        // text instead, and the HTTP client still resolves the authority from it.
+        URI underscored = URI.create("http://my_service:8080/svc");
+        Assert.assertNull("precondition of this regression", underscored.getHost());
+        URI appended = HttpModule.appendQuery(underscored, "q=a%20b");
+        Assert.assertEquals("http://my_service:8080/svc?q=a%20b", appended.toASCIIString());
+        Assert.assertEquals("my_service:8080", String.valueOf(
+                new org.apache.hc.client5.http.classic.methods.HttpUriRequestBase("GET", appended).getAuthority()));
+
+        // an existing query gets '&', and a fragment stays the last part of the url
+        Assert.assertEquals("http://user:pw@my_service:8080/svc?z=9&q=a%20b#frag",
+                HttpModule.appendQuery(URI.create("http://user:pw@my_service:8080/svc?z=9#frag"), "q=a%20b")
+                        .toASCIIString());
+        Assert.assertEquals("http://127.0.0.1:9/svc?q=a%20b",
+                HttpModule.appendQuery(URI.create("http://127.0.0.1:9/svc"), "q=a%20b").toASCIIString());
+    }
+
+    @Test
+    public void parameterValuesAreNeverExpandedAsUriTemplates() {
+        // a value that looks like a placeholder must travel literally
+        new HttpModule(server.url()).param("expr", "{id}").expectString().get();
+        Assert.assertEquals("/svc?expr=%7Bid%7D", server.requests().get(0).target);
     }
 }

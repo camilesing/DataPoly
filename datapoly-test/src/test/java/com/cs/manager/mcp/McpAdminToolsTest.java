@@ -7,6 +7,7 @@ import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.*;
 import com.cs.core.service.*;
+import com.cs.manager.EnglishMessages;
 import com.cs.manager.config.McpAdminServerConfiguration;
 import com.cs.manager.service.McpManageService;
 import com.cs.persistence.dao.McpClientDao;
@@ -476,6 +477,72 @@ public class McpAdminToolsTest {
     // ------------------------------------------------------------------
     // tests
     // ------------------------------------------------------------------
+
+    /**
+     * tools/call may omit {@code arguments} altogether (the transport then hands over null): the
+     * list tools must run against an empty one. They used to receive a null search request and
+     * answer "操作异常" with a NullPointerException.
+     */
+    @Test
+    public void listToolsRunWhenArgumentsAreOmitted() {
+        FakeApiModuleService moduleService = new FakeApiModuleService();
+        FakeApiGroupService groupService = new FakeApiGroupService();
+        FakeDataSourceService dataSourceService = new FakeDataSourceService();
+        McpAdminTools tools = newTools(moduleService, groupService, new FakeApiAssignmentService(),
+                dataSourceService, new FakeAppClientService(), new FakeMcpManageService());
+        List<SyncToolSpecification> specs = tools.buildToolSpecifications();
+
+        CallToolResult modules = call(findTool(specs, "dp_module_list"), null);
+        CallToolResult groups = call(findTool(specs, "dp_group_list"), null);
+        CallToolResult datasources = call(findTool(specs, "dp_datasource_list"), null);
+
+        assertFalse(textOf(modules), modules.getIsError());
+        assertFalse(textOf(groups), groups.getIsError());
+        assertFalse(textOf(datasources), datasources.getIsError());
+        assertTrue(textOf(modules).contains("module-1"));
+        assertTrue(textOf(groups).contains("group-1"));
+        // the services were asked with an unfiltered request, not with null
+        assertNotNull(moduleService.listedRequest);
+        assertNotNull(groupService.listedRequest);
+        assertNotNull(dataSourceService.searchedRequest);
+        assertNull(moduleService.listedRequest.getSearchText());
+        assertNull(groupService.listedRequest.getPage());
+        assertNull(dataSourceService.searchedRequest.getSize());
+    }
+
+    /** An agent sending the id and the flag as strings still reaches the service with the right types. */
+    @Test
+    public void stringSpellingsOfIdAndFlagAreConvertedForTheServices() {
+        FakeMcpManageService mcpManageService = new FakeMcpManageService();
+        McpAdminTools tools = newTools(new FakeApiModuleService(), new FakeApiAssignmentService(),
+                new FakeDataSourceService(), new FakeAppClientService(), mcpManageService);
+
+        Map<String, Object> args = new HashMap<>();
+        args.put("id", "9");
+        args.put("name", "renamed");
+        args.put("manage", "true");
+        CallToolResult updated = callTool(tools, "dp_mcp_client_update", args);
+
+        assertFalse(textOf(updated), updated.getIsError());
+        assertEquals(Long.valueOf(9L), mcpManageService.updatedClientId);
+        assertEquals("renamed", mcpManageService.updatedClientName);
+        assertEquals(Boolean.TRUE, mcpManageService.updatedClientManage);
+    }
+
+    /** What cannot be converted is the agent's mistake: a failed result naming the key, not a cast failure. */
+    @Test
+    public void unconvertibleIdAnswersAFailedResultNamingTheKey() {
+        McpAdminTools tools = newTools(new FakeApiModuleService(), new FakeApiAssignmentService(),
+                new FakeDataSourceService(), new FakeAppClientService(), new FakeMcpManageService());
+
+        CallToolResult result = EnglishMessages.in(() -> callTool(tools, "dp_mcp_client_delete",
+                Collections.singletonMap("id", "abc")));
+
+        assertTrue(textOf(result), result.getIsError());
+        // the invalid-argument code and the key the agent got wrong — nothing about a ClassCastException
+        assertTrue(textOf(result), textOf(result).startsWith("操作异常: 2:"));
+        assertTrue(textOf(result), textOf(result).contains("Invalid param value: [id]"));
+    }
 
     @Test
     public void createToolsDoNotDemandAnIdAndUpdateToolsDo() {
@@ -1029,8 +1096,8 @@ public class McpAdminToolsTest {
         CallToolResult result = call(findTool(specs, "dp_mcp_tool_create"), args);
 
         assertTrue(result.getIsError());
-        String text = textOf(result);
-        assertTrue(text.contains("6"));
+        // the business code of the service failure, in the shape every failed tool result has
+        assertTrue(textOf(result), textOf(result).startsWith("操作异常: 6:"));
     }
 
     @Test

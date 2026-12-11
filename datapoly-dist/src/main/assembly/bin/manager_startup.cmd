@@ -1,6 +1,6 @@
 @echo off
 title datapoly-manager
-setlocal enabledelayedexpansion
+setlocal
 cls
 
 ::需要启动的Java类
@@ -19,11 +19,13 @@ set APP_ROLE_PATH=%APP_HOME%\lib\manager
 set APP_CONF_PATH=%APP_HOME%\conf\manager
 set APP_DRIVERS_PATH=%APP_HOME%\drivers
 
-::读取配置文件参数
-for /f "delims=" %%i in ('type "%APP_HOME%\conf\config.ini"^| find /i "="') do set %%i
+::读取配置文件参数（set "%%i" 带引号赋值: 值含 & | < > 等字符时不会被截断或当成命令执行）.
+for /f "delims=" %%i in ('type "%APP_HOME%\conf\config.ini"^| find /i "="') do set "%%i"
 
-::设置DEBUG端口
-set DEBUG_OPTS=-Xdebug -Xrunjdwp:transport=dt_socket,server=y,suspend=n,address=18090
+::DEBUG_OPTS 默认留空: 生产启动器不开 JDWP 远程调试（-Xdebug 自 JDK 22 起每次启动告警且将被移除）.
+::需要远程调试时取消下一行的注释（端口: manager 18090 / executor 18092 / gateway 18091）.
+::set DEBUG_OPTS=-Xdebug -Xrunjdwp:transport=dt_socket,server=y,suspend=n,address=18090
+set DEBUG_OPTS=
 ::java虚拟机启动参数（堆 4G、年轻代/老年代 1:3，理由见 datapolyctl.sh 注释）
 set JAVA_OPTS=-server -Xms4096m -Xmx4096m -Xmn1024m -XX:+DisableExplicitGC %DEBUG_OPTS% -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Doracle.jdbc.J2EE13Compliant=true
 

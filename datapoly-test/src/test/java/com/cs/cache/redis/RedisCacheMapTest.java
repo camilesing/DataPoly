@@ -84,6 +84,31 @@ public class RedisCacheMapTest {
     }
 
     @Test
+    public void testStringValuesRoundTripAsWritten() {
+        // a String is stored as written, so reading one must not hand it to the JSON parser: it used to
+        // throw on every read of a String-valued map, which the Hazelcast implementation never did
+        RedisCacheMap<String> strings = new RedisCacheMap<>("ht-strings", new JedisClient(pool), String.class);
+        assertNull(strings.get("k"));
+        assertNull(strings.put("k", "abc"));
+        assertEquals("stored as written, not as a quoted JSON string", "abc",
+                pool.jedis.hashes.get("ht-strings").get("k"));
+        assertEquals("abc", strings.get("k"));
+        assertTrue(strings.containsValue("abc"));
+
+        // text that happens to look like JSON is still text
+        assertEquals("abc", strings.put("k", "{\"a\":1}"));
+        assertEquals("{\"a\":1}", strings.get("k"));
+        assertEquals(Collections.singleton("k"), strings.keySet());
+        assertEquals(Collections.singletonList("{\"a\":1}"), new ArrayList<>(strings.values()));
+        assertEquals(1, strings.entrySet().size());
+        assertEquals("{\"a\":1}", strings.entrySet().iterator().next().getValue());
+
+        assertEquals("{\"a\":1}", strings.remove("k"));
+        assertNull(strings.get("k"));
+        assertNull(strings.remove("k"));
+    }
+
+    @Test
     public void testClearDropsWholeHash() {
         map.put("a", row("v", 1));
         map.clear();

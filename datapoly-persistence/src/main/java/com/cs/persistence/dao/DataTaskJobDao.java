@@ -168,12 +168,33 @@ public class DataTaskJobDao {
         return dataTaskJobMapper.selectCount(queryWrapper) > 0;
     }
 
-    public List<DataTaskJobEntity> search(Long defId, DataTaskStatus status) {
+    /**
+     * One page of job records for the management list, newest first. The paging is pushed down to
+     * the database ({@code LIMIT/OFFSET}, the same syntax on MySQL and PostgreSQL): the former
+     * unbounded {@code selectList} dragged every row — snapshot and params_json included — into
+     * memory before the caller sliced a page out of it. Only the columns of the job view are read.
+     */
+    public List<DataTaskJobEntity> search(Long defId, DataTaskStatus status, long offset, int limit) {
+        QueryWrapper<DataTaskJobEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.select("id", "def_id", "def_name", "status", "cancel_requested", "total_rows",
+                        "artifact_uri", "artifact_info", "error_message", "worker_addr", "submitted_by",
+                        "start_time", "finish_time", "create_time")
+                .lambda()
+                .eq(null != defId, DataTaskJobEntity::getDefId, defId)
+                .eq(null != status, DataTaskJobEntity::getStatus, status)
+                .orderByDesc(DataTaskJobEntity::getId)
+                // numbers computed by the caller, never request text
+                .last("LIMIT " + limit + " OFFSET " + offset);
+        return dataTaskJobMapper.selectList(queryWrapper);
+    }
+
+    /** Number of job records matching the same filters {@link #search} pages through. */
+    public long count(Long defId, DataTaskStatus status) {
         QueryWrapper<DataTaskJobEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.lambda()
                 .eq(null != defId, DataTaskJobEntity::getDefId, defId)
-                .eq(null != status, DataTaskJobEntity::getStatus, status)
-                .orderByDesc(DataTaskJobEntity::getId);
-        return dataTaskJobMapper.selectList(queryWrapper);
+                .eq(null != status, DataTaskJobEntity::getStatus, status);
+        Long total = dataTaskJobMapper.selectCount(queryWrapper);
+        return null == total ? 0L : total;
     }
 }

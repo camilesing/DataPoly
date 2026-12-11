@@ -75,6 +75,17 @@
 import * as echarts from 'echarts';
 import { CHART_COLORS } from '@/assets/chart-theme';
 
+// Node ids and names come from the registry, where whoever can register an instance chooses
+// them, and ECharts renders the tooltip formatter's string as HTML: escape on the way in.
+function escapeHtml (value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export default {
   name: 'TopologyView',
   data () {
@@ -125,6 +136,9 @@ export default {
     loadNodeData () {
       this.isLoading = true;
       this.isEmpty = false;
+      // resolves to whether the nodes on screen are this answer's; a refused or failed request
+      // says so itself and leaves the previous nodes standing
+      let loaded = false;
       return this.$http.get('/datapoly/manager/api/v1/node/topology').then(res => {
         if (0 === res.data.code) {
           const managerNodes = [];
@@ -167,12 +181,13 @@ export default {
 
           this.isEmpty = this.nodes.length === 0;
           this.lastRefreshTime = new Date().toLocaleTimeString();
+          loaded = true;
         } else {
           this.$message({ message: this.$t('setting.loadFailedTip') + res.data.message, type: 'error' });
         }
       }).catch(() => {
         this.$message({ message: this.$t('setting.networkFailed'), type: 'error' });
-      }).finally(() => {
+      }).then(() => loaded).finally(() => {
         this.isLoading = false;
       });
     },
@@ -334,31 +349,35 @@ export default {
           textStyle: { color: '#e2e8f0', fontSize: 13 },
           formatter: function (params) {
             if (params.dataType === 'edge') {
-              return '<span style="color:#94a3b8">' + params.data.source + '</span>' +
+              return '<span style="color:#94a3b8">' + escapeHtml(params.data.source) + '</span>' +
                      '<span style="color:#60a5fa"> → </span>' +
-                     '<span style="color:#94a3b8">' + params.data.target + '</span>';
+                     '<span style="color:#94a3b8">' + escapeHtml(params.data.target) + '</span>';
             }
             var d = params.data;
             if (!d.role) return '';
             var roleColors = { Manager: '#60a5fa', Gateway: '#34d399', Executor: '#fbbf24' };
             var color = roleColors[d.role] || '#fff';
             var statusText = d.status === 'warning' ? '⚠️ Warning' : '✅ Normal';
+            // memory/cpu/disk travel in the same answer as the id and the host
+            var memVal = escapeHtml(d.memVal);
+            var cpuVal = escapeHtml(d.cpuVal);
+            var diskVal = escapeHtml(d.diskVal);
             return '<div style="min-width:200px;padding:4px 0">' +
-              '<div style="font-size:15px;font-weight:bold;color:' + color + ';margin-bottom:8px">' + d.role + ' · ' + d.name + '</div>' +
+              '<div style="font-size:15px;font-weight:bold;color:' + color + ';margin-bottom:8px">' + escapeHtml(d.role) + ' · ' + escapeHtml(d.name) + '</div>' +
               '<div style="color:#94a3b8;margin-bottom:6px">Status: ' + statusText + '</div>' +
               '<div style="display:flex;gap:12px;margin-top:6px">' +
                 '<div style="flex:1"><div style="color:#94a3b8;font-size:11px">Memory</div>' +
-                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + d.memVal + '%</div>' +
+                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + memVal + '%</div>' +
                 '<div style="height:4px;background:#1e3a5f;border-radius:2px;margin-top:3px">' +
-                '<div style="height:4px;width:' + d.memVal + '%;background:#60a5fa;border-radius:2px"></div></div></div>' +
+                '<div style="height:4px;width:' + memVal + '%;background:#60a5fa;border-radius:2px"></div></div></div>' +
                 '<div style="flex:1"><div style="color:#94a3b8;font-size:11px">CPU</div>' +
-                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + d.cpuVal + '%</div>' +
+                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + cpuVal + '%</div>' +
                 '<div style="height:4px;background:#1e3a5f;border-radius:2px;margin-top:3px">' +
-                '<div style="height:4px;width:' + d.cpuVal + '%;background:#34d399;border-radius:2px"></div></div></div>' +
+                '<div style="height:4px;width:' + cpuVal + '%;background:#34d399;border-radius:2px"></div></div></div>' +
                 '<div style="flex:1"><div style="color:#94a3b8;font-size:11px">Disk</div>' +
-                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + d.diskVal + '%</div>' +
+                '<div style="color:#f1f5f9;font-size:14px;font-weight:600">' + diskVal + '%</div>' +
                 '<div style="height:4px;background:#1e3a5f;border-radius:2px;margin-top:3px">' +
-                '<div style="height:4px;width:' + d.diskVal + '%;background:#fbbf24;border-radius:2px"></div></div></div>' +
+                '<div style="height:4px;width:' + diskVal + '%;background:#fbbf24;border-radius:2px"></div></div></div>' +
               '</div></div>';
           }
         },
@@ -426,9 +445,12 @@ export default {
     },
 
     refreshData () {
-      this.loadNodeData().then(() => {
+      this.loadNodeData().then(loaded => {
         this.renderChart();
-        this.$message({ message: this.$t('setting.refreshSuccess'), type: 'success', duration: 1500 });
+        // the load reports its own failure; "refreshed" is only true when it succeeded
+        if (loaded) {
+          this.$message({ message: this.$t('setting.refreshSuccess'), type: 'success', duration: 1500 });
+        }
       });
     }
   }

@@ -200,6 +200,7 @@ export default {
       currentGroupId: 0,
       // the modify-relation save is only offered once the clicked group's tree is on screen
       relationReady: false,
+      relationRequestId: 0,
       defaultProps: {
         children: 'children',
         label: 'name'
@@ -297,6 +298,9 @@ export default {
       });
     },
     handleRelation: function (index, row) {
+      // Answers can come back in any order: the tree put on screen must be the one of the group
+      // clicked last, or it gets saved against the group opened after it
+      const requestId = ++this.relationRequestId;
       this.moduleAssignments = [];
       // The dialog opens at once. The save has to target the group that was clicked, and must not
       // be available before its tree arrived: saving the still-empty tree posted [] against the
@@ -307,6 +311,9 @@ export default {
       this.$http.get(
         "/datapoly/manager/api/v1/module/moduleTree/" + row.id
       ).then(res => {
+        if (requestId !== this.relationRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.moduleAssignments = res.data.data;
           for (let item of this.moduleAssignments) {
@@ -324,7 +331,9 @@ export default {
           alert(this.$t('setting.loadFailed') + res.data.message);
         }
       }).catch(() => {
-        alert(this.$t('setting.loadFailed'));
+        if (requestId === this.relationRequestId) {
+          alert(this.$t('setting.loadFailed'));
+        }
       });
       this.relationFormVisible = true;
     },

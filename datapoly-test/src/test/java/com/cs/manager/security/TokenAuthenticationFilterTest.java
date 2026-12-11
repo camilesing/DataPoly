@@ -3,6 +3,7 @@ package com.cs.manager.security;
 
 import com.cs.common.util.CacheUtils;
 import com.cs.core.service.LoginSessionService;
+import com.cs.manager.config.SecurityConfiguration;
 import com.cs.persistence.dao.LoginTokenDao;
 import com.cs.persistence.dao.SystemUserDao;
 import com.cs.persistence.entity.LoginTokenEntity;
@@ -22,7 +23,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -35,10 +35,6 @@ import java.util.Map;
 public class TokenAuthenticationFilterTest {
 
     private static final String TOKEN = "0123456789abcdef0123456789abcdef";
-    private static final List<String> SKIP = List.of(
-            "/user/login", "/mcp/**", "/index.html", "/favicon.svg", "/static/**", "/js/**", "/css/**",
-            "/fonts/**", "/", "/swagger-resources/**", "/swagger-resources", "/swagger-ui.html", "/v2/**",
-            "/v3/**", "/swagger-ui/**", "/actuator/**", "/eureka/**", "/error**", "/datapoly/manager/api/v1/health/**");
 
     private FakeUserDao userDao;
     private FakeLoginTokenDao loginTokenDao;
@@ -52,7 +48,9 @@ public class TokenAuthenticationFilterTest {
         userDao = new FakeUserDao();
         loginTokenDao = new FakeLoginTokenDao();
         loginSessionService = new LoginSessionService(loginTokenDao, TTL_SECONDS);
-        filter = new TokenAuthenticationFilter(loginSessionService, userDao, SKIP, true);
+        // built from the production list, so a pattern that drifts there fails here too
+        filter = new TokenAuthenticationFilter(loginSessionService, userDao,
+                SecurityConfiguration.PERMIT_ALL_PATTERNS, true);
     }
 
     @After
@@ -193,6 +191,73 @@ public class TokenAuthenticationFilterTest {
         filter.doFilter(request("OPTIONS", "/datapoly/manager/api/v1/datasource/list", null),
                 response().response, preflight);
         Assert.assertTrue(preflight.invoked);
+    }
+
+    /**
+     * The exempt list has exactly one source ({@code SecurityConfiguration}); this filter used to be
+     * built from a private copy of it, so a pattern added or changed there was never exercised.
+     * Every pattern of the real list must keep the gate open even for a request that carries a
+     * bearer token the gate would otherwise have to judge.
+     */
+    @Test
+    public void everyPatternOfTheProductionPermitListSkipsTheGate() throws Exception {
+        for (String pattern : SecurityConfiguration.PERMIT_ALL_PATTERNS) {
+            RecordingChain chain = new RecordingChain();
+            filter.doFilter(request("GET", samplePathOf(pattern), TOKEN), response().response, chain);
+
+            Assert.assertTrue("the gate must be skipped for " + pattern, chain.invoked);
+            Assert.assertNull("skipping the gate must not authenticate " + pattern,
+                    SecurityContextHolder.getContext().getAuthentication());
+        }
+        // and the list is what makes the difference: the same token on a protected path is still judged
+        RecordingChain protectedChain = new RecordingChain();
+        FakeResponse rejected = response();
+        filter.doFilter(request("GET", "/datapoly/manager/api/v1/user/list", TOKEN), rejected.response, protectedChain);
+        Assert.assertFalse(protectedChain.invoked);
+        Assert.assertEquals(401, rejected.status);
+    }
+
+    /** A concrete request path that the given permit pattern matches. */
+    private static String samplePathOf(String pattern) {
+        if (!pattern.endsWith("**")) {
+            return pattern;
+        }
+        String stem = pattern.substring(0, pattern.length() - 2);
+        return stem.endsWith("/") ? stem + "probe" : stem;
+    }
+
+    /**
+     * Status mapping off (legacy built-in frontend): a rejection keeps its business code in the
+     * body and answers HTTP 200 — the same switch {@code ExceptionController} honours.
+     */
+    @Test
+    public void withoutStatusMappingRejectionsAnswerHttp200WithTheBusinessCode() throws Exception {
+        persistSession();
+        TokenAuthenticationFilter legacy = new TokenAuthenticationFilter(loginSessionService, userDao,
+                SecurityConfiguration.PERMIT_ALL_PATTERNS, false);
+
+        FakeResponse unknownToken = response();
+        RecordingChain unknownChain = new RecordingChain();
+        legacy.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", "not-a-token"),
+                unknownToken.response, unknownChain);
+        Assert.assertFalse(unknownChain.invoked);
+        Assert.assertEquals(200, unknownToken.status);
+        Assert.assertTrue(unknownToken.body(), unknownToken.body().contains("\"code\":401"));
+
+        userDao.user = null;
+        FakeResponse deletedUser = response();
+        RecordingChain deletedChain = new RecordingChain();
+        legacy.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", TOKEN),
+                deletedUser.response, deletedChain);
+        Assert.assertFalse(deletedChain.invoked);
+        Assert.assertEquals(200, deletedUser.status);
+        Assert.assertTrue(deletedUser.body(), deletedUser.body().contains("\"code\":403"));
+
+        // the mapping only changes the status line: an open session still passes
+        userDao.user = user();
+        RecordingChain open = new RecordingChain();
+        legacy.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", TOKEN), response().response, open);
+        Assert.assertTrue(open.invoked);
     }
 
     private void assertRejected(int expectedStatus, String token) throws Exception {

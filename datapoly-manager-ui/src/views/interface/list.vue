@@ -71,7 +71,8 @@
                        plain
                        icon="el-icon-more">{{ $t('interface.more') }}</el-button>
             <el-dropdown-menu slot="dropdown">
-              <el-dropdown-item class="doc-switch-item">
+              <el-dropdown-item v-if="$can('SYSTEM_PARAM','U')"
+                                class="doc-switch-item">
                 <span class="doc-switch-label"
                       @click.stop="handleApiDocToggle">{{ $t('interface.docSwitch') }}</span>
                 <span class="doc-switch-control">
@@ -90,7 +91,8 @@
                                 icon="el-icon-download"
                                 :disabled="isSelected"
                                 divided>{{ $t('interface.export') }}</el-dropdown-item>
-              <el-dropdown-item command="import"
+              <el-dropdown-item v-if="$can('API','C')"
+                                command="import"
                                 icon="el-icon-upload2">{{ $t('interface.import') }}</el-dropdown-item>
               <el-dropdown-item command="onlineDoc"
                                 icon="el-icon-document-add"
@@ -388,6 +390,8 @@
 
 <script>
 import operationColumn from '@/utils/operationColumn'
+import { redirectToLoginIfAuthError } from '@/assets/http.js'
+import { isPermissionSettled } from '@/utils/permissions'
 
 export default {
   mixins: [operationColumn],
@@ -420,6 +424,21 @@ export default {
       isSelected: true,
       idsSelected: [],
     };
+  },
+  computed: {
+    // Whether the permission verdict can be trusted yet (utils/permissions.js is the only
+    // judge): on a hard refresh or a direct visit created() runs before the matrix arrives, and
+    // can() is merely the default read-only presentation until then
+    permissionSettled () {
+      return isPermissionSettled()
+    }
+  },
+  watch: {
+    permissionSettled (settled) {
+      if (settled) {
+        this.loadApiDocStatusIfAllowed();
+      }
+    }
   },
   methods: {
     handleClose (done) {
@@ -500,6 +519,16 @@ export default {
         }
       );
     },
+    /**
+     * The status of the online-doc switch is read only where it can be used and read: the switch
+     * is offered on SYSTEM_PARAM U (see the 更多 menu), while /param/value/query answers only R.
+     * Without U the switch is not on screen; without R the request can only draw a 403.
+     */
+    loadApiDocStatusIfAllowed () {
+      if (this.$can('SYSTEM_PARAM', 'U') && this.$can('SYSTEM_PARAM', 'R')) {
+        this.loadApiDocOpenStatus();
+      }
+    },
     loadApiDocOpenStatus () {
       this.$http.get(
         "/datapoly/manager/api/v1/param/value/query?key=apiDocOpen"
@@ -518,16 +547,23 @@ export default {
       this.loadData();
     },
     hanldeSwitchApiDoc: function () {
+      // v-model has already moved the switch to the new value: the one it had before is what a
+      // failed save has to put back, or the control keeps showing the opposite of the truth
+      // until the page is reloaded
+      const previousStatus = !this.apiDocStatus;
       this.$http.post(
         "/datapoly/manager/api/v1/param/value/update?key=apiDocOpen&value=" + this.apiDocStatus
       ).then(res => {
         if (0 === res.data.code) {
           this.loadApiDocOpenStatus();
         } else {
+          this.apiDocStatus = previousStatus;
           if (res.data.message) {
             alert(this.$t('interface.operationFailed') + res.data.message);
           }
         }
+      }).catch(() => {
+        this.apiDocStatus = previousStatus;
       });
     },
     /**
@@ -566,6 +602,7 @@ export default {
       }
     },
     handleSearch: function () {
+      this.currentPage = 1;
       this.loadData();
     },
     handleStatusFilterChange: function () {
@@ -619,6 +656,11 @@ export default {
           "/datapoly/manager/api/v1/assignment/delete/" + row.id
         ).then(res => {
           if (0 === res.data.code) {
+            // The row that was just removed was the last one on this page: that page no longer
+            // exists, and loading it again would come back empty
+            if (this.currentPage > 1 && this.tableData.length <= 1) {
+              this.currentPage--;
+            }
             this.loadData();
           } else {
             if (res.data.message) {
@@ -864,7 +906,7 @@ export default {
       this.isSelected = 0 === this.idsSelected.length;
     },
     handleBatchExport: function () {
-      this.$http({
+      const request = this.$http({
         method: "POST",
         headers: {
           'Content-Type': 'application/json'
@@ -872,17 +914,71 @@ export default {
         url: "/datapoly/manager/api/v1/assignment/export",
         data: JSON.stringify(this.idsSelected),
         responseType: 'blob',
-      }).then(resp => {
-        const headers = resp.headers;
-        const contentType = headers['content-type'];
-        if (!resp.data) {
-          console.error('响应异常：', resp);
-          return false;
-        } else {
-          const blob = new Blob([resp.data], { type: contentType });
-          this.downloadFile(blob, "datapoly_interfaces.json");
-        }
       });
+      return this.saveExportResponse(request);
+    },
+    /**
+     * A successful export carries the attachment header (ExportImportService) and is saved as
+     * the file. Anything else is a failure whose body is the ResultEntity — in a Blob, because
+     * responseType is 'blob', which is why the response interceptor could not read its code and
+     * why a non-2xx answer arrives here as a rejection. Such a body is unwrapped and reported
+     * instead of being saved as if it were the file.
+     *
+     * One catch: when the UI runs cross-origin (npm run dev talks to the manager on another
+     * origin), CORS keeps the attachment header away from JS, so a 2xx body without it is read
+     * instead — the file is a JSON array, the error a JSON object carrying a code.
+     */
+    saveExportResponse: async function (request) {
+      try {
+        const resp = await request;
+        const isFile = !!(resp.headers && resp.headers['content-disposition']);
+        const body = isFile ? null : await this.readExportBody(resp.data);
+        if (isFile || Array.isArray(body)) {
+          const blob = new Blob([resp.data], { type: (resp.headers || {})['content-type'] });
+          this.downloadFile(blob, "datapoly_interfaces.json");
+          return;
+        }
+        this.reportExportError(body, null);
+      } catch (err) {
+        this.reportExportError(await this.readExportBody(err && err.data), err);
+      }
+    },
+    /** The JSON inside an export body (a Blob); null when there is nothing to parse. */
+    readExportBody: function (data) {
+      if (!data || typeof data.text !== 'function') {
+        return Promise.resolve(null);
+      }
+      return data.text().then(text => {
+        try {
+          return text ? JSON.parse(text) : null;
+        } catch (e) {
+          return null;
+        }
+      }).catch(() => null);
+    },
+    /**
+     * Say why an export produced no file. A dead session gets the interceptor's own treatment
+     * (popup gate + login page, see assets/http.js); any other ResultEntity shows the backend
+     * message; a request that left no readable body behind falls back to the generic notice.
+     */
+    reportExportError: function (body, err) {
+      if (body && typeof body.code !== 'undefined') {
+        if (401 === body.code) {
+          redirectToLoginIfAuthError(body, this.$router, message => this.alertExportError(message));
+          return;
+        }
+        this.alertExportError(this.$t('interface.exportFailed') + (body.message || ''));
+        return;
+      }
+      this.alertExportError(this.$t('interface.exportFailed') + ((err && err.message) || ''));
+    },
+    alertExportError (message) {
+      this.$alert(message, this.$t('common.error'),
+        {
+          confirmButtonText: this.$t('common.confirm'),
+          type: "error"
+        }
+      );
     },
     downloadFile: function (blob, fileName) {
       if ('download' in document.createElement('a')) {
@@ -937,12 +1033,13 @@ export default {
           }
         })
         .catch(err => {
-          this.$message.error(this.$t('interface.importFailed') + err);
+          this.$message.error(this.$t('interface.importFailed') + ((err && err.message) || ''));
         });
     },
     handleSizeChange: function (pageSize) {
       this.loading = true;
       this.pageSize = pageSize;
+      this.currentPage = 1;
       this.loadData();
     },
 
@@ -955,7 +1052,15 @@ export default {
   created () {
     this.loadGroupList();
     this.loadModuleList();
-    this.loadApiDocOpenStatus();
+    // The switch's status is read only for users who are offered it and may read it (see
+    // loadApiDocStatusIfAllowed); for everybody else the request just drew a 403 on every visit.
+    // The matrix is still on its way on a hard refresh or a direct visit — can() is not a
+    // verdict until it is in — so those get their answer from the watcher on permissionSettled.
+    // Already in hand (navigation inside the SPA) or ADMIN: decided right now, and the watcher
+    // has nothing left to add.
+    if (this.permissionSettled) {
+      this.loadApiDocStatusIfAllowed();
+    }
     this.loadData();
   },
 };

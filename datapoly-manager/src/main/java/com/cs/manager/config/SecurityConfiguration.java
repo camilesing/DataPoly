@@ -56,8 +56,10 @@ public class SecurityConfiguration {
      * token filter's skip list are built from. {@code /mcp/**} carries its own token check,
      * {@code /eureka/**} must stay open for executor/gateway registration, the rest are the
      * built-in UI, swagger, actuator and health probes.
+     *
+     * <p>Public so the tests build the filter under test from this very list instead of a copy.
      */
-    static final List<String> PERMIT_ALL_PATTERNS = List.of(
+    public static final List<String> PERMIT_ALL_PATTERNS = List.of(
             "/user/login",
             "/mcp/**",
             "/js/**",

@@ -13,8 +13,7 @@
         </el-form-item>
         <div v-show="status=='ON'">
           <el-form-item :label="$t('setting.list')">
-            <el-radio-group v-model="mode"
-                            @change="modeChange">
+            <el-radio-group v-model="mode">
               <el-radio label="BLACK">{{ $t('setting.blackList') }}</el-radio>
               <el-radio label="WHITE">{{ $t('setting.whiteList') }}</el-radio>
             </el-radio-group>
@@ -77,9 +76,6 @@ export default {
         }
       }
       );
-    },
-    modeChange (p) {
-      console.log(p)
     },
     handleSave () {
       if (this.status === 'ON' && (!this.addresses || /^\s*$/.test(this.addresses))) {

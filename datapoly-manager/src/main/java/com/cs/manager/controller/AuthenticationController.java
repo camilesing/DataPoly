@@ -45,7 +45,9 @@ public class AuthenticationController {
         } catch (CommonException e) {
             // Record failure for lockout counting (rate limiting already enforced in checkAllowed); logged above for audit
             loginGuard.recordFailure(username, remoteAddr);
-            log.warn("Login failed for username [{}] from [{}]: {}", username, remoteAddr, e.getMessage());
+            // username and address are caller-chosen: logged in their log-safe form (no CR/LF)
+            log.warn("Login failed for username [{}] from [{}]: {}",
+                    LoginGuard.logSafe(username), LoginGuard.logSafe(remoteAddr), e.getMessage());
             throw e;
         }
     }

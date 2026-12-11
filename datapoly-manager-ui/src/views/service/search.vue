@@ -57,7 +57,7 @@
                      class="el-icon-user operator-icon"
                      style="float: right;"></i></el-tooltip>
                 <div class="card-meta">
-                  <span class="card-date">{{ $t('service.onlineTime') }}{{ item.createTime }}</span>
+                  <span class="card-date">{{ $t('service.createTime') }}: {{ item.createTime }}</span>
                 </div>
                 <el-tag>{{ item.method }}</el-tag><span>{{ item.path }}</span>
                 <div class="card-meta">

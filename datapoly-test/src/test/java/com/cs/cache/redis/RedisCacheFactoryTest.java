@@ -25,8 +25,7 @@ public class RedisCacheFactoryTest {
 
     @Test
     public void testCacheMapWritesThroughToJedis() {
-        // NOTE: bean-like value types round-trip; plain String values do not survive
-        // JSONUtil.toBean on a bare JSON string (main-code limitation, see run report)
+        // bean-like value types round-trip through JSON; plain String values round-trip as written
         Map<String, Map<String, Object>> cacheMap =
                 factory.getCacheMap("ht", (Class<Map<String, Object>>) (Class<?>) Map.class);
         Map<String, Object> value = new java.util.LinkedHashMap<>();
@@ -34,6 +33,14 @@ public class RedisCacheFactoryTest {
         cacheMap.put("k", value);
         assertEquals("{\"f\":1}", pool.jedis.hashes.get("ht").get("k"));
         assertEquals(value, cacheMap.get("k"));
+    }
+
+    @Test
+    public void testCacheMapRoundTripsStringValues() {
+        Map<String, String> cacheMap = factory.getCacheMap("ht-strings", String.class);
+        cacheMap.put("k", "abc");
+        assertEquals("abc", pool.jedis.hashes.get("ht-strings").get("k"));
+        assertEquals("abc", cacheMap.get("k"));
     }
 
     @Test

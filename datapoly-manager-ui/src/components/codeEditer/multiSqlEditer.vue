@@ -48,6 +48,8 @@ import 'codemirror/theme/darcula.css'
 import 'codemirror/theme/base16-light.css'
 import "codemirror/addon/hint/show-hint.css";
 import 'codemirror/mode/sql/sql.js'
+import 'codemirror/addon/selection/active-line'
+import 'codemirror/addon/edit/matchbrackets'
 
 require("codemirror/lib/codemirror");
 require("codemirror/mode/sql/sql");
@@ -67,7 +69,6 @@ export default {
         lineNumbers: true,
         mode: 'text/x-mysql',
         theme: 'darcula',
-        lint: true,                     // lint warnings
         lineWrapping: true, // wrap long lines
         fontSize: 10,
         autofocus: true,
@@ -109,10 +110,11 @@ export default {
       this.cmOptions.hintOptions.tables = newVal
     },
     editorHeightNum (newVal, OldVal) {
-      var cm = this.cmMapper.get(this.currentTabName);
-      if (cm) {
+      // Every window, not just the active one: the height is a setting of the editor as a
+      // whole, and the other windows used to fall back to the height they were created with
+      this.cmMapper.forEach(cm => {
         cm.setSize('100%', newVal + 'px')
-      }
+      })
     }
   },
   methods: {
@@ -121,7 +123,8 @@ export default {
       // already names the last one, so each editor registers under its own pane name:
       // queryContent() submits whatever this registry holds
       this.cmMapper.set(tabName, cm)
-      cm.setSize('100%', '300px')
+      // the height chosen on the page, also for a window opened after the choice was made
+      cm.setSize('100%', this.editorHeightNum + 'px')
     },
     onCmDestroyed (tabName) {
       // A pane closed by the user or dropped when another version is loaded must not

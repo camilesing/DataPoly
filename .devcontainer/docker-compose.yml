@@ -4,7 +4,8 @@ version: '3.8'
 #   dev       —— JDK25+Maven 开发容器（仓库挂载 /workspace，复用宿主 ~/.m2 缓存），三节点在本容器内启动
 #   mysql     —— 8.0，mysql_native_password（免三期冒烟时的 ALTER USER 步骤）
 #   postgres  —— 14（PG 元库冒烟用）
-# 用法见 AGENTS.md 第六节「devcontainer 冒烟方法」。
+# 用法见仓库根 CONTRIBUTING.md「Local smoke testing」一节。
+# 开发库口令为演示值 123456：数据库端口只发布到宿主回环地址（同局域网不可达）。
 
 services:
   dev:
@@ -33,7 +34,7 @@ services:
       MYSQL_ROOT_PASSWORD: 123456
       MYSQL_ROOT_HOST: '%'
     ports:
-      - "33061:3306"
+      - "127.0.0.1:33061:3306"
     healthcheck:
       test: [ "CMD", "mysqladmin", "ping", "-uroot", "-p123456", "--silent" ]
       interval: 5s
@@ -53,7 +54,7 @@ services:
       POSTGRES_USER: datapoly
       POSTGRES_PASSWORD: 123456
     ports:
-      - "54321:5432"
+      - "127.0.0.1:54321:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U datapoly -d datapoly" ]
       interval: 5s

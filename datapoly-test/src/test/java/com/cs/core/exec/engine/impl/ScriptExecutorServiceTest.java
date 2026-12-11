@@ -6,10 +6,13 @@ import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.common.service.DisplayRecord;
 import com.cs.core.driver.DriverLoadService;
 import com.cs.core.exec.ExecutorMetadataCache;
+import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.exec.module.DbVarModule;
 import com.cs.core.exec.module.HttpModule;
+import com.cs.core.util.DataSourceUtils;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
@@ -41,6 +44,8 @@ public class ScriptExecutorServiceTest {
 
     private HikariDataSource dataSource;
     private ScriptExecutorService engine;
+    /** Pools registered in the JVM-wide DataSourceUtils registry before the test: none may outlive it. */
+    private Set<Long> pooledBefore;
 
     @Before
     public void setUp() throws Exception {
@@ -58,18 +63,27 @@ public class ScriptExecutorServiceTest {
         }
         engine = new ScriptExecutorService(dataSource, ProductTypeEnum.MYSQL);
         installStubBeanFactory();
+        pooledBefore = DataSourceUtils.getAllDataSourceIdSet();
     }
 
     @After
     public void tearDown() throws Exception {
         restoreScriptTimeout();
         clearSpringUtil();
+        // ds.getDB(SECONDARY_DS_ID) pools the secondary datasource in the static registry of DataSourceUtils;
+        // without the drop its pool and housekeeper thread outlive this class (they used to be closed only
+        // when some later test class cleaned the registry up in passing)
+        DataSourceUtils.dropHikariDataSource(SECONDARY_DS_ID);
+        Assert.assertEquals("a pool registered by a test must not outlive it",
+                pooledBefore, DataSourceUtils.getAllDataSourceIdSet());
         if (null != dataSource) {
             dataSource.close();
         }
     }
 
     // ------------------------------------------------------------------ fixtures
+
+    private static final long SECONDARY_DS_ID = 92077L;
 
     private int count() throws SQLException {
         try (Connection connection = dataSource.getConnection();
@@ -141,7 +155,7 @@ public class ScriptExecutorServiceTest {
         metadataCache.init();
 
         DataSourceEntity secondary = DataSourceEntity.builder()
-                .id(92077L)
+                .id(SECONDARY_DS_ID)
                 .name("secondary")
                 .type(ProductTypeEnum.MYSQL)
                 .version("test")
@@ -313,7 +327,10 @@ public class ScriptExecutorServiceTest {
 
     @Test
     public void dsModuleResolvesSecondaryDatasourceById() {
-        Assert.assertEquals(1, ((Number) run("return ds.getDB(92077L).selectCount('select 1')")).intValue());
+        Assert.assertEquals(1, ((Number) run(
+                "return ds.getDB(" + SECONDARY_DS_ID + "L).selectCount('select 1')")).intValue());
+        // the script pooled the secondary datasource in the JVM-wide registry: tearDown has to drop it again
+        Assert.assertTrue(DataSourceUtils.getAllDataSourceIdSet().contains(SECONDARY_DS_ID));
     }
 
     @Test
@@ -379,6 +396,63 @@ public class ScriptExecutorServiceTest {
             Thread.interrupted();
         }
         Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, caught.get().getCode());
+    }
+
+    /**
+     * Regression: the debug records live in a ThreadLocal that only the request thread
+     * initialised, while the script was evaluated on a pool thread — every log/db record was
+     * dropped there, so the SCRIPT engine's debug panel never showed any log.
+     */
+    @Test
+    public void debugRecordsWrittenOnTheScriptThreadReachTheRequestThread() {
+        DebugExecuteLogger.init();
+        try {
+            Object count = run("log.print('hello-from-script'); "
+                    + "return db.selectCount('select id from t_user')");
+            Assert.assertEquals(3, ((Number) count).intValue());
+
+            int recorded = DebugExecuteLogger.get().size();
+            Assert.assertTrue("log and sql records are both expected: recorded=" + recorded, recorded >= 2);
+            List<String> texts = new ArrayList<>();
+            for (DisplayRecord record : DebugExecuteLogger.get()) {
+                texts.add(record.getDisplayText());
+            }
+            Assert.assertTrue("the script log must be recorded: " + texts,
+                    texts.contains("hello-from-script"));
+            Assert.assertTrue("the db module's sql must be recorded: " + texts,
+                    texts.stream().anyMatch(text -> text.contains("select id from t_user")));
+
+            // the request thread's own binding survived the script thread's cleanup
+            DebugExecuteLogger.add("written after the execution");
+            Assert.assertEquals("a direct add on the request thread still lands in the list",
+                    recorded + 1, DebugExecuteLogger.get().size());
+        } finally {
+            DebugExecuteLogger.clear();
+        }
+    }
+
+    @Test
+    public void debugRecordsStayEmptyWithoutInitOnTheRequestThread() {
+        // normal (non-debug) execution binds nothing: a script thread finds no list to adopt
+        DebugExecuteLogger.clear();
+        Assert.assertNull(DebugExecuteLogger.current());
+        Assert.assertEquals("done", run("log.print('not recorded'); return 'done'"));
+        Assert.assertTrue(DebugExecuteLogger.get().isEmpty());
+    }
+
+    /**
+     * Regression: an Error thrown on the script thread (StackOverflowError of a runaway
+     * recursion) was cast to RuntimeException, so the caller saw a ClassCastException instead of
+     * the real failure.
+     */
+    @Test
+    public void errorFromTheScriptThreadIsRethrownAsItself() {
+        try {
+            run("def dive() { return dive() }; return dive()");
+            Assert.fail("a runaway recursion must fail");
+        } catch (StackOverflowError expected) {
+            // the Error itself, not a ClassCastException masking it
+        }
     }
 
     @Test

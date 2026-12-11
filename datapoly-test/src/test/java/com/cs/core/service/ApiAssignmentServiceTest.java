@@ -2,6 +2,9 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.service;
 
+import cn.hutool.core.bean.BeanUtil;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.ApiIdVersion;
 import com.cs.common.dto.ItemParam;
@@ -49,13 +52,18 @@ import org.junit.*;
 import static org.junit.Assert.*;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
+
+import com.cs.common.util.I18nUtils;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.File;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.*;
 
@@ -648,45 +656,58 @@ public class ApiAssignmentServiceTest {
                 Collections.singletonMap(DataTypeFormatEnum.DATE, "yyyy-MM-dd"), saved.getResponseFormat());
     }
 
+    /**
+     * The ${} warning of createAssignment is a log line and nothing else, so no test can see whether
+     * it fired. What the three cases below pin is the part with an observable effect: none of them is
+     * rejected, and the SQL is stored exactly as written. (They used to be named after the warning.)
+     */
     @Test
-    public void createAssignmentOnScriptEngineSkipsSqlDollarWarning() {
+    public void createAssignmentDoesNotRejectDollarSyntaxOnTheScriptEngine() {
         Harness harness = new Harness();
         ApiAssignmentSaveRequest request = validCreateRequest();
         request.setEngine(ExecuteEngineEnum.SCRIPT);
-        request.setContextList(Collections.singletonList("return db.selectOne('select ${x} from t')"));
+        String script = "return db.selectOne('select ${x} from t')";
+        request.setContextList(Collections.singletonList(script));
 
         Long id = harness.service.createAssignment(request);
 
-        // the ${} warning only applies to SQL/GRAPHQL engines; SCRIPT is saved silently
+        // SCRIPT is outside the SQL ${} check altogether: in Groovy, ${x} inside single quotes is text
         Assert.assertNotNull(id);
         assertEquals(1, harness.assignment.inserted.size());
+        assertEquals("stored verbatim", script,
+                harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
     @Test
-    public void createAssignmentWarnsOnDollarSubstitutionForPrivateApisToo() {
+    public void createAssignmentDoesNotRejectDollarSubstitutionOnPrivateApis() {
         Harness harness = new Harness();
         ApiAssignmentSaveRequest request = validCreateRequest();
         request.setOpen(false);
-        request.setContextList(Collections.singletonList("select * from t where name = '${name}'"));
+        String sql = "select * from t where name = '${name}'";
+        request.setContextList(Collections.singletonList(sql));
 
         Long id = harness.service.createAssignment(request);
 
+        // private API: warn-only, the row is saved with the SQL as written
         Assert.assertNotNull(id);
         assertEquals(1, harness.assignment.inserted.size());
+        assertEquals(sql, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
     @Test
-    public void createAssignmentWarnsButAcceptsDollarSubstitution() {
+    public void createAssignmentDoesNotRejectDollarSubstitutionOnOpenApis() {
         Harness harness = new Harness();
         ApiAssignmentSaveRequest request = validCreateRequest();
         request.setOpen(true);
-        request.setContextList(Collections.singletonList("select * from t where name = '${name}'"));
+        String sql = "select * from t where name = '${name}'";
+        request.setContextList(Collections.singletonList(sql));
 
         Long id = harness.service.createAssignment(request);
 
-        // warn-only: the row is still saved, execution time enforces the policy
+        // public API: saving warns only as well; the rejection is the execution time's job
         Assert.assertNotNull(id);
         Assert.assertEquals(1, harness.assignment.inserted.size());
+        assertEquals(sql, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
@@ -860,6 +881,64 @@ public class ApiAssignmentServiceTest {
         ApiAssignmentEntity saved = harness.assignment.updated.get(0);
         Assert.assertNull("AUTO derives its key, the stray expression must not persist", saved.getCacheKeyExpr());
         Assert.assertEquals(CacheKeyTypeEnum.AUTO, saved.getCacheKeyType());
+    }
+
+    @Test
+    public void updateAssignmentClearsTheStoredExpressionWhenTheCacheStopsUsingIt() {
+        // The row carries an expression from an earlier SPEL configuration. Under the NOT_NULL update
+        // strategy a null field is left out of the SET clause, so clearing it takes a column that is
+        // written unconditionally — without it the old expression outlived the switch meant to retire it.
+        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
+                .id(1L).method(HttpMethodEnum.GET).path("/demo")
+                .cacheKeyType(CacheKeyTypeEnum.SPEL).cacheKeyExpr("#user.id").cacheExpireSeconds(60L).build();
+
+        // switched to AUTO: the submitted expression is dropped, and the stored one with it
+        UpdateHarness auto = wireUpdateService(exists);
+        ApiAssignmentSaveRequest request = validUpdateRequest();
+        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
+        request.setCacheExpireSeconds(120L);
+        request.setCacheKeyExpr("#{stray}");
+        auto.service.updateAssignment(request);
+        Assert.assertNull("the stored expression must not outlive the switch to AUTO", auto.stored.getCacheKeyExpr());
+        Assert.assertEquals(CacheKeyTypeEnum.AUTO, auto.stored.getCacheKeyType());
+        Assert.assertEquals(Long.valueOf(120L), auto.stored.getCacheExpireSeconds());
+
+        // the cache switched off altogether clears it as well
+        UpdateHarness none = wireUpdateService(exists);
+        none.service.updateAssignment(validUpdateRequest());
+        Assert.assertNull(none.stored.getCacheKeyExpr());
+        Assert.assertEquals(CacheKeyTypeEnum.NONE, none.stored.getCacheKeyType());
+        Assert.assertEquals(Long.valueOf(0L), none.stored.getCacheExpireSeconds());
+    }
+
+    @Test
+    public void updateAssignmentKeepsAStoredValueTheRequestLeavesNull() {
+        // what the NOT_NULL strategy is there for, modelled by the fake: a field the request does not
+        // carry keeps its stored value
+        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
+                .id(1L).method(HttpMethodEnum.GET).path("/demo").description("kept").build();
+        UpdateHarness harness = wireUpdateService(exists);
+
+        harness.service.updateAssignment(validUpdateRequest());
+
+        Assert.assertEquals("kept", harness.stored.getDescription());
+        Assert.assertEquals("demo", harness.stored.getName());
+    }
+
+    @Test
+    public void revertVersionRestoresTheSnapshotsCacheExpressionState() {
+        // the other update caller hands over a whole row too: a snapshot without an expression clears
+        // the one the current row has, which is exactly what reverting to that version means
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).method(HttpMethodEnum.GET).path("/demo")
+                .cacheKeyType(CacheKeyTypeEnum.SPEL).cacheKeyExpr("#user.id").build();
+        harness.versionCommit.byCommitId = VersionCommitEntity.builder()
+                .id(100L).bizId(1L).version(2)
+                .content(JsonUtils.toJsonString(assignmentEntityWithFullState())).build();
+
+        harness.service.revertVersion(1L, 100L);
+
+        Assert.assertNull(harness.assignment.stored.getCacheKeyExpr());
     }
 
     @Test
@@ -1301,6 +1380,325 @@ public class ApiAssignmentServiceTest {
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
+    // response format map
+    /////////////////////////////////////////////////////////////////////////////////////
+
+    /** Every format key with a value that works at run time, as the editor panel submits them. */
+    private static List<DataTypeFormatMapValue> validFormatList() {
+        return new ArrayList<>(Arrays.asList(
+                formatValue(DataTypeFormatEnum.DATE, "yyyy-MM-dd"),
+                formatValue(DataTypeFormatEnum.LOCAL_DATE, "yyyy/MM/dd"),
+                formatValue(DataTypeFormatEnum.TIME, "HH:mm:ss"),
+                formatValue(DataTypeFormatEnum.LOCAL_DATE_TIME, "yyyy-MM-dd HH:mm:ss"),
+                formatValue(DataTypeFormatEnum.TIMESTAMP, "yyyy-MM-dd HH:mm:ss.SSS"),
+                formatValue(DataTypeFormatEnum.INSTANT, "yyyy-MM-dd'T'HH:mm:ss'Z'"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "2"),
+                formatValue(DataTypeFormatEnum.USE_SYSTEM_RESPONSE_FORMAT, "false")));
+    }
+
+    private static DataTypeFormatMapValue formatValue(DataTypeFormatEnum key, String value) {
+        return DataTypeFormatMapValue.builder().key(key).value(value).build();
+    }
+
+    @Test
+    public void createAssignmentTreatsAMissingFormatMapAsNoFormats() {
+        Harness harness = new Harness();
+        ApiAssignmentSaveRequest request = validCreateRequest();
+        request.setFormatMap(null);
+
+        Assert.assertNotNull(harness.service.createAssignment(request));
+
+        assertTrue(harness.assignment.inserted.get(0).getResponseFormat().isEmpty());
+    }
+
+    @Test
+    public void updateAssignmentTreatsAMissingFormatMapAsNoFormats() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignmentEntity.builder()
+                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        ApiAssignmentSaveRequest request = validUpdateRequest();
+        request.setFormatMap(null);
+
+        harness.service.updateAssignment(request);
+
+        assertEquals(1, harness.assignment.updated.size());
+        assertTrue(harness.assignment.updated.get(0).getResponseFormat().isEmpty());
+    }
+
+    @Test
+    public void createAssignmentRejectsAFormatTheSerializerCannotCompile() {
+        Harness harness = new Harness();
+        ApiAssignmentSaveRequest request = validCreateRequest();
+        request.setFormatMap(new ArrayList<>(Collections.singletonList(
+                formatValue(DataTypeFormatEnum.TIMESTAMP, "not a date pattern"))));
+        try {
+            harness.service.createAssignment(request);
+            fail("a pattern that fails on every response must not be saved");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(harness.assignment.inserted.isEmpty());
+    }
+
+    @Test
+    public void updateAssignmentRejectsAFormatTheSerializerCannotCompile() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignmentEntity.builder()
+                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        ApiAssignmentSaveRequest request = validUpdateRequest();
+        request.setFormatMap(new ArrayList<>(Collections.singletonList(
+                formatValue(DataTypeFormatEnum.LOCAL_DATE, "b"))));
+        try {
+            harness.service.updateAssignment(request);
+            fail("a pattern that fails on every response must not be saved");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue(harness.assignment.updated.isEmpty());
+    }
+
+    /** Every value here fails while a response is being written; nothing accepted may fail there. */
+    @Test
+    public void validateFormatMapRejectsOnlyWhatCannotWorkAtRuntime() {
+        Object[][] invalid = {
+                // java.sql flavors: SimpleDateFormat.compilePattern in serialize()
+                {DataTypeFormatEnum.DATE, "not a date pattern"},
+                {DataTypeFormatEnum.TIME, "TT"},
+                {DataTypeFormatEnum.TIMESTAMP, "yyyy-MM-dd QQ"},
+                // java.time flavors: DateTimeFormatter.ofPattern in serialize()
+                {DataTypeFormatEnum.LOCAL_DATE, "b"},
+                {DataTypeFormatEnum.LOCAL_DATE_TIME, "HH:mm:ss'"},
+                {DataTypeFormatEnum.INSTANT, "b"},
+                // NumberValueSerializer: BigDecimal.setScale builds a number carrying that many digits on every
+                // response — long before an int-sized scale it dies with an OutOfMemoryError or an ArithmeticException
+                {DataTypeFormatEnum.BIG_DECIMAL, "1001"},
+                {DataTypeFormatEnum.BIG_DECIMAL, "-1001"},
+                {DataTypeFormatEnum.BIG_DECIMAL, "2147483647"},
+                {DataTypeFormatEnum.BIG_DECIMAL, "-2147483648"},
+        };
+        for (Object[] pair : invalid) {
+            DataTypeFormatEnum key = (DataTypeFormatEnum) pair[0];
+            String value = (String) pair[1];
+            try {
+                ApiAssignmentService.validateFormatMap(Collections.singletonList(formatValue(key, value)));
+                fail(key + "=[" + value + "] must be rejected");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+    }
+
+    @Test
+    public void validateFormatMapAcceptsWhatTheRuntimeAccepts() {
+        // the full working set, blanks (every serializer falls back to its default), null entries and
+        // the system-response switch in any spelling: "false" means data only, anything else the envelope
+        ApiAssignmentService.validateFormatMap(validFormatList());
+        ApiAssignmentService.validateFormatMap(null);
+        ApiAssignmentService.validateFormatMap(new ArrayList<>(Arrays.asList(
+                formatValue(DataTypeFormatEnum.DATE, ""),
+                formatValue(DataTypeFormatEnum.LOCAL_DATE, "  "),
+                formatValue(DataTypeFormatEnum.TIME, null),
+                // the scale goes through NumberUtils.toInt(value, 6): text that does not parse is the default
+                // scale and a negative one is legal (it rounds away digits) — both work at run time
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, ""),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "0"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "+3"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "-1"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "1.5"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "abc"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "2147483648"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "1000"),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, "-1000"),
+                formatValue(DataTypeFormatEnum.USE_SYSTEM_RESPONSE_FORMAT, "TRUE"),
+                formatValue(DataTypeFormatEnum.USE_SYSTEM_RESPONSE_FORMAT, "yes"),
+                formatValue(null, "ignored"),
+                null)));
+    }
+
+    /** A format entry with a key but no value: it used to be an NPE on save — a 500 — not a saved empty format. */
+    @Test
+    public void createAssignmentStoresANullFormatValueAsTheEmptyString() {
+        Harness harness = new Harness();
+        ApiAssignmentSaveRequest request = validCreateRequest();
+        request.setFormatMap(new ArrayList<>(Collections.singletonList(
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, null))));
+
+        harness.service.createAssignment(request);
+
+        assertEquals(1, harness.assignment.inserted.size());
+        assertEquals("", harness.assignment.inserted.get(0).getResponseFormat().get(DataTypeFormatEnum.BIG_DECIMAL));
+    }
+
+    @Test
+    public void updateAssignmentStoresANullFormatValueAsTheEmptyString() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignmentEntity.builder()
+                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        ApiAssignmentSaveRequest request = validUpdateRequest();
+        request.setFormatMap(new ArrayList<>(Collections.singletonList(
+                formatValue(DataTypeFormatEnum.DATE, null))));
+
+        harness.service.updateAssignment(request);
+
+        assertEquals(1, harness.assignment.updated.size());
+        assertEquals("", harness.assignment.updated.get(0).getResponseFormat().get(DataTypeFormatEnum.DATE));
+    }
+
+    /** The empty format is what the editor submits for "default": the serializer reads a blank as no format. */
+    @Test
+    public void anEmptyStoredFormatSerializesWithTheDefault() {
+        Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
+        formats.put(DataTypeFormatEnum.BIG_DECIMAL, "");
+
+        String json = com.cs.core.util.JacksonUtils.toJsonStr(
+                Collections.singletonMap("n", new java.math.BigDecimal("3.14159265")), formats);
+
+        // the default scale of NumberValueSerializer is 6, rounding down ("3.14159265" -> 3.141592)
+        assertTrue(json, json.contains("\"n\":3.141592"));
+    }
+
+    /** The decimal scale is bounded on both sides, just outside the last values the serializer handles fine. */
+    @Test
+    public void validateFormatMapBoundsTheDecimalScaleOnBothSides() {
+        int bound = ApiAssignmentService.MAX_ABS_DECIMAL_SCALE;
+        assertEquals(1000, bound);
+        ApiAssignmentService.validateFormatMap(Arrays.asList(
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, String.valueOf(bound)),
+                formatValue(DataTypeFormatEnum.BIG_DECIMAL, String.valueOf(-bound))));
+        for (String runaway : new String[]{String.valueOf(bound + 1), String.valueOf(-bound - 1)}) {
+            try {
+                ApiAssignmentService.validateFormatMap(
+                        Collections.singletonList(formatValue(DataTypeFormatEnum.BIG_DECIMAL, runaway)));
+                fail("scale " + runaway + " must be rejected");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+    }
+
+    @Test
+    public void acceptedFormatsReallySerializeWithTheRuntimeSerializers() {
+        ApiAssignmentService.validateFormatMap(validFormatList());
+        Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
+        for (DataTypeFormatMapValue item : validFormatList()) {
+            formats.put(item.getKey(), item.getValue());
+        }
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("d", java.sql.Date.valueOf("2026-11-01"));
+        row.put("ld", java.time.LocalDate.of(2026, 11, 1));
+        row.put("t", java.sql.Time.valueOf("12:30:00"));
+        row.put("ldt", java.time.LocalDateTime.of(2026, 11, 1, 12, 30, 0));
+        row.put("ts", java.sql.Timestamp.valueOf("2026-11-01 12:30:00.123"));
+        row.put("i", java.time.Instant.parse("2026-11-01T04:30:00Z"));
+        row.put("n", new java.math.BigDecimal("3.14159265"));
+
+        String json = com.cs.core.util.JacksonUtils.toJsonStr(row, formats);
+
+        Assert.assertTrue(json, json.contains("\"ldt\":\"2026-11-01 12:30:00\""));
+        Assert.assertTrue(json, json.contains("\"ld\":\"2026/11/01\""));
+        Assert.assertTrue(json, json.contains("\"t\":\"12:30:00\""));
+        Assert.assertTrue(json, json.contains("\"ts\":\"2026-11-01 12:30:00.123\""));
+        Assert.assertTrue(json, json.contains("\"n\":3.14"));
+    }
+
+    @Test
+    public void rejectedFormatMessageNamesTheOffendingKeyAndValue() throws Exception {
+        Field sourceField = I18nUtils.class.getDeclaredField("messageSource");
+        sourceField.setAccessible(true);
+        Object previousSource = sourceField.get(null);
+        ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+        source.setBasename("i18n/messages");
+        source.setDefaultEncoding("UTF-8");
+        sourceField.set(null, source);
+        LocaleContextHolder.setLocale(Locale.US);
+        try {
+            try {
+                ApiAssignmentService.validateFormatMap(Collections.singletonList(
+                        formatValue(DataTypeFormatEnum.TIMESTAMP, "not a date pattern")));
+                fail("expected the invalid format to be rejected");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                assertEquals("Invalid response format for TIMESTAMP: [not a date pattern]", e.getMessage());
+            }
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+            sourceField.set(null, previousSource);
+        }
+    }
+
+    @Test
+    public void showVersionRejectsAnUnknownCommit() {
+        Harness harness = new Harness();
+        harness.versionCommit.byCommitId = null;
+        try {
+            harness.service.showVersion(404L);
+            Assert.fail("an unknown commit must answer not-found instead of an NPE");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, e.getCode());
+        }
+    }
+
+    /////////////////////////////////////////////////////////////////////////////////////
+    // debugExecute
+    /////////////////////////////////////////////////////////////////////////////////////
+
+    @Test
+    public void debugExecuteRejectsAnInvalidFormatBeforeRunningTheSql() throws Exception {
+        Harness harness = new Harness();
+        ApiDebugExecuteRequest request = debugRequest();
+        request.setFormatMap(new ArrayList<>(Collections.singletonList(
+                formatValue(DataTypeFormatEnum.LOCAL_DATE_TIME, "b"))));
+        StringWriter body = new StringWriter();
+        RecordingResponse response = response(body);
+        try {
+            harness.service.debugExecute(request, response.proxy);
+            fail("the run must stop before the SQL for a format that cannot be serialized");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertTrue("no post-debug hook: execution was never reached", harness.debugHooks.isEmpty());
+        assertEquals("nothing is written to the response", 0, body.getBuffer().length());
+    }
+
+    @Test
+    public void debugExecuteWithAMissingFormatMapStillAnswers() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSourceEntity.builder()
+                .id(4247L).name("h2-no-format").type(ProductTypeEnum.MYSQL)
+                .version("1").driver("org.h2.Driver")
+                .url("jdbc:h2:mem:assignmentDebugNoFormat;MODE=MySQL;DB_CLOSE_DELAY=-1")
+                .username("sa").password("").build();
+        harness.dataSource.byId = entity;
+
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(),
+                org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
+        try {
+            ApiDebugExecuteRequest request = debugRequest();
+            request.setFormatMap(null);
+
+            StringWriter body = new StringWriter();
+            RecordingResponse response = response(body);
+            harness.service.debugExecute(request, response.proxy);
+
+            Assert.assertEquals(200, response.status);
+            Assert.assertTrue("the answer is written although no format was configured",
+                    body.toString().contains("answer"));
+            Assert.assertEquals(1, harness.debugHooks.size());
+            Assert.assertTrue(harness.debugHooks.get(0).isSuccess());
+        } finally {
+            datasourceMap.remove(entity.getId());
+            h2.close();
+            restoreBeanFactory(previousBeanFactory);
+        }
+    }
+
+    /////////////////////////////////////////////////////////////////////////////////////
     // debugExecute
     /////////////////////////////////////////////////////////////////////////////////////
 
@@ -1562,6 +1960,73 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * The script engine rethrows an Error (a StackOverflowError of a runaway recursion) unchanged. A debug run
+     * must end in one shape whatever the engine threw: the failed answer names the error and the post-debug
+     * hook is told about it — the Error used to escape the service, skip the hook and leave the editor without
+     * a ResultEntity. The engine is swapped for one that throws, so no real recursion is needed here.
+     */
+    @Test
+    public void debugExecuteReportsAnErrorFromTheEngineAsAFailedRun() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSourceEntity.builder()
+                .id(4249L).name("h2-error").type(ProductTypeEnum.MYSQL)
+                .version("1").driver("org.h2.Driver")
+                .url("jdbc:h2:mem:assignmentDebugError;MODE=MySQL;DB_CLOSE_DELAY=-1")
+                .username("sa").password("").build();
+        harness.dataSource.byId = entity;
+
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(),
+                org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+
+        java.util.function.BiFunction<HikariDataSource, ProductTypeEnum, com.cs.core.exec.engine.ApiExecutorEngine> throwingEngine =
+                (dataSource, productType) -> new com.cs.core.exec.engine.ApiExecutorEngine() {
+                    @Override
+                    public void setPrintSqlLog(boolean printSqlLog) {
+                    }
+
+                    @Override
+                    public List<Object> execute(List<ApiContextEntity> scripts, Map<String, Object> params,
+                                                NamingStrategyEnum strategy, boolean dollarSubstitutionAllowed) {
+                        throw new StackOverflowError("runaway recursion");
+                    }
+                };
+        Field engineMapField = com.cs.core.exec.engine.ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
+        engineMapField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<ExecuteEngineEnum, java.util.function.BiFunction<HikariDataSource, ProductTypeEnum, com.cs.core.exec.engine.ApiExecutorEngine>> engineMap =
+                (Map<ExecuteEngineEnum, java.util.function.BiFunction<HikariDataSource, ProductTypeEnum, com.cs.core.exec.engine.ApiExecutorEngine>>)
+                        engineMapField.get(null);
+        java.util.function.BiFunction<HikariDataSource, ProductTypeEnum, com.cs.core.exec.engine.ApiExecutorEngine> realSqlEngine =
+                engineMap.put(ExecuteEngineEnum.SQL, throwingEngine);
+        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
+        try {
+            ApiDebugExecuteRequest request = debugRequest();
+            StringWriter body = new StringWriter();
+            RecordingResponse response = response(body);
+
+            harness.service.debugExecute(request, response.proxy);
+
+            String json = body.toString();
+            Assert.assertTrue(json, json.contains("StackOverflowError"));
+            Assert.assertEquals("the hook must be told about the failed run", 1, harness.debugHooks.size());
+            ApiDebugPostContext context = harness.debugHooks.get(0);
+            Assert.assertFalse(context.isSuccess());
+            Assert.assertTrue(String.valueOf(context.getErrorMessage()),
+                    context.getErrorMessage().contains("StackOverflowError"));
+        } finally {
+            engineMap.put(ExecuteEngineEnum.SQL, realSqlEngine);
+            datasourceMap.remove(entity.getId());
+            h2.close();
+            restoreBeanFactory(previousBeanFactory);
+        }
+    }
+
     @Test
     public void debugExecuteRunsAgainstH2AndWritesSuccessJson() throws Exception {
         Harness harness = new Harness();
@@ -1686,7 +2151,7 @@ public class ApiAssignmentServiceTest {
     }
 
     @Test
-    public void publishWithAnEmptyContextListSkipsTheDollarWarning() {
+    public void publishWithAnEmptyContextListStillCutsTheVersion() {
         Harness harness = new Harness();
         ApiAssignmentEntity entity = assignmentEntityWithFullState();
         entity.setContextList(new ArrayList<ApiContextEntity>()); // SQL engine, nothing to scan
@@ -1697,7 +2162,8 @@ public class ApiAssignmentServiceTest {
         publishRequest.setId(1L);
         harness.service.publish(publishRequest);
 
-        // the empty context list short-circuits warnDollarSubstitution; the version is still cut
+        // an empty context list carries no ${} at all (whether the warning was even attempted is a
+        // log line, not observable here); what is observable: the version is still cut
         Assert.assertEquals(1, harness.versionCommit.created.size());
     }
 
@@ -1770,8 +2236,11 @@ public class ApiAssignmentServiceTest {
         Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
         try {
             ApiDebugExecuteRequest request = debugRequest();
-            // one script: the answer is the single result object, and an explicit strategy skips defaulting
-            request.setContextList(Collections.singletonList("select 1"));
+            // one script that echoes what the mapping produced, so the mapped values are visible in the
+            // answer ("select 1" only showed that nothing blew up); an explicit strategy skips defaulting
+            request.setContextList(Collections.singletonList(
+                    "select #{ids[0]} as id_a, #{ids[1]} as id_b, #{user.level} as lvl, "
+                            + "#{user.tags[0]} as tag_a, #{user.note} as note_val"));
             request.setNamingStrategy(NamingStrategyEnum.SNAKE_CASE);
             List<ParamValue> params = new ArrayList<>();
 
@@ -1837,11 +2306,17 @@ public class ApiAssignmentServiceTest {
             RecordingResponse response = response(body);
             harness.service.debugExecute(request, response.proxy);
 
-            String json = body.toString();
-            Assert.assertTrue("the full matrix must run green: " + json, json.contains("\"code\""));
             Assert.assertEquals(1, harness.debugHooks.size());
-            Assert.assertTrue(harness.debugHooks.get(0).isSuccess());
-            Assert.assertNotNull(harness.debugHooks.get(0).getAnswer());
+            Assert.assertTrue("the full matrix must run green: " + body, harness.debugHooks.get(0).isSuccess());
+            // the mapping is what this test is about: every mapped value is read back from the row
+            List<?> rows = (List<?>) harness.debugHooks.get(0).getAnswer();
+            Assert.assertEquals(1, rows.size());
+            Map<?, ?> row = (Map<?, ?>) rows.get(0);
+            Assert.assertEquals("required array element, converted to LONG", Long.valueOf(1L), columnValue(row, "id_a"));
+            Assert.assertEquals("second element of the same array", Long.valueOf(2L), columnValue(row, "id_b"));
+            Assert.assertEquals("required scalar child of the OBJECT, converted", Long.valueOf(9L), columnValue(row, "lvl"));
+            Assert.assertEquals("required array child of the OBJECT", "t", columnValue(row, "tag_a"));
+            Assert.assertEquals("optional child value used as given", "hi", columnValue(row, "note_val"));
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
@@ -1939,21 +2414,26 @@ public class ApiAssignmentServiceTest {
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
         Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
         try {
-            // two scripts on an HTTP datasource: the list answer is unwrapped to its first entry
+            // two scripts on an HTTP datasource: the list of both results is unwrapped to its first entry,
+            // which is the row list of the first script
             ApiDebugExecuteRequest twoScripts = debugRequest();
             twoScripts.setContextList(Arrays.asList("select 1", "select 2"));
             StringWriter body = new StringWriter();
             harness.service.debugExecute(twoScripts, response(body).proxy);
             Assert.assertTrue("multi-script HTTP debug must succeed: " + body,
                     harness.debugHooks.get(0).isSuccess());
+            Assert.assertEquals("the list of the two script results is unwrapped to the first script's rows",
+                    Collections.singletonList(Collections.singletonMap("1", 1)),
+                    harness.debugHooks.get(0).getAnswer());
 
-            // one script: the single result is not a list and passes through unchanged
+            // one script: its single result is a row list too, so the unwrap hands out the first row, not a list
             ApiDebugExecuteRequest oneScript = debugRequest();
             oneScript.setContextList(Collections.singletonList("select 1"));
             StringWriter singleBody = new StringWriter();
             harness.service.debugExecute(oneScript, response(singleBody).proxy);
             Assert.assertTrue(harness.debugHooks.get(1).isSuccess());
-            Assert.assertNotNull(harness.debugHooks.get(1).getAnswer());
+            Assert.assertEquals("a single script's row list is unwrapped to its first row",
+                    Collections.singletonMap("1", 1), harness.debugHooks.get(1).getAnswer());
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
@@ -2043,6 +2523,17 @@ public class ApiAssignmentServiceTest {
         Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
         field.setAccessible(true);
         field.set(null, previous);
+    }
+
+    /** Value of the column whose name matches ignoring case and underscores (the naming strategy rewrites labels). */
+    private static Object columnValue(Map<?, ?> row, String column) {
+        String wanted = column.replace("_", "");
+        for (Map.Entry<?, ?> entry : row.entrySet()) {
+            if (wanted.equalsIgnoreCase(String.valueOf(entry.getKey()).replace("_", ""))) {
+                return entry.getValue();
+            }
+        }
+        throw new AssertionError("no column " + column + " in " + row);
     }
 
     private static ApiDebugExecuteRequest debugRequest() {
@@ -2171,6 +2662,8 @@ public class ApiAssignmentServiceTest {
         final List<Long> resetGroups = new ArrayList<>();
         final List<Object[]> groupUpdates = new ArrayList<>();
         private long nextId = 777L;
+        /** The row as the last update left it; the first update starts from {@link #byId}. */
+        ApiAssignmentEntity stored;
 
         @Override
         public ApiAssignmentEntity getById(Long id, boolean withSql) {
@@ -2193,6 +2686,7 @@ public class ApiAssignmentServiceTest {
         @Override
         public void update(ApiAssignmentEntity entity) {
             updated.add(entity);
+            stored = storedAfterUpdate(null == stored ? byId : stored, entity);
         }
 
         @Override
@@ -2498,6 +2992,7 @@ public class ApiAssignmentServiceTest {
             @Override
             public void update(ApiAssignmentEntity entity) {
                 harness.updated.add(entity);
+                harness.stored = storedAfterUpdate(null == harness.stored ? exists : harness.stored, entity);
             }
         });
         DataTaskTestSupport.setField(service, "dataSourceDao", new DataSourceDao() {
@@ -2594,10 +3089,39 @@ public class ApiAssignmentServiceTest {
         ApiAssignmentService service;
     }
 
+    /**
+     * The row an {@code updateById} leaves behind under the default NOT_NULL strategy, which a fake that
+     * only records the handed-in entity does not show: a null field keeps the stored value — unless the
+     * column is annotated ALWAYS (written as submitted, null included) or NEVER (never written). The rules
+     * are read off the entity's own {@code @TableField} annotations, so the fake follows the real columns.
+     */
+    private static ApiAssignmentEntity storedAfterUpdate(ApiAssignmentEntity stored, ApiAssignmentEntity submitted) {
+        ApiAssignmentEntity row = new ApiAssignmentEntity();
+        if (null != stored) {
+            BeanUtil.copyProperties(stored, row);
+        }
+        for (Field field : ApiAssignmentEntity.class.getDeclaredFields()) {
+            TableField column = field.getAnnotation(TableField.class);
+            if (null == column || !column.exist() || Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            FieldStrategy strategy = column.updateStrategy();
+            Object value = BeanUtil.getFieldValue(submitted, field.getName());
+            boolean written = FieldStrategy.ALWAYS == strategy
+                    || (FieldStrategy.NEVER != strategy && null != value);
+            if (written) {
+                BeanUtil.setFieldValue(row, field.getName(), value);
+            }
+        }
+        return row;
+    }
+
     private static final class UpdateHarness {
         final List<ApiAssignmentEntity> updated = new ArrayList<>();
         final List<ApiUpdatePostContext> fired = new ArrayList<>();
         final List<Object> events = new ArrayList<>();
+        /** The row as the last update left it, starting from the one {@code getById} answers. */
+        ApiAssignmentEntity stored;
         ApiAssignmentService service;
     }
 

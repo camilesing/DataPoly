@@ -2,7 +2,6 @@
 
 set -e
 
-DATAPOLY_VERSION=1.10.0
 # Docker image namespace, override as needed, e.g. IMAGE_NAMESPACE=yourname sh build_and_push_image.sh
 IMAGE_NAMESPACE=${IMAGE_NAMESPACE:-camilesing}
 # Set PUSH_IMAGES=1 to also tag and push the images after building
@@ -10,6 +9,14 @@ PUSH_IMAGES=${PUSH_IMAGES:-0}
 BUILD_DOCKER_DIR="$( cd "$( dirname "$0"  )" && pwd  )"
 PROJECT_ROOT_DIR=$( dirname "$BUILD_DOCKER_DIR")
 DOCKER_DATAPOLY_DIR=$BUILD_DOCKER_DIR/datapoly
+
+# 镜像 tag 取根 pom 的项目版本，不再与 pom 重复维护（漏改会把新构建打成旧版本号推送覆盖）；
+# 取文件里第一个 <version>，即根 pom 自身的版本（与 build-extension.sh 读 HOST_VERSION 的写法一致）。
+DATAPOLY_VERSION=$(grep -m1 '<version>' "$PROJECT_ROOT_DIR/pom.xml" | sed -E 's/.*<version>([^<]+)<\/version>.*/\1/')
+if [ -z "$DATAPOLY_VERSION" ]; then
+    echo "[build_and_push_image] 无法从根 pom.xml 读取项目版本" >&2
+    exit 1
+fi
 
 # build project
 # 注意：不要写成 `cd X && sh Y && cd -` 单行链——macOS 自带 sh(bash 3.2)
@@ -20,7 +27,7 @@ sh docker-maven-build.sh "$1"
 cd "$BUILD_DOCKER_DIR"
 
 # sync release lib/, drivers/ & conf/ into image staging dir (shared with build.sh; bin/ 容器启动器入库维护，不同步)
-sh $BUILD_DOCKER_DIR/sync_release_dir.sh
+sh "$BUILD_DOCKER_DIR/sync_release_dir.sh"
 
 # build image
 cd "$DOCKER_DATAPOLY_DIR"

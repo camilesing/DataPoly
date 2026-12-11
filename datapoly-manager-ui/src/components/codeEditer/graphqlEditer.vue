@@ -25,6 +25,8 @@ import { codemirror } from 'vue-codemirror'
 import 'codemirror/theme/darcula.css'
 import 'codemirror/addon/hint/show-hint.css'
 import 'codemirror/mode/sql/sql.js'
+import 'codemirror/addon/selection/active-line'
+import 'codemirror/addon/edit/matchbrackets'
 
 const CodeMirror = require('codemirror/lib/codemirror')
 require('codemirror/addon/mode/simple.js')

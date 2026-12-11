@@ -4,6 +4,7 @@ package com.cs.core.service;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.ApiModuleAssignments;
 import com.cs.core.dto.EntitySearchRequest;
@@ -135,11 +136,8 @@ public class ApiModuleServiceTest {
         assertEquals(1, moduleRecorder.count("insert"));
 
         moduleRecorder.stub("insert", new DuplicateKeyException("dup"));
-        try {
-            service.createModule("m");
-            fail("duplicate module name must translate to CommonException");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS,
+                () -> service.createModule("m"));
 
         ApiModuleEntity entity = ApiModuleEntity.builder().id(5L).name("old").build();
         moduleRecorder.stub("selectById", entity);
@@ -148,31 +146,26 @@ public class ApiModuleServiceTest {
         assertEquals(1, moduleRecorder.count("updateById"));
 
         moduleRecorder.stub("selectById", (Object) null);
-        try {
-            service.updateModule(6L, "new");
-            fail("missing module must throw");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                () -> service.updateModule(6L, "new"));
     }
 
     @Test
     public void testDeleteModuleGuards() {
         assignmentRecorder.stub("selectCount", 1L);
-        try {
-            service.deleteModule(5L);
-            fail("module in use by assignments must not be deletable");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED,
+                () -> service.deleteModule(5L));
         assertEquals(0, moduleRecorder.count("deleteById"));
+        assertEquals("refused because of its assignments: the online APIs were not even asked",
+                0, onlineRecorder.count("selectCount"));
 
         assignmentRecorder.stub("selectCount", 0L);
         onlineRecorder.stub("selectCount", 3L);
-        try {
-            service.deleteModule(5L);
-            fail("module in use by online APIs must not be deletable");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED,
+                () -> service.deleteModule(5L));
         assertEquals(0, moduleRecorder.count("deleteById"));
+        assertEquals("this refusal came from the online APIs: that lookup did happen",
+                1, onlineRecorder.count("selectCount"));
 
         onlineRecorder.stub("selectCount", 0L);
         assignmentRecorder.stub("selectCount", 0L);

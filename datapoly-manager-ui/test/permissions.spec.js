@@ -1,6 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { can, isAdmin, refreshPermissions, matrixSnapshot,
+import { can, isAdmin, refreshPermissions, resetPermissions, matrixSnapshot,
   __resetForTest, __installForTest } from '../src/utils/permissions.js'
 import { getAuth, setAuth, clearAuth } from '../src/utils/authStorage.js'
 
@@ -69,5 +69,40 @@ describe('permissions（前端权限判据唯一一份）', () => {
     clearAuth()
     expect(getAuth('role')).toBeFalsy()
     expect(isAdmin()).toBe(false)
+  })
+
+  it('refreshPermissions 起步就丢掉手里的矩阵：拉取完成前不沿用上一位用户的授权', async () => {
+    // Regression: the previous matrix stayed in force until the new one arrived, and — worse —
+    // for good when the fetch failed
+    setAuth('role', 'USER')
+    __installForTest({ DATASOURCE: ['R', 'C'] })
+    let answer
+    const http = { get: vi.fn(() => new Promise(resolve => { answer = resolve })) }
+
+    const refreshing = refreshPermissions(http)
+    expect(can('DATASOURCE', 'C')).toBe(false)
+    expect(can('DATASOURCE', 'R')).toBe(true)
+    expect(matrixSnapshot()).toEqual({ ready: false, matrix: {}, admin: false })
+
+    answer({ data: { code: 0, data: [{ module: 'API', actions: ['R'] }] } })
+    const snapshot = await refreshing
+    expect(snapshot.ready).toBe(true)
+    expect(can('DATASOURCE', 'C')).toBe(false)
+    expect(can('API', 'R')).toBe(true)
+  })
+
+  it('上一位用户的矩阵不会在这次拉取失败后继续生效', async () => {
+    setAuth('role', 'USER')
+    __installForTest({ DATASOURCE: ['R', 'C', 'U', 'D'] })
+    await refreshPermissions({ get: vi.fn().mockRejectedValue(new Error('boom')) })
+    expect(matrixSnapshot()).toEqual({ ready: false, matrix: {}, admin: false })
+    expect(can('DATASOURCE', 'D')).toBe(false)
+  })
+
+  it('resetPermissions 丢掉矩阵，回到「未加载 = 默认只读」', () => {
+    setAuth('role', 'USER')
+    __installForTest({ DATASOURCE: ['R', 'C'] })
+    resetPermissions()
+    expect(matrixSnapshot()).toEqual({ ready: false, matrix: {}, admin: false })
   })
 })

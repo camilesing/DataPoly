@@ -2,6 +2,7 @@
 package com.cs.core.exec;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import cn.hutool.json.JSONUtil;
 import com.cs.cache.CacheFactory;
 import com.cs.cache.DistributedCache;
 import com.cs.common.consts.Constants;
@@ -56,9 +57,16 @@ public class ApiExecuteServiceTest {
 
     // ------------------------------------------------------------------ fakes
 
-    /** In-memory distributed cache with JSON round-trips like the real redis one. */
+    /**
+     * In-memory distributed cache that does what the Redis one does: it stores the JSON text of a value
+     * ({@code JSONUtil.toJsonStr}) and reads it back through {@code JSONUtil.toBean}. A cached response
+     * therefore reaches the caller as a deserialized copy — generic containers in {@code data} included —
+     * never as the very object of the request that missed. (The fake used to hand that object straight
+     * back, so a response that could not survive JSON never showed here.)
+     */
     static class FakeDistributedCache implements DistributedCache {
-        final Map<String, Object> store = new LinkedHashMap<>();
+        /** key -> the JSON text the value was stored as */
+        final Map<String, String> store = new LinkedHashMap<>();
         final Map<String, Long> expires = new LinkedHashMap<>();
         final Map<String, TimeUnit> units = new LinkedHashMap<>();
         final AtomicInteger hits = new AtomicInteger();
@@ -69,19 +77,26 @@ public class ApiExecuteServiceTest {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public <T> T get(String key, Class<T> type) {
-            Object value = store.get(key);
-            if (null == value) {
+            String stored = store.get(key);
+            if (null == stored) {
                 return null;
             }
             hits.incrementAndGet();
-            return (T) value;
+            if (String.class.equals(type)) {
+                return type.cast(stored);
+            }
+            return JSONUtil.toBean(stored, type, true);
         }
 
         @Override
         public void put(String key, Object value, long expire, TimeUnit unit) {
-            store.put(key, value);
+            if (null == value) {
+                // nothing to store: the Redis backend drops the key instead
+                evict(key);
+                return;
+            }
+            store.put(key, JSONUtil.toJsonStr(value));
             expires.put(key, expire);
             units.put(key, unit);
         }
@@ -529,6 +544,45 @@ public class ApiExecuteServiceTest {
                 "from-engine", second.getData());
         Assert.assertEquals(1, recordingEngine.paramCalls.size());
         Assert.assertEquals(1, cache.hits.get());
+        // what is stored is the JSON of the envelope, and a hit answers with the copy read back from it
+        Assert.assertEquals(JSONUtil.toJsonStr(first), cache.store.get(expectedKey));
+        Assert.assertNotSame("a hit never hands out the in-memory object of the miss", first, second);
+    }
+
+    /**
+     * The usual payload is a row list. Through the cache it has to come back as the deserialized copy
+     * of its JSON — content intact, envelope fields included — which is what a caller behind a real
+     * Redis sees as well.
+     */
+    @Test
+    public void cacheHitAnswersWithTheDeserializedCopyOfARowPayload() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.AUTO);
+        Map<String, Object> params = new HashMap<>();
+        params.put("uid", 7L);
+        // two rows: a single engine result would be unwrapped to the row map itself
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", 1L);
+        row.put("name", "alice");
+        Map<String, Object> other = new LinkedHashMap<>();
+        other.put("id", 2L);
+        other.put("name", "bob");
+        recordingEngine.response = new ArrayList<>(Arrays.asList(row, other));
+
+        ResultEntity<Object> first = service.execute(config, params, false);
+        Assert.assertEquals(Arrays.asList(row, other), first.getData());
+        recordingEngine.response = new ArrayList<>(Collections.singletonList(new LinkedHashMap<String, Object>()));
+        ResultEntity<Object> second = service.execute(config, params, false);
+
+        Assert.assertEquals(1, recordingEngine.paramCalls.size());
+        Assert.assertEquals(Integer.valueOf(ResponseErrorCode.SUCCESS.getCode()), second.getCode());
+        Assert.assertEquals("success", second.getMessage());
+        Assert.assertNotSame(first, second);
+        Assert.assertNotSame("the row list is a copy, not the list the engine returned", row,
+                ((List<?>) second.getData()).get(0));
+        Assert.assertEquals("the payload survives the JSON round trip with its content intact",
+                JSONUtil.parse(JSONUtil.toJsonStr(first.getData())),
+                JSONUtil.parse(JSONUtil.toJsonStr(second.getData())));
     }
 
     @Test
@@ -773,5 +827,134 @@ public class ApiExecuteServiceTest {
         Assert.assertEquals(Collections.emptyMap(),
                 service.getRequestBodyMap(request("POST", "application/json", utf8("42"),
                         Collections.emptyMap(), Collections.emptyMap(), false)));
+    }
+
+    // ---------------------------------------- values the declared type cannot hold
+
+    /** One merge over the service; hands back what it reported as invalid. */
+    private List<ItemParam> merge(HttpServletRequest request, List<ItemParam> params) throws IOException {
+        List<ItemParam> invalidArgs = new ArrayList<>();
+        service.mergeParameters(request, params, invalidArgs);
+        return invalidArgs;
+    }
+
+    /**
+     * Regression: {@code ?id=abc} for a LONG parameter threw NumberFormatException out of the
+     * converter, which the servlet answered 500 with a failure alarm.
+     */
+    @Test
+    public void longQueryParameterWithTextIsRejectedAsInvalidArgumentNotInternalError() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setParams(Collections.singletonList(
+                param("id", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, false, null)));
+        Map<String, String[]> query = new HashMap<>();
+        query.put("id", new String[]{"abc"});
+        try {
+            service.execute(config, request("POST", "application/json", utf8("{}"), query,
+                    Collections.emptyMap(), false), false);
+            Assert.fail("abc cannot be a LONG: the request must be rejected");
+        } catch (CommonException e) {
+            // 400 through the existing invalid-argument flow
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertEquals("the engine must never run for an unconvertible value",
+                0, recordingEngine.paramCalls.size());
+    }
+
+    @Test
+    public void unconvertibleValuesAreReportedPerLocationAndLeftOut() throws Exception {
+        Map<String, String[]> query = new HashMap<>();
+        query.put("n", new String[]{"abc"});
+        query.put("ids", new String[]{"1", "x"});
+        Map<String, String[]> headers = new HashMap<>();
+        headers.put("X-N", new String[]{"abc"});
+        List<ItemParam> params = Arrays.asList(
+                param("n", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, false, null),
+                param("ids", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, true, false, null),
+                param("X-N", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_HEADER, false, true, null));
+
+        // header, single query and array query: each lands in invalidArgs exactly once, no exception
+        List<ItemParam> invalid = merge(request("POST", null, null, query, headers, false), params);
+        Assert.assertEquals(params.size(), invalid.size());
+        for (int i = 0; i < params.size(); i++) {
+            // by identity: ItemParam.equals ignores name/type, so different parameters compare equal
+            Assert.assertSame("reported once, in declaration order", params.get(i), invalid.get(i));
+        }
+
+        // an unparsable default of an optional parameter is a bad request as well
+        List<ItemParam> badDefault = Collections.singletonList(
+                param("n", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, false, "abc"));
+        List<ItemParam> invalidDefault = merge(request("POST", null, null, Collections.emptyMap(),
+                Collections.emptyMap(), false), badDefault);
+        Assert.assertEquals(1, invalidDefault.size());
+        Assert.assertSame(badDefault.get(0), invalidDefault.get(0));
+    }
+
+    @Test
+    public void everyUnconvertibleScalarIsReportedNotJustTheFirst() throws Exception {
+        // two parameters that compare equal under ItemParam.equals must both be named
+        List<ItemParam> params = Arrays.asList(
+                param("n", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, false, null),
+                param("ok", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_FORM, false, false, null),
+                param("m", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, false, null));
+        Map<String, String[]> query = new HashMap<>();
+        query.put("n", new String[]{"abc"});
+        query.put("ok", new String[]{"fine"});
+        query.put("m", new String[]{"xyz"});
+
+        List<ItemParam> invalid = merge(request("POST", null, null, query, Collections.emptyMap(), false), params);
+
+        Assert.assertEquals(2, invalid.size());
+        Assert.assertSame(params.get(0), invalid.get(0));
+        Assert.assertSame(params.get(2), invalid.get(1));
+    }
+
+    /** Regression: an empty body array reached {@code list.get(0)} and failed with a 500. */
+    @Test
+    public void bodyScalarRequiredWithAnEmptyArrayIsInvalid() throws Exception {
+        ItemParam id = param("id", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_BODY, false, true, null);
+        HttpServletRequest request = request("POST", "application/json", utf8("{\"id\": []}"),
+                Collections.emptyMap(), Collections.emptyMap(), false);
+        Assert.assertEquals(Collections.singletonList(id), merge(request, Collections.singletonList(id)));
+    }
+
+    /** Regression: a null first element reached {@code null.toString()} and failed with a 500. */
+    @Test
+    public void bodyScalarOptionalWithAnEmptyOrNullFirstElementTakesTheDefault() throws Exception {
+        for (String body : new String[]{"{\"id\": []}", "{\"id\": [null]}"}) {
+            List<ItemParam> params = Collections.singletonList(
+                    param("id", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_BODY, false, false, "42"));
+            HttpServletRequest request = request("POST", "application/json", utf8(body),
+                    Collections.emptyMap(), Collections.emptyMap(), false);
+            List<ItemParam> invalidArgs = new ArrayList<>();
+            Map<String, Object> merged = service.mergeParameters(request, params, invalidArgs);
+            Assert.assertTrue("nothing is invalid for " + body, invalidArgs.isEmpty());
+            Assert.assertEquals(Long.valueOf(42L), merged.get("id"));
+        }
+    }
+
+    /** Regression: a null element of a body array reached {@code v.toString()} and failed with a 500. */
+    @Test
+    public void bodyArrayWithNullElementsReadsThemLikeAnEmptyFormValue() throws Exception {
+        List<ItemParam> params = Arrays.asList(
+                param("names", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_BODY, true, false, null),
+                param("nums", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_BODY, true, false, null));
+        HttpServletRequest request = request("POST", "application/json",
+                utf8("{\"names\": [\"a\", null, \"b\"], \"nums\": [1, null]}"),
+                Collections.emptyMap(), Collections.emptyMap(), false);
+        List<ItemParam> invalidArgs = new ArrayList<>();
+        Map<String, Object> merged = service.mergeParameters(request, params, invalidArgs);
+        Assert.assertTrue(invalidArgs.isEmpty());
+        Assert.assertEquals(Arrays.asList("a", "", "b"), merged.get("names"));
+        Assert.assertEquals(Arrays.asList(1L, null), merged.get("nums"));
+    }
+
+    @Test
+    public void bodyArrayWithAnUnconvertibleElementIsInvalid() throws Exception {
+        ItemParam ids = param("ids", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_BODY, true, false, null);
+        HttpServletRequest request = request("POST", "application/json", utf8("{\"ids\": [1, \"x\"]}"),
+                Collections.emptyMap(), Collections.emptyMap(), false);
+        Assert.assertEquals(Collections.singletonList(ids), merge(request, Collections.singletonList(ids)));
     }
 }

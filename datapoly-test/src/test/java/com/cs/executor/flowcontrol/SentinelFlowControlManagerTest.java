@@ -4,6 +4,7 @@ package com.cs.executor.flowcontrol;
 import com.alibaba.csp.sentinel.slots.block.RuleConstant;
 import com.alibaba.csp.sentinel.slots.block.flow.FlowRule;
 import com.alibaba.csp.sentinel.slots.block.flow.FlowRuleManager;
+import com.alibaba.csp.sentinel.node.IntervalProperty;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.service.FlowControlLease;
 import com.cs.persistence.dao.ApiOnlineDao;
@@ -25,7 +26,8 @@ import static org.junit.Assert.*;
 /**
  * Sentinel flow-control rule loading and the request gate: QPS/thread grade mapping, skipping
  * non-configured rows, full-list reload clearing removed rules, lease close semantics, and the
- * 429 response written when a rule blocks.
+ * 429 response written when a rule blocks. Sentinel state is JVM-global: every test starts and
+ * ends with no rules, and the statistic window it widens is put back.
  */
 public class SentinelFlowControlManagerTest {
 
@@ -117,10 +119,20 @@ public class SentinelFlowControlManagerTest {
     }
 
     @Test
-    public void loadFlowRulesSwallowsDaoFailure() {
+    public void loadFlowRulesSwallowsDaoFailureAndKeepsTheLoadedRules() {
+        apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "orders", RuleConstant.FLOW_GRADE_QPS, 50));
+        manager.loadFlowRules();
+        List<FlowRule> loaded = new ArrayList<>(FlowRuleManager.getRules());
+        assertEquals(1, loaded.size());
+
+        // the database is down: the failed refresh must leave the previous rules in force —
+        // clearing them would switch flow control off for every interface without a trace
         apiOnlineDao.failure = new IllegalStateException("db down");
         manager.loadFlowRules();
-        assertEquals(1, apiOnlineDao.listCalls.get());
+
+        assertEquals(2, apiOnlineDao.listCalls.get());
+        assertEquals("a failed reload must not touch the rules in force", loaded, FlowRuleManager.getRules());
+        assertSame("the very rule object stays registered", loaded.get(0), FlowRuleManager.getRules().get(0));
     }
 
     @Test
@@ -155,25 +167,42 @@ public class SentinelFlowControlManagerTest {
         assertTrue(responseBody.toString().isEmpty());
     }
 
+    /**
+     * QPS is a rolling-window rate, so with the library default of a one second window "the second
+     * request inside the window blocks" held only as long as both calls landed in it: a GC pause
+     * or a slow machine let the first one age out and the second one through. The statistic window
+     * is made a minute wide for this test, which turns the rule into a quota of 60 requests that
+     * only ages after half a minute — and the quota is what the test drives.
+     */
     @Test
     public void checkFlowControlBlockedWrites429AndReturnsNull() throws Exception {
-        // QPS 1 on a resource unique to this test (sentinel statistics are JVM-global):
-        // the first request passes, the immediate second one within the same window blocks
-        apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "blocked", RuleConstant.FLOW_GRADE_QPS, 1));
-        manager.loadFlowRules();
+        int previousInterval = IntervalProperty.INTERVAL;
+        IntervalProperty.updateInterval(60_000);
+        try {
+            // QPS 1 on a resource unique to this test (sentinel statistics are JVM-global):
+            // over the minute-long window that is 60 requests, then the next one is over it
+            apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "blocked", RuleConstant.FLOW_GRADE_QPS, 1));
+            manager.loadFlowRules();
 
-        FlowControlLease first = manager.checkFlowControl("/api/blocked[GET]", response());
-        assertNotNull("QPS 1 must admit the first request", first);
-        first.close();
+            for (int admittedSoFar = 1; admittedSoFar <= 60; admittedSoFar++) {
+                FlowControlLease withinQuota = manager.checkFlowControl("/api/blocked[GET]", response());
+                assertNotNull("request " + admittedSoFar + " is still within the quota", withinQuota);
+                withinQuota.close();
+            }
+            assertNull("nothing was blocked so far", statusRef[0]);
 
-        FlowControlLease lease = manager.checkFlowControl("/api/blocked[GET]", response());
-        assertNull("the second request inside the same window must be blocked", lease);
-        assertEquals(Integer.valueOf(429), statusRef[0]);
-        assertEquals("application/json", responseHeaders.get("Content-Type"));
-        assertEquals("UTF-8", responseHeaders.get("Character-Encoding"));
-        assertTrue("body must be a 429 ResultEntity carrying the resource name, was: " + responseBody,
-                responseBody.toString().contains("\"code\":429")
-                        && responseBody.toString().contains("/api/blocked[GET]"));
+            FlowControlLease lease = manager.checkFlowControl("/api/blocked[GET]", response());
+            assertNull("the request over the quota must be blocked", lease);
+            assertEquals(Integer.valueOf(429), statusRef[0]);
+            assertEquals("application/json", responseHeaders.get("Content-Type"));
+            assertEquals("UTF-8", responseHeaders.get("Character-Encoding"));
+            assertTrue("body must be a 429 ResultEntity carrying the resource name, was: " + responseBody,
+                    responseBody.toString().contains("\"code\":429")
+                            && responseBody.toString().contains("/api/blocked[GET]"));
+        } finally {
+            // JVM-global again: the next test (and any other user of Sentinel) gets its one second back
+            IntervalProperty.updateInterval(previousInterval);
+        }
     }
 
     @Test

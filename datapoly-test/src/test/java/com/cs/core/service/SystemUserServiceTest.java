@@ -65,6 +65,83 @@ public class SystemUserServiceTest {
     }
 
     @Test
+    public void loginWithLockedAccountIsRejectedOnlyAfterThePasswordMatches() throws Exception {
+        SystemUserEntity user = buildUser(USERNAME, RAW_PASSWORD);
+        user.setLocked(Boolean.TRUE);
+        SystemUserService service = newService(fakeDao(user));
+
+        try {
+            service.login(USERNAME, RAW_PASSWORD);
+            Assert.fail("a locked account must not obtain a token");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_ACCESS_FORBIDDEN, e.getCode());
+        }
+
+        // Judged after the password: without it the lock state must not be disclosed
+        try {
+            service.login(USERNAME, "wrong-password");
+            Assert.fail("a wrong password must stay a password failure on a locked account too");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_USER_PASSWORD_WRONG, e.getCode());
+        }
+    }
+
+    @Test
+    public void changeOwnPasswordRejectsPasswordOutsideTheEightToSixtyFourRange() throws Exception {
+        SystemUserEntity user = buildUser(USERNAME, RAW_PASSWORD);
+        AtomicReference<String> updated = new AtomicReference<>();
+        SystemUserService service = newService(new SystemUserDao() {
+            @Override
+            public SystemUserEntity findByUsername(String username) {
+                return user;
+            }
+
+            @Override
+            public void updateUserPassword(String username, String newPassword) {
+                updated.set(newPassword);
+            }
+        });
+
+        String[] rejected = {null, "1234567", "x".repeat(65)};
+        for (String newPassword : rejected) {
+            try {
+                service.changeOwnPassword(fakeRequest(), RAW_PASSWORD, newPassword);
+                Assert.fail("password of length " + (null == newPassword ? "null" : newPassword.length())
+                        + " must be rejected");
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        Assert.assertNull("a rejected password must never reach the database", updated.get());
+    }
+
+    @Test
+    public void changeOwnPasswordAcceptsTheBoundaryLengths() throws Exception {
+        SystemUserEntity user = buildUser(USERNAME, RAW_PASSWORD);
+        AtomicReference<String> updated = new AtomicReference<>();
+        SystemUserService service = newService(new SystemUserDao() {
+            @Override
+            public SystemUserEntity findByUsername(String username) {
+                return user;
+            }
+
+            @Override
+            public void updateUserPassword(String username, String newPassword) {
+                updated.set(newPassword);
+            }
+        });
+
+        // the same bounds as the admin console DTOs: @Size(min = 8, max = 64)
+        String eight = "12345678";
+        service.changeOwnPassword(fakeRequest(), RAW_PASSWORD, eight);
+        Assert.assertEquals(PasswordUtils.encryptPassword(eight, user.getSalt()), updated.get());
+
+        String sixtyFour = "x".repeat(64);
+        service.changeOwnPassword(fakeRequest(), RAW_PASSWORD, sixtyFour);
+        Assert.assertEquals(PasswordUtils.encryptPassword(sixtyFour, user.getSalt()), updated.get());
+    }
+
+    @Test
     public void changeOwnPasswordWithWrongOldPasswordRejected() throws Exception {
         SystemUserEntity user = buildUser(USERNAME, RAW_PASSWORD);
         AtomicReference<String> updated = new AtomicReference<>();
@@ -212,7 +289,8 @@ public class SystemUserServiceTest {
     public void changeOwnPasswordForMissingUserFails() throws Exception {
         SystemUserService service = newService(fakeDao(null));
         try {
-            service.changeOwnPassword(fakeRequest(), "old", "new");
+            // a policy-conforming new password: the missing account is the only thing wrong here
+            service.changeOwnPassword(fakeRequest(), "old", "new-password");
             Assert.fail("expected user not exists");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_USER_NOT_EXISTS, e.getCode());

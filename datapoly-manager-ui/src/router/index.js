@@ -27,6 +27,9 @@ const constantRouter = new Router({
           name: 'menu.interface',
           icon: "el-icon-edit-outline",
           component: () => import('@/views/interface/index'),
+          // A folder has no page of its own: opening it (e.g. through the breadcrumb's parent)
+          // used to leave the main area blank
+          redirect: '/interface/module',
           children: [
             {
               path: '/interface/module',
@@ -53,6 +56,7 @@ const constantRouter = new Router({
           name: 'menu.datasource',
           icon: "el-icon-coin",
           component: () => import('@/views/datasource/index'),
+          redirect: '/datasource/driver',
           children: [
             {
               path: '/datasource/driver',
@@ -73,6 +77,7 @@ const constantRouter = new Router({
           name: 'menu.setting',
           icon: "el-icon-s-tools",
           component: () => import('@/views/setting/index'),
+          redirect: '/setting/group',
           children: [
             {
               path: '/setting/group',

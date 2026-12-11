@@ -11,8 +11,10 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import cn.hutool.extra.spring.SpringUtil;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
@@ -48,6 +50,15 @@ public class GraphqlExecutorServiceTest {
 
     private HikariDataSource dataSource;
 
+    /** Keys of the JVM-wide schema cache when the test started: none the test adds may survive it. */
+    private Set<String> cacheKeysBefore;
+    private static Set<String> cacheKeysBeforeClass;
+
+    @BeforeClass
+    public static void rememberTheSchemaCache() throws Exception {
+        cacheKeysBeforeClass = new HashSet<>(schemaCache().keySet());
+    }
+
     @Before
     public void setUp() throws Exception {
         dataSource = new HikariDataSource();
@@ -64,14 +75,24 @@ public class GraphqlExecutorServiceTest {
             statement.execute("INSERT INTO t_user(name, age, birthday) VALUES ('bob', 41, '1983-11-02')");
             statement.execute("INSERT INTO t_user(name, age, birthday) VALUES ('carol', 25, '1999-01-31')");
         }
+        cacheKeysBefore = new HashSet<>(schemaCache().keySet());
     }
 
     @After
     public void tearDown() throws Exception {
+        // SCHEMA_CACHE is JVM-wide: the runtimes this test assembled, and above all the ones it seeded by
+        // hand (failing executions, LRU filler), must not outlive it and surface in a later test class
+        schemaCache().keySet().retainAll(cacheKeysBefore);
         if (null != dataSource) {
             dataSource.close();
         }
         clearSpringUtil();
+    }
+
+    @AfterClass
+    public static void schemaCacheIsLeftAsItWasFound() throws Exception {
+        Assert.assertTrue("no key of this class may leak into the JVM-wide schema cache: " + schemaCache().keySet(),
+                cacheKeysBeforeClass.containsAll(schemaCache().keySet()));
     }
 
     private GraphqlExecutorService engine() {
@@ -241,8 +262,18 @@ public class GraphqlExecutorServiceTest {
             "  pingA: String @sql(sql: \"\"\"SELECT 'pong' AS ponga\"\"\")\n" +
             "}\n";
 
+    /** Nested on purpose: a depth-2 query only passes when the garbage limit really fell back to the default. */
     private static final String SDL_PING_GARBAGE = "type Query {\n" +
-            "  pingB: String @sql(sql: \"\"\"SELECT 'pong' AS pongb\"\"\")\n" +
+            "  pingB: [PingB] @sql(sql: \"\"\"SELECT 'pong' AS pongb\"\"\")\n" +
+            "}\ntype PingB { pongb: String }\n";
+
+    /** Own SDL for the blank-timeout test; it used to share SDL_PING_GARBAGE with the garbage-max-depth one. */
+    private static final String SDL_PING_TIMEOUT_BLANK = "type Query {\n" +
+            "  pingE: String @sql(sql: \"\"\"SELECT 'pong' AS ponge\"\"\")\n" +
+            "}\n";
+
+    private static final String SDL_PING_INTROSPECTION_ON = "type Query {\n" +
+            "  pingD: String @sql(sql: \"\"\"SELECT 'pong' AS pongd\"\"\")\n" +
             "}\n";
 
     private static final String SDL_PING_MAXDEPTH = "type Query {\n" +
@@ -259,6 +290,21 @@ public class GraphqlExecutorServiceTest {
                         params, NamingStrategyEnum.CAMEL_CASE, true);
         Assert.assertEquals(1, results.size());
         return (Map<String, Object>) results.get(0);
+    }
+
+    /**
+     * {@link #executeWith} on a schema this very test assembles. The max-depth limit and the introspection
+     * pruning are read when the runtime is built, and the runtime is cached JVM-wide by SDL digest: with
+     * the entry of an earlier test still cached, a property test runs against that build and passes without
+     * ever exercising the branch it is named for. Which test got to build depended on JUnit's method-name
+     * hash order — two of them even shared one SDL.
+     */
+    private Map<String, Object> executeWithFreshSchema(String sdl, String query, Object variables) throws Exception {
+        String digest = cn.hutool.crypto.digest.DigestUtil.sha256Hex(sdl);
+        schemaCache().remove(digest);
+        Map<String, Object> result = executeWith(sdl, query, variables);
+        Assert.assertTrue("the schema must have been assembled by this call", schemaCache().containsKey(digest));
+        return result;
     }
 
     private static void installEnvironment(Map<String, String> properties) throws Exception {
@@ -367,34 +413,64 @@ public class GraphqlExecutorServiceTest {
     }
 
     /**
-     * Exercises the introspection property branch (schema rebuild path). NOTE: with graphql-java
-     * 26.1 the meta-fields stay queryable even with {@code introspection-enabled=false} — the
-     * schema rebuild re-attaches __schema/__type automatically — so the assertion below pins the
-     * actually observable behavior; the toggle's stated intent is not achieved (product finding).
+     * {@code introspection-enabled=false} must really refuse introspection (docs/zh/usage.md): pruning the
+     * __-prefixed fields from the schema never did, graphql-java resolves __schema/__type as system
+     * fields regardless of the query type it was handed. The switch is applied per request now.
      */
     @Test
-    public void introspectionDisabledPropertyRunsSchemaRebuildPath() throws Exception {
+    @SuppressWarnings("unchecked")
+    public void introspectionDisabledAnswersMetaFieldQueriesWithErrors() throws Exception {
         installEnvironment(Collections.singletonMap("datapoly.executor.graphql.introspection-enabled", "false"));
-        Map<String, Object> meta = executeWith(SDL_PING_INTROSPECTION, "{ __schema { queryType { name } } }", null);
-        Assert.assertNotNull(meta.get("data"));
-        // a String-typed field gets the SQL rows coerced to their string form
-        Map<String, Object> pong = executeWith(SDL_PING_INTROSPECTION, "{ pingA }", null);
-        Assert.assertNull(pong.get("errors"));
-        Assert.assertEquals("[{ponga=pong}]", ((Map<?, ?>) pong.get("data")).get("pingA"));
+
+        Map<String, Object> meta = executeWithFreshSchema(SDL_PING_INTROSPECTION,
+                "{ __schema { queryType { name } } }", null);
+        List<Map<String, Object>> errors = (List<Map<String, Object>>) meta.get("errors");
+        Assert.assertNotNull("__schema must be refused", errors);
+        Assert.assertFalse("__schema must be refused", errors.isEmpty());
+        Assert.assertNull("a refused introspection query returns no data", meta.get("data"));
+
+        // aliases do not sneak past: the merged selection set carries the real field name
+        Map<String, Object> aliased = executeWith(SDL_PING_INTROSPECTION, "{ s: __schema { queryType { name } } }", null);
+        Assert.assertFalse(((List<?>) aliased.get("errors")).isEmpty());
+        Assert.assertNull(aliased.get("data"));
+
+        Map<String, Object> single = executeWith(SDL_PING_INTROSPECTION, "{ __type(name: \"Query\") { name } }", null);
+        Assert.assertFalse("__type must be refused too", ((List<?>) single.get("errors")).isEmpty());
+        Assert.assertNull(single.get("data"));
+
+        // ordinary fields are untouched, and so is __typename (a type tag, not a schema description)
+        Map<String, Object> pong = executeWith(SDL_PING_INTROSPECTION, "{ pingA __typename }", null);
+        Assert.assertNull(String.valueOf(pong.get("errors")), pong.get("errors"));
+        Map<?, ?> pongData = (Map<?, ?>) pong.get("data");
+        Assert.assertEquals("[{ponga=pong}]", pongData.get("pingA"));
+        Assert.assertEquals("Query", pongData.get("__typename"));
+    }
+
+    @Test
+    public void introspectionEnabledPropertyKeepsIntrospectionAvailable() throws Exception {
+        // its own SDL: the schema cache is keyed by SDL digest and is shared across tests
+        installEnvironment(Collections.singletonMap("datapoly.executor.graphql.introspection-enabled", "true"));
+        Map<String, Object> meta = executeWithFreshSchema(SDL_PING_INTROSPECTION_ON,
+                "{ __schema { queryType { name } } }", null);
+        Assert.assertNull(String.valueOf(meta.get("errors")), meta.get("errors"));
+        Map<?, ?> schema = (Map<?, ?>) ((Map<?, ?>) meta.get("data")).get("__schema");
+        Assert.assertEquals("Query", ((Map<?, ?>) schema.get("queryType")).get("name"));
     }
 
     @Test
     public void garbageMaxDepthPropertyFallsBackToDefault() throws Exception {
         installEnvironment(Collections.singletonMap("datapoly.executor.graphql.max-depth", "not-a-number"));
-        Map<String, Object> pong = executeWith(SDL_PING_GARBAGE, "{ pingB }", null);
+        // depth 2: inside the default limit (10), outside any smaller one a mis-parse could produce
+        Map<String, Object> pong = executeWithFreshSchema(SDL_PING_GARBAGE, "{ pingB { pongb } }", null);
         Assert.assertNull(pong.get("errors"));
-        Assert.assertEquals("[{pongb=pong}]", ((Map<?, ?>) pong.get("data")).get("pingB"));
+        Assert.assertEquals(Collections.singletonList(Collections.singletonMap("pongb", "pong")),
+                ((Map<?, ?>) pong.get("data")).get("pingB"));
     }
 
     @Test
     public void maxDepthLimitEnforcedByProperty() throws Exception {
         installEnvironment(Collections.singletonMap("datapoly.executor.graphql.max-depth", "1"));
-        Map<String, Object> result = executeWith(SDL_PING_MAXDEPTH, "{ rows { pongc } }", null);
+        Map<String, Object> result = executeWithFreshSchema(SDL_PING_MAXDEPTH, "{ rows { pongc } }", null);
         List<?> errors = (List<?>) result.get("errors");
         Assert.assertNotNull("depth 2 must exceed the configured limit 1", errors);
         Assert.assertFalse(errors.isEmpty());
@@ -405,9 +481,9 @@ public class GraphqlExecutorServiceTest {
     @Test
     public void blankTimeoutPropertyFallsBackToDefault() throws Exception {
         installEnvironment(Collections.singletonMap("datapoly.executor.graphql.timeout-seconds", "  "));
-        Map<String, Object> pong = executeWith(SDL_PING_GARBAGE, "{ pingB }", null);
+        Map<String, Object> pong = executeWith(SDL_PING_TIMEOUT_BLANK, "{ pingE }", null);
         Assert.assertNull(pong.get("errors"));
-        Assert.assertEquals("[{pongb=pong}]", ((Map<?, ?>) pong.get("data")).get("pingB"));
+        Assert.assertEquals("[{ponge=pong}]", ((Map<?, ?>) pong.get("data")).get("pingE"));
     }
 
     // ------------------------------------------------------------------ execution-failure branches

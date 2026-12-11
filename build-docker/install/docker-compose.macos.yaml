@@ -1,5 +1,12 @@
 # macOS 本地运行覆盖：Docker Desktop 不共享 /data 路径，改用命名卷存放 MySQL 数据。
-# 生产 Linux 服务器部署请忽略此文件（compose 会自动合并，但可用 -f 指定仅使用 docker-compose.yml）。
+#
+# 本文件必须显式指定才生效：文件名刻意不在 compose 自动发现的覆盖名单里（compose.override.yaml /
+# docker-compose.override.yaml 会被不带 -f 的 `docker compose up` 自动合并，生产 Linux 服务器会误套用
+# 本文件——本地镜像拉不到、/data/mysql 绑定失效、子网与静态 IP 被改写）：
+#   docker compose -f docker-compose.yml -f docker-compose.macos.yaml up -d
+# 同一环境的其余命令（stop / restart / logs / down）同样带上这两个 -f，或先执行
+#   export COMPOSE_FILE=docker-compose.yml:docker-compose.macos.yaml
+# 生产部署只用 docker-compose.yml（见 up.sh 与 README.md）。
 services:
   # 三个应用服务只用本地镜像（经 build-docker/build_and_push_image.sh 构建出 :latest），
   # 本地缺失时直接报错而非去 Docker Hub 拉取；mysqldb 仍走远程拉取。

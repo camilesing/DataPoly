@@ -22,8 +22,8 @@ import static org.junit.Assert.*;
 
 /**
  * Drives the startup VCS upgrade with fake DAOs (subclasses) and a SpringUtil proxy that
- * resolves the runner itself, covering the poison-record isolation, skip paths and the
- * transactional snapshot method.
+ * resolves the runner itself, covering the poison-record isolation, skip paths, the crash
+ * recovery (version committed, online row missing) and the transactional snapshot method.
  */
 public class VersionUpgradeRunnerTest {
 
@@ -84,12 +84,20 @@ public class VersionUpgradeRunnerTest {
         }
     }
 
+    /** The online table: what {@code getByApiId} answers, kept current by every upsert. */
     private static class FakeApiOnlineDao extends ApiOnlineDao {
-        List<ApiOnlineEntity> upserts = new ArrayList<>();
+        final List<ApiOnlineEntity> upserts = new ArrayList<>();
+        final Map<Long, ApiAssignmentEntity> online = new HashMap<>();
+
+        @Override
+        public ApiAssignmentEntity getByApiId(Long apiId) {
+            return online.get(apiId);
+        }
 
         @Override
         public void upsert(ApiOnlineEntity entity) {
             upserts.add(entity);
+            online.put(entity.getApiId(), ApiAssignmentEntity.builder().id(entity.getApiId()).build());
         }
     }
 
@@ -167,19 +175,59 @@ public class VersionUpgradeRunnerTest {
     // ------------------------------------------------------------------
 
     @Test
-    public void runUpgradesOnlyAssignmentsWithoutAnyVersion() throws Exception {
-        assignmentDao.upgradeIds = new ArrayList<>(Arrays.asList(1L, 2L));
+    public void runUpgradesAnApiThatHasNeitherAVersionNorAnOnlineRow() throws Exception {
+        assignmentDao.upgradeIds = new ArrayList<>(Collections.singletonList(1L));
         assignmentDao.byId.put(1L, assignment(1L, "orders"));
-        assignmentDao.byId.put(2L, assignment(2L, "users"));
-        // id 2 already has a version snapshot: no re-upgrade needed
-        versionCommitDao.latest.put(2L, VersionCommitEntity.builder().id(50L).version(1).build());
 
         runner.run(null);
 
         assertEquals(Collections.singletonList(1L), versionCommitDao.createdBizIds);
         assertEquals(1, apiOnlineDao.upserts.size());
-        // both ids count as handled, so both flags get reset
-        assertEquals(Arrays.asList(1L, 2L), assignmentDao.resetIds);
+        assertEquals(Long.valueOf(1L), apiOnlineDao.upserts.get(0).getApiId());
+        assertEquals(Collections.singletonList(1L), assignmentDao.resetIds);
+    }
+
+    /**
+     * Regression: {@code createVersion} commits on its own before the online row is written. When
+     * the second step failed, the next startup saw "already has a version", skipped the API and
+     * cleared its upgrade flag — so it never got an online row. The online row is the idempotency
+     * criterion now, and the committed version is reused rather than duplicated.
+     */
+    @Test
+    public void runBackfillsTheOnlineRowOfAnApiWhoseVersionWasAlreadyCommitted() throws Exception {
+        assignmentDao.upgradeIds = new ArrayList<>(Collections.singletonList(2L));
+        assignmentDao.byId.put(2L, assignment(2L, "users"));
+        // what the failed attempt left behind: the first commit, no online row
+        versionCommitDao.latest.put(2L, VersionCommitEntity.builder()
+                .id(50L).bizId(2L).version(1).content("{\"id\":2}").build());
+
+        runner.run(null);
+
+        assertTrue("no second First Commit By Upgrade.", versionCommitDao.createdBizIds.isEmpty());
+        assertEquals(1, apiOnlineDao.upserts.size());
+        ApiOnlineEntity online = apiOnlineDao.upserts.get(0);
+        assertEquals(Long.valueOf(2L), online.getApiId());
+        assertEquals(Long.valueOf(50L), online.getCommitId());
+        assertEquals(Integer.valueOf(1), online.getVersion());
+        // the online row is the snapshot of the version it points at
+        assertEquals("{\"id\":2}", online.getContent());
+        assertEquals("/users/list", online.getPath());
+        // handled, so the flag is cleared
+        assertEquals(Collections.singletonList(2L), assignmentDao.resetIds);
+    }
+
+    @Test
+    public void runLeavesAnApiAloneOnceItsOnlineRowExists() throws Exception {
+        assignmentDao.upgradeIds = new ArrayList<>(Collections.singletonList(7L));
+        assignmentDao.byId.put(7L, assignment(7L, "settled"));
+        versionCommitDao.latest.put(7L, VersionCommitEntity.builder().id(70L).version(1).build());
+        apiOnlineDao.online.put(7L, assignment(7L, "settled"));
+
+        runner.run(null);
+
+        assertTrue(versionCommitDao.createdBizIds.isEmpty());
+        assertTrue(apiOnlineDao.upserts.isEmpty());
+        assertEquals(Collections.singletonList(7L), assignmentDao.resetIds);
     }
 
     @Test
@@ -198,6 +246,7 @@ public class VersionUpgradeRunnerTest {
     public void runKeepsPoisonRecordForNextStartupAndContinues() throws Exception {
         assignmentDao.upgradeIds = new ArrayList<>(Arrays.asList(4L, 5L));
         versionCommitDao.failLatest.add(4L);
+        assignmentDao.byId.put(4L, assignment(4L, "poisoned"));
         assignmentDao.byId.put(5L, assignment(5L, "goods"));
 
         runner.run(null);
@@ -257,5 +306,22 @@ public class VersionUpgradeRunnerTest {
         assertTrue(online.getFlowStatus());
         assertEquals(versionCommitDao.createdContents.get(0), online.getContent());
         assertTrue(online.getContent().contains("billing"));
+    }
+
+    /** The committed version is reused: one upgrade, one "First Commit By Upgrade.", whatever the attempts. */
+    @Test
+    public void upgradeApiAssignmentReusesAnAlreadyCommittedVersion() {
+        versionCommitDao.latest.put(9L, VersionCommitEntity.builder()
+                .id(50L).bizId(9L).version(3).content("{\"id\":9}").build());
+
+        runner.upgradeApiAssignment(assignment(9L, "billing"));
+
+        assertTrue(versionCommitDao.createdBizIds.isEmpty());
+        assertEquals(1, apiOnlineDao.upserts.size());
+        ApiOnlineEntity online = apiOnlineDao.upserts.get(0);
+        assertEquals(Long.valueOf(9L), online.getApiId());
+        assertEquals(Long.valueOf(50L), online.getCommitId());
+        assertEquals(Integer.valueOf(3), online.getVersion());
+        assertEquals("{\"id\":9}", online.getContent());
     }
 }

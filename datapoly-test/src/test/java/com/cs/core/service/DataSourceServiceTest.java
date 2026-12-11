@@ -9,13 +9,16 @@ import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.*;
 import com.cs.core.driver.DriverLoadService;
 import com.cs.core.util.DataSourceUtils;
+import com.cs.core.util.DriverJarTestSupport;
 import com.cs.core.util.ParamMaskUtils;
 import com.cs.persistence.dao.ApiAssignmentDao;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
@@ -26,6 +29,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.sql.*;
 import java.util.*;
 import java.util.jar.JarEntry;
@@ -173,6 +177,9 @@ public class DataSourceServiceTest {
                         switch (name) {
                             case "getDatabaseProductName":
                                 return "FakeDB";
+                            case "getSearchStringEscape":
+                                // unset: the driver has no escape string and patterns are passed through untouched
+                                return System.getProperty("dp.fake.escape");
                             case "getCatalogs":
                                 if ("true".equals(System.getProperty("dp.fake.null.catalogs"))) {
                                     return null; // some drivers return null instead of an empty set
@@ -368,13 +375,38 @@ public class DataSourceServiceTest {
     private DriverLoadService driverLoadService;
     private final AtomicReference<Boolean> assignmentUsesDatasource = new AtomicReference<>(false);
     private final AtomicReference<Boolean> onlineUsesDatasource = new AtomicReference<>(false);
-    private String driverDir;
+    /** Value the stub Environment answers for {@code datapoly.datasource.encrypt}; null keeps it off. */
+    private volatile String encryptSwitch;
+    /** Driver jar of this class, packed once; see {@link #removeTheDriverJarAndItsClassLoader()}. */
+    private static String driverDir;
+    /** Driver paths whose loaders were registered before this class ran: none this class adds may survive it. */
+    private static Set<String> driverPathsBeforeClass;
+
+    @BeforeClass
+    public static void packTheDriverJarOnce() throws Exception {
+        driverPathsBeforeClass = DriverJarTestSupport.registeredDriverPaths();
+        driverDir = writeDriverJar();
+    }
+
+    /**
+     * Every test used to pack its own driver jar into a fresh temp directory — dozens per run, each
+     * with a jar class loader DataSourceUtils keeps for the life of the JVM, and none of it ever released.
+     */
+    @AfterClass
+    public static void removeTheDriverJarAndItsClassLoader() throws Exception {
+        // the jar is held open by the loader: forget and close it first, then the directory can go.
+        // The whole cleanup runs before the assertions: a violated invariant must not add a leak to it.
+        DriverJarTestSupport.forgetDriverLoadersRegisteredSince(driverPathsBeforeClass);
+        java.util.Set<String> registeredAfter = DriverJarTestSupport.registeredDriverPaths();
+        DriverJarTestSupport.deleteRecursively(Paths.get(driverDir));
+        assertEquals("no driver class loader of this class may outlive it", driverPathsBeforeClass, registeredAfter);
+        assertFalse("the temp directory of the driver jar must not outlive the class", Files.exists(Paths.get(driverDir)));
+    }
 
     @Before
     public void setUp() throws Exception {
         dao = new FakeDataSourceDao();
         driverLoadService = new DriverLoadService();
-        driverDir = writeDriverJar();
         // the drivers registry is package-visible in com.cs.core.driver; this test lives with the
         // service under test, so the registry is seeded reflectively instead
         Map<String, File> versions = new HashMap<>();
@@ -422,8 +454,10 @@ public class DataSourceServiceTest {
                 DataSourceServiceTest.class.getClassLoader(), new Class[]{Environment.class},
                 (proxy, method, args) -> {
                     if ("getProperty".equals(method.getName())) {
-                        // datasource credential encryption stays off: passwords pass through untouched
-                        return null;
+                        // datasource credential encryption stays off (passwords pass through untouched)
+                        // unless a test raises the switch through the field below
+                        return null != args && args.length > 0
+                                && "datapoly.datasource.encrypt".equals(args[0]) ? encryptSwitch : null;
                     }
                     if ("hashCode".equals(method.getName())) {
                         return System.identityHashCode(proxy);
@@ -552,6 +586,152 @@ public class DataSourceServiceTest {
         return request;
     }
 
+    // ---------------------------------------------------------------------
+    // update: datasource credential encryption
+    // ---------------------------------------------------------------------
+
+    @Test
+    public void updateDataSourceWithEncryptionKeepsTheStoredUsernameWhenEchoedBackUnchanged() {
+        encryptSwitch = "true";
+        DataSourceEntity stored = mysqlRow(31);
+        DataSourceUtils.encrypt(stored);
+        dao.rows.add(stored);
+        // The edit form echoes exactly what list/detail returned: the stored username as is (a
+        // ciphertext once encryption is on, there is no mask for it) and the masked password
+        DataSourceSaveRequest request = saveRequest(ProductTypeEnum.MYSQL,
+                "jdbc:mysql://fakehost:3306/db31");
+        request.setId(31L);
+        request.setName("ds-31");
+        request.setUsername(stored.getUsername());
+        request.setPassword(ParamMaskUtils.MASK);
+
+        service.updateDataSource(request);
+
+        DataSourceEntity updated = dao.updated.get(0);
+        assertEquals("an unchanged username must not be encrypted a second time",
+                stored.getUsername(), updated.getUsername());
+        assertEquals(stored.getPassword(), updated.getPassword());
+        assertEquals("the runtime decrypts one layer only: it must land on the real username",
+                "user", decryptedUsername(updated));
+    }
+
+    @Test
+    public void updateDataSourceWithEncryptionEncryptsAChangedUsername() {
+        encryptSwitch = "true";
+        DataSourceEntity stored = mysqlRow(32);
+        DataSourceUtils.encrypt(stored);
+        dao.rows.add(stored);
+        DataSourceSaveRequest request = saveRequest(ProductTypeEnum.MYSQL,
+                "jdbc:mysql://fakehost:3306/db32");
+        request.setId(32L);
+        request.setName("ds-32");
+        request.setUsername("renamed-user");
+        request.setPassword(ParamMaskUtils.MASK);
+
+        service.updateDataSource(request);
+
+        DataSourceEntity updated = dao.updated.get(0);
+        assertNotEquals(stored.getUsername(), updated.getUsername());
+        assertEquals("renamed-user", decryptedUsername(updated));
+        assertEquals(stored.getPassword(), updated.getPassword());
+    }
+
+    @Test
+    public void updateDataSourceWithoutEncryptionStoresTheUsernameAsGiven() {
+        DataSourceEntity stored = mysqlRow(33);
+        dao.rows.add(stored);
+        DataSourceSaveRequest request = saveRequest(ProductTypeEnum.MYSQL,
+                "jdbc:mysql://fakehost:3306/db33");
+        request.setId(33L);
+        request.setName("ds-33");
+        request.setUsername("renamed-user");
+        request.setPassword(ParamMaskUtils.MASK);
+
+        service.updateDataSource(request);
+
+        assertEquals("renamed-user", dao.updated.get(0).getUsername());
+        assertEquals("stored-pass", dao.updated.get(0).getPassword());
+
+        // echoed back unchanged: with encryption off the stored plain username is kept as well
+        DataSourceSaveRequest echo = saveRequest(ProductTypeEnum.MYSQL,
+                "jdbc:mysql://fakehost:3306/db33");
+        echo.setId(33L);
+        echo.setName("ds-33");
+        echo.setUsername("renamed-user");
+        echo.setPassword(ParamMaskUtils.MASK);
+        service.updateDataSource(echo);
+        assertEquals("renamed-user", dao.updated.get(1).getUsername());
+    }
+
+    private static String decryptedUsername(DataSourceEntity entity) {
+        DataSourceEntity probe = new DataSourceEntity();
+        probe.setUsername(entity.getUsername());
+        DataSourceUtils.decrypt(probe);
+        return probe.getUsername();
+    }
+
+    // ---------------------------------------------------------------------
+    // getTableColumns: the table name is a JDBC metadata pattern
+    // ---------------------------------------------------------------------
+
+    @Test
+    public void getTableColumnsEscapesTheExactTableNameForTheMetadataPattern() {
+        dao.rows.add(mysqlRow(66));
+        setFake("dp.fake.escape", "\\");
+        setFake("dp.fake.columns", "ID|INT|primary key");
+
+        List<MetadataColumnResponse> columns = service.getTableColumns(66L, "mydb", "t_order");
+
+        assertEquals(1, columns.size());
+        // _ is a single-character wildcard for DatabaseMetaData.getColumns: unescaped, t_order
+        // also matched txorder and returned its columns
+        assertEquals("t\\_order", System.getProperty("dp.fake.saw.columns.table"));
+    }
+
+    @Test
+    public void getTableColumnsPassesTheNameThroughWhenTheDriverHasNoEscapeString() {
+        dao.rows.add(mysqlRow(67));
+        setFake("dp.fake.columns", "ID|INT|");
+
+        service.getTableColumns(67L, "mydb", "t_order");
+
+        assertEquals("nothing can be escaped without a driver escape string",
+                "t_order", System.getProperty("dp.fake.saw.columns.table"));
+    }
+
+    @Test
+    public void escapedTablePatternSelectsOnlyTheNamedTableOnARealDriver() throws Exception {
+        try (Connection connection = DriverManager.getConnection(
+                "jdbc:h2:mem:tablePattern;DB_CLOSE_DELAY=-1", "sa", "")) {
+            try (Statement statement = connection.createStatement()) {
+                // quoted on purpose: lower-case names exactly as MySQL would list them
+                statement.execute("CREATE TABLE \"t_order\"(id INT, order_no VARCHAR(20))");
+                statement.execute("CREATE TABLE \"txorder\"(id INT, order_no VARCHAR(20), extra INT)");
+            }
+            DatabaseMetaData metaData = connection.getMetaData();
+            String picked = "t_order";
+            assertEquals("\\", metaData.getSearchStringEscape());
+            assertEquals("t\\_order", DataSourceService.escapeTablePattern(metaData, picked));
+
+            assertEquals("unescaped: both tables answer, 2 + 3 columns",
+                    5, columnCount(connection, metaData, picked));
+            assertEquals("escaped: only the table the user picked",
+                    2, columnCount(connection, metaData,
+                            DataSourceService.escapeTablePattern(metaData, picked)));
+        }
+    }
+
+    private static int columnCount(Connection connection, DatabaseMetaData metaData,
+                                   String tablePattern) throws SQLException {
+        int count = 0;
+        try (ResultSet rs = metaData.getColumns(connection.getCatalog(), connection.getSchema(),
+                tablePattern, null)) {
+            while (rs.next()) {
+                count++;
+            }
+        }
+        return count;
+    }
     // ---------------------------------------------------------------------
     // getTypes / list / detail
     // ---------------------------------------------------------------------
@@ -1178,6 +1358,20 @@ public class DataSourceServiceTest {
         assertEquals("T9", System.getProperty("dp.fake.saw.columns.table"));
     }
 
+    /**
+     * The service wraps what the probe throws. {@code catch (RuntimeException expected) {}} accepted any
+     * failure — also one from a totally different place — so the wrapping is asserted by its cause: the
+     * NullPointerException of iterating the null result set the driver answered.
+     */
+    private static void assertWrapsNullPointerException(String which, RuntimeException wrapped) {
+        for (Throwable cause = wrapped; null != cause; cause = cause.getCause()) {
+            if (cause instanceof NullPointerException) {
+                return;
+            }
+        }
+        fail("expected the " + which + " NullPointerException in the cause chain, got " + wrapped);
+    }
+
     @Test
     public void nullMetadataResultsSurfaceAsRuntimeExceptions() {
         // drivers that answer null from getSchemas(): the layer probe must fail loudly,
@@ -1189,7 +1383,7 @@ public class DataSourceServiceTest {
             service.getSchemaTables(64L, "mydb");
             fail("a null schema result set must fail the probe");
         } catch (RuntimeException expected) {
-            // expected: the NPE out of the probe is wrapped by the service
+            assertWrapsNullPointerException("schema probe", expected);
         }
 
         // drivers that answer null from getCatalogs(): same story on the catalog probe
@@ -1199,7 +1393,7 @@ public class DataSourceServiceTest {
             service.getSchemaTables(65L, "mydb");
             fail("a null catalog result set must fail the probe");
         } catch (RuntimeException expected) {
-            // expected
+            assertWrapsNullPointerException("catalog probe", expected);
         }
     }
 }

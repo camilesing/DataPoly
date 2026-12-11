@@ -3,23 +3,36 @@ package com.cs.core.executor;
 
 import com.cs.common.enums.OnOffEnum;
 import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.NameValueBaseResponse;
 import com.cs.core.dto.TestAlarmConfigRequest;
 import com.cs.core.dto.UpdateAlarmConfigRequest;
 import com.cs.persistence.dao.UnifyAlarmDao;
+import com.cs.manager.EnglishMessages;
 import com.cs.persistence.entity.UnifyAlarmEntity;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 
 import static org.junit.Assert.*;
 
@@ -66,7 +79,22 @@ public class UnifyAlarmOpsServiceTest {
             this.url = url;
             this.method = method;
             this.entity = requestEntity;
+            // The contract of RestTemplate with its default error handler: a 4xx/5xx answer is never handed
+            // back as a ResponseEntity, it is thrown before the call returns
+            HttpStatusCode status = answer.getStatusCode();
+            if (status.is5xxServerError()) {
+                throw HttpServerErrorException.create(status, status.toString(), answer.getHeaders(),
+                        bodyBytes(), StandardCharsets.UTF_8);
+            }
+            if (status.is4xxClientError()) {
+                throw HttpClientErrorException.create(status, status.toString(), answer.getHeaders(),
+                        bodyBytes(), StandardCharsets.UTF_8);
+            }
             return (ResponseEntity<T>) answer;
+        }
+
+        private byte[] bodyBytes() {
+            return null == answer.getBody() ? new byte[0] : answer.getBody().getBytes(StandardCharsets.UTF_8);
         }
     }
 
@@ -153,7 +181,7 @@ public class UnifyAlarmOpsServiceTest {
             service.updateUnifyAlarmConfig(request);
             fail("loopback endpoint must be rejected");
         } catch (CommonException expected) {
-            // ERROR_INVALID_ARGUMENT per the SSRF guard
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, expected.getCode());
         }
         assertEquals(0, dao.updateCount);
     }
@@ -185,21 +213,96 @@ public class UnifyAlarmOpsServiceTest {
         assertEquals("*/*", restTemplate.entity.getHeaders().getFirst("Accept"));
     }
 
-    @Test
-    public void testUnifyAlarmConfigToleratesNon2xxAnswer() {
-        restTemplate.answer = ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("err");
+    private static TestAlarmConfigRequest alarmRequest() {
         TestAlarmConfigRequest request = new TestAlarmConfigRequest();
         request.setEndpoint("http://alarm.example.test/hook");
         request.setContentType("application/json");
-        request.setInputTemplate("${name}");
-        NameValueBaseResponse pair = new NameValueBaseResponse();
-        pair.setKey("name");
-        pair.setValue("n");
-        request.setDataModel(new java.util.ArrayList<>(Collections.singletonList(pair)));
+        request.setInputTemplate("static");
+        request.setDataModel(new java.util.ArrayList<>());
+        return request;
+    }
 
-        // only logged, never thrown
+    /** What the test endpoint raises; null when it reported a working webhook. */
+    private CommonException testOutcome(TestAlarmConfigRequest request) {
+        try {
+            service.testUnifyAlarmConfig(request);
+            return null;
+        } catch (CommonException e) {
+            return e;
+        }
+    }
+
+    /**
+     * The fake follows RestTemplate's real contract and throws for a 4xx/5xx answer, so the service never sees
+     * the failed webhook as a ResponseEntity: the status it threw is what the operator must be told.
+     */
+    @Test
+    public void testUnifyAlarmConfigNamesTheStatusOfAFailedWebhook() {
+        restTemplate.answer = ResponseEntity.status(HttpStatus.BAD_GATEWAY).body("upstream down");
+        CommonException failure = EnglishMessages.in(() -> testOutcome(alarmRequest()));
+        assertNotNull("a 502 webhook must not read as a working one", failure);
+        assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, failure.getCode());
+        assertEquals("Alarm webhook answered HTTP 502", failure.getMessage());
+        assertNotNull("the verdict comes after the request was sent", restTemplate.url);
+
+        restTemplate.answer = ResponseEntity.status(HttpStatus.NOT_FOUND).body("gone");
+        failure = EnglishMessages.in(() -> testOutcome(alarmRequest()));
+        assertNotNull("a 404 webhook must not read as a working one", failure);
+        assertEquals("Alarm webhook answered HTTP 404", failure.getMessage());
+
+        // outside a container I18nUtils falls back to the key itself: that is what CommonException carries
+        restTemplate.answer = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body("down");
+        assertEquals("alarm.test.failed", testOutcome(alarmRequest()).getMessage());
+    }
+
+    /** A 3xx that is not followed comes back as a plain ResponseEntity: not a 2xx, so still a failure. */
+    @Test
+    public void testUnifyAlarmConfigNamesARedirectThatWasNotFollowed() {
+        restTemplate.answer = ResponseEntity.status(HttpStatus.MOVED_PERMANENTLY)
+                .location(java.net.URI.create("http://alarm.example.test/elsewhere")).body((String) null);
+
+        CommonException failure = EnglishMessages.in(() -> testOutcome(alarmRequest()));
+
+        assertNotNull("a redirect is not a working webhook", failure);
+        assertEquals("Alarm webhook answered HTTP 301", failure.getMessage());
+    }
+
+    @Test
+    public void testUnifyAlarmConfigAcceptsANoContentAnswer() {
+        // 204 is a 2xx like 200: only the exact-200 check used to question it, no body is required
+        restTemplate.answer = ResponseEntity.noContent().build();
+        TestAlarmConfigRequest request = new TestAlarmConfigRequest();
+        request.setEndpoint("http://alarm.example.test/hook");
+        request.setContentType("application/json");
+        request.setInputTemplate("static");
+        request.setDataModel(new java.util.ArrayList<>());
+
         service.testUnifyAlarmConfig(request);
+
         assertNotNull(restTemplate.url);
+    }
+
+    @Test
+    public void testUnifyAlarmConfigToleratesNullValuesAndEntriesInTheDataModel() {
+        TestAlarmConfigRequest request = new TestAlarmConfigRequest();
+        request.setEndpoint("http://alarm.example.test/hook");
+        request.setContentType("text/plain");
+        request.setInputTemplate("k=${k} name=[${name}]");
+        NameValueBaseResponse withNullValue = new NameValueBaseResponse();
+        withNullValue.setKey("name");
+        NameValueBaseResponse plain = new NameValueBaseResponse();
+        plain.setKey("k");
+        plain.setValue("v");
+        List<NameValueBaseResponse> model = new java.util.ArrayList<>();
+        model.add(null);
+        model.add(withNullValue);
+        model.add(plain);
+        request.setDataModel(model);
+
+        service.testUnifyAlarmConfig(request);
+
+        // a placeholder without a value is simply left unresolved, as the trigger path treats it too
+        assertEquals("k=v name=[${name}]", restTemplate.entity.getBody());
     }
 
     @Test
@@ -226,17 +329,45 @@ public class UnifyAlarmOpsServiceTest {
 
     @Test
     public void debugLoggingRendersTheAlarmBody() {
-        ch.qos.logback.classic.Logger logger =
-                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(UnifyAlarmOpsService.class);
-        ch.qos.logback.classic.Level original = logger.getLevel();
-        logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "body-${name}");
+
+        List<ILoggingEvent> debugs = captureLog(Level.DEBUG,
+                () -> service.triggerAlarm(Collections.singletonMap("name", "x")));
+
+        assertEquals("the request was sent", "https://hooks.example.com/a", restTemplate.url);
+        assertEquals("body-x", restTemplate.entity.getBody());
+        // the debug line carries the body after substitution, exactly as it went out
+        assertEquals("one debug line for the rendered body", 1, debugs.size());
+        assertTrue(debugs.get(0).getFormattedMessage(), debugs.get(0).getFormattedMessage()
+                .startsWith("Send alarm message body:"));
+        assertTrue(debugs.get(0).getFormattedMessage(), debugs.get(0).getFormattedMessage().endsWith("body-x"));
+    }
+
+    /**
+     * What the service's logger prints at {@code level} while {@code block} runs. The level is
+     * only lent for the block and the appender always comes off again.
+     */
+    private static List<ILoggingEvent> captureLog(Level level, Runnable block) {
+        Logger logger = (Logger) LoggerFactory.getLogger(UnifyAlarmOpsService.class);
+        Level original = logger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(level);
         try {
-            dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "body-${name}");
-            service.triggerAlarm(Collections.singletonMap("name", "x"));
-            assertNotNull(restTemplate.url);
+            block.run();
         } finally {
             logger.setLevel(original);
+            logger.detachAppender(appender);
+            appender.stop();
         }
+        List<ILoggingEvent> events = new ArrayList<>();
+        for (ILoggingEvent event : appender.list) {
+            if (level.equals(event.getLevel())) {
+                events.add(event);
+            }
+        }
+        return events;
     }
 
     @Test
@@ -266,6 +397,7 @@ public class UnifyAlarmOpsServiceTest {
             service.testUnifyAlarmConfig(request);
             fail("non-http scheme must be rejected");
         } catch (CommonException expected) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, expected.getCode());
         }
         assertNull("no request must hit the wire", restTemplate.url);
     }
@@ -282,6 +414,7 @@ public class UnifyAlarmOpsServiceTest {
             service.testUnifyAlarmConfig(request);
             fail("null endpoint must be rejected");
         } catch (CommonException expected) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, expected.getCode());
         }
         assertNull(restTemplate.url);
     }
@@ -289,6 +422,16 @@ public class UnifyAlarmOpsServiceTest {
     // ------------------------------------------------------------------
     // trigger path
     // ------------------------------------------------------------------
+
+    @Test
+    public void triggerAlarmWithoutConfigRowIsSkipped() {
+        // the unified alarm was never configured: there is no row to read the switch from
+        dao.config = null;
+
+        service.triggerAlarm(Collections.singletonMap("name", "x"));
+
+        assertNull("nothing can be sent without a configured webhook", restTemplate.url);
+    }
 
     @Test
     public void triggerAlarmSkipsSendWhenDisabled() {
@@ -335,9 +478,54 @@ public class UnifyAlarmOpsServiceTest {
     public void triggerAlarmSwallowsGuardRejection() {
         dao.config = config(OnOffEnum.ON, "http://192.168.1.5/hook", "${name}");
 
-        service.triggerAlarm(Collections.singletonMap("name", "x"));
+        List<ILoggingEvent> errors = captureLog(Level.ERROR,
+                () -> service.triggerAlarm(Collections.singletonMap("name", "x")));
 
         // guard rejects the private endpoint before any wire traffic; nothing propagates
+        assertNull("no request must hit the wire", restTemplate.url);
+        // and it is the guard that said no — logged like every swallowed delivery failure —
+        // not a delivery skipped without a trace
+        assertEquals("one error line for the rejected delivery", 1, errors.size());
+        assertTrue(errors.get(0).getFormattedMessage(), errors.get(0).getFormattedMessage()
+                .startsWith("Send alarm message failed,"));
+        assertEquals(CommonException.class.getName(), errors.get(0).getThrowableProxy().getClassName());
+        assertTrue(String.valueOf(errors.get(0).getThrowableProxy().getMessage()),
+                errors.get(0).getThrowableProxy().getMessage().contains("alarm endpoint host is not allowed"));
+    }
+
+    /** The delivery path never breaks the API call: a thrown 5xx is swallowed, and logged with its stack trace. */
+    @Test
+    public void triggerAlarmSwallowsAWebhookServerErrorAndLogsIt() {
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "${name}");
+        restTemplate.answer = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body("down");
+
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(UnifyAlarmOpsService.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            service.triggerAlarm(Collections.singletonMap("name", "x"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+
+        assertEquals("the request was sent", "https://hooks.example.com/a", restTemplate.url);
+        List<ch.qos.logback.classic.spi.ILoggingEvent> errors = new java.util.ArrayList<>();
+        for (ch.qos.logback.classic.spi.ILoggingEvent event : appender.list) {
+            if (ch.qos.logback.classic.Level.ERROR.equals(event.getLevel())) {
+                errors.add(event);
+            }
+        }
+        assertEquals("one error line for the failed delivery", 1, errors.size());
+        assertTrue(errors.get(0).getFormattedMessage(),
+                errors.get(0).getFormattedMessage().contains("Send alarm message failed"));
+        assertNotNull("the stack trace is logged", errors.get(0).getThrowableProxy());
+        // create(...) answers a per-status subclass such as HttpServerErrorException$ServiceUnavailable
+        assertTrue(String.valueOf(errors.get(0).getThrowableProxy().getClassName()),
+                errors.get(0).getThrowableProxy().getClassName().startsWith(HttpServerErrorException.class.getName()));
     }
 
     @Test

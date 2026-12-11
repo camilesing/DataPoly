@@ -45,4 +45,17 @@ describe('authStorage（登录态存 localStorage，跨关标签页/关浏览器
     expect(localStorage.getItem('locale')).toBe('en-US')
     expect(sessionStorage.getItem('activePath')).toBe('/dashboard')
   })
+
+  it('setAuth 向本标签页通告这次写入（浏览器自己的 storage 事件只发给其它标签页）', () => {
+    // 靠它，登录后才取到的版本号才能到达已经挂载的页头（components/userDropdown）
+    const seen = []
+    const listener = event => seen.push([event.type, event.key, event.newValue])
+    window.addEventListener('storage', listener)
+    try {
+      setAuth('version', '1.11.0')
+    } finally {
+      window.removeEventListener('storage', listener)
+    }
+    expect(seen).toEqual([['storage', 'version', '1.11.0']])
+  })
 })

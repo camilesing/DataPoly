@@ -3,9 +3,15 @@
 package com.cs.core.gateway;
 
 import com.cs.common.enums.*;
+import com.cs.core.datatask.DataTaskTestSupport;
+import com.cs.core.dto.UpdateFirewallRulesRequest;
+import com.cs.persistence.dao.FirewallRulesDao;
 import com.cs.persistence.entity.FirewallRulesEntity;
+import com.cs.persistence.mapper.FirewallRulesMapper;
 import org.junit.Test;
 
+import java.lang.reflect.Proxy;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 /**
@@ -60,6 +66,51 @@ public class FirewallFilterServiceTest {
         assertSame(entity, service.getFirewallRules());
     }
 
+    @Test
+    public void savingRecreatesAMissingRuleRowAndReloadsTheSnapshot() {
+        // The one-row table behind the mapper: it starts empty, as when the seeded row was deleted
+        AtomicReference<FirewallRulesEntity> row = new AtomicReference<>();
+        FirewallRulesMapper mapper = (FirewallRulesMapper) Proxy.newProxyInstance(
+                FirewallFilterServiceTest.class.getClassLoader(), new Class<?>[]{FirewallRulesMapper.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "selectById":
+                            return row.get();
+                        case "updateById":
+                            if (null == row.get()) {
+                                return 0;
+                            }
+                            row.set((FirewallRulesEntity) args[0]);
+                            return 1;
+                        case "insert":
+                            row.set((FirewallRulesEntity) args[0]);
+                            return 1;
+                        default:
+                            return null;
+                    }
+                });
+        FirewallRulesDao dao = new FirewallRulesDao();
+        DataTaskTestSupport.setField(dao, "firewallRulesMapper", mapper);
+        FirewallFilterService service = new FirewallFilterService();
+        DataTaskTestSupport.setField(service, "firewallRulesDao", dao);
+
+        service.init();
+        assertNull("the seeded rule row is gone", service.getFirewallRules());
+        assertFalse("no row = deny all, fail-closed", service.canAccess("1.2.3.4"));
+
+        UpdateFirewallRulesRequest request = new UpdateFirewallRulesRequest();
+        request.setStatus(OnOffEnum.ON);
+        request.setMode(WhiteBlackEnum.WHITE);
+        request.setAddresses("1.2.3.4\n 5.6.7.8 ");
+        service.updateFirewallRules(request);
+
+        assertEquals("the gateway only ever reads id=1", Long.valueOf(1L), row.get().getId());
+        assertNotNull("the page reads the recreated row back", service.getFirewallRules());
+        assertEquals(WhiteBlackEnum.WHITE, service.getFirewallRules().getMode());
+        assertTrue(service.canAccess("1.2.3.4"));
+        assertTrue(service.canAccess("5.6.7.8"));
+        assertFalse(service.canAccess("9.9.9.9"));
+    }
     @Test
     public void unloadedLazyLoadSucceedsOnFirstAttempt() {
         FirewallRulesEntity entity = rules(OnOffEnum.ON, WhiteBlackEnum.BLACK, "1.2.3.4");

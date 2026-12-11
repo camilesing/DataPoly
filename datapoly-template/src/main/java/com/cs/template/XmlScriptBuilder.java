@@ -231,7 +231,14 @@ public class XmlScriptBuilder extends BaseBuilder {
             for (Map.Entry<String, Boolean> entry : objectItems.entrySet()) {
                 String param = entry.getKey();
                 if (null != param && param.length() > 0) {
-                    String name = itemLiteral.matcher(param).replaceFirst(Matcher.quoteReplacement(collection));
+                    // Only the item itself and what hangs off it ('id', 'id.name', 'id[0]') is attributed to the
+                    // collection. A parameter that merely starts with the item name ('idType.name' for item 'id')
+                    // is another parameter and keeps its name, as every other parameter in the body does.
+                    boolean itemReference = param.equals(item)
+                            || param.startsWith(item + ".") || param.startsWith(item + "[");
+                    String name = itemReference
+                            ? itemLiteral.matcher(param).replaceFirst(Matcher.quoteReplacement(collection))
+                            : param;
                     if (!collection.equals(name)) {
                         inputParams.put(name, false);
                     }
@@ -254,6 +261,10 @@ public class XmlScriptBuilder extends BaseBuilder {
         public void handleNode(XNode nodeToHandle, List<SqlNode> targetContents, Map<String, Boolean> inputParams) {
             MixedSqlNode mixedSqlNode = parseDynamicTags(nodeToHandle, inputParams);
             String test = nodeToHandle.getStringAttribute("test");
+            if (null == test || test.trim().isEmpty()) {
+                // MyBatis needs it; without it the template only failed later, as an opaque expression error
+                throw new BuilderException("<if>/<when> needs the test attribute");
+            }
             TemplateExpressions.check("test", test);
             IfSqlNode ifSqlNode = new IfSqlNode(mixedSqlNode, test);
             targetContents.add(ifSqlNode);

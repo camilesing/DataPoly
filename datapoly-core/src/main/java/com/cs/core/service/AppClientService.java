@@ -50,6 +50,12 @@ public class AppClientService {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                     "client.auth.type.unknown", authType);
         }
+        if (null == request.getExpireTime() || ExpireTimeEnum.EXPIRE_UNKNOWN == request.getExpireTime()) {
+            // EXPIRE_UNKNOWN is the sentinel ExpireTimeEnum.from() answers for an expiry it cannot map
+            // (value Long.MAX_VALUE). Taken as a time value it overflowed into a negative expireAt, so the
+            // client was expired the moment it was created
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "client.expire.time.invalid");
+        }
         // A one-shot client is single-use because /token/generate issues exactly one token and the first request
         // consumes it; another algorithm has no such token, so the client would never be limited
         if (DurationTimeEnum.ONLY_ONCE.equals(request.getExpireTime().getDuration())

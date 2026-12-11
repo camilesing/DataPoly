@@ -136,6 +136,8 @@ public class DbVarModule implements VarModuleInterface {
             throws SQLException {
         int page = PageSizeUtils.getPageFromParams(params);
         int size = PageSizeUtils.getSizeFromParams(params);
+        // db.page() does not go through SqlJdbcUtils, so the guard on the dialects' (page - 1) * size runs here
+        PageSizeUtils.checkPageOffset(page, size);
         XmlSqlTemplate template = new XmlSqlTemplate(sqlOrXml);
         SqlMeta sqlMeta = processTemplate(template);
         List<Object> parameters = sqlMeta.getParameter();

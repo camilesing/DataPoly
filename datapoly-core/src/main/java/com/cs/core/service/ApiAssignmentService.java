@@ -18,6 +18,7 @@ import com.cs.core.exec.engine.ApiExecutorEngineFactory;
 import com.cs.core.exec.engine.impl.ScriptExecutorService;
 import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.extension.*;
+import com.cs.core.serdes.DateTimeSerDesFactory;
 import com.cs.core.util.*;
 import com.cs.persistence.dao.*;
 import com.cs.persistence.entity.*;
@@ -29,6 +30,7 @@ import com.google.common.base.Charsets;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -39,6 +41,8 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.lang.reflect.Method;
+import java.text.SimpleDateFormat;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
@@ -127,6 +131,8 @@ public class ApiAssignmentService {
     }
 
     public void debugExecute(ApiDebugExecuteRequest request, HttpServletResponse response) throws IOException {
+        // Before anything is executed: a format that cannot be serialized must not run the SQL first
+        validateFormatMap(request.getFormatMap());
         DataSourceEntity dataSourceEntity = dataSourceDao.getById(request.getDataSourceId());
         if (null == dataSourceEntity) {
             String message = "datasource[id=" + request.getDataSourceId() + " not exist!";
@@ -313,7 +319,11 @@ public class ApiAssignmentService {
             respMap.put("types", types);
             entity = ResultEntity.success(respMap);
             success = true;
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Throwable, not Exception: the script engine rethrows an Error (a StackOverflowError of a runaway
+            // recursion) as is. Catching it keeps every failed debug run in one shape — the failed answer below,
+            // and the post-debug hook told about it — where the Error used to escape the method, skip the hook
+            // and leave the editor without a ResultEntity
             log.warn("Failed to debug for error:{}", e.getMessage(), e);
             errorMessage = ExceptionUtil.getMessage(e);
             entity = ResultEntity.failed(errorMessage);
@@ -331,12 +341,7 @@ public class ApiAssignmentService {
                 .elapsedMs(System.currentTimeMillis() - startedAt)
                 .build());
 
-        Map<DataTypeFormatEnum, String> formatMap = request.getFormatMap().stream()
-                .collect(
-                        Collectors.toMap(
-                                DataTypeFormatMapValue::getKey,
-                                DataTypeFormatMapValue::getValue,
-                                (a, b) -> a));
+        Map<DataTypeFormatEnum, String> formatMap = toFormatMap(request.getFormatMap());
         // Serialize before touching the writer: if a value cannot be serialized, the exception handler
         // still gets a clean response. Calling response.getWriter() first made the handler's
         // getOutputStream() fail ("getWriter() has already been called") and hid the real error.
@@ -385,6 +390,7 @@ public class ApiAssignmentService {
         if (CollectionUtils.isEmpty(request.getContextList())) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.context.list.required");
         }
+        validateFormatMap(request.getFormatMap());
         if (ExecuteEngineEnum.GRAPHQL == request.getEngine()) {
             validateGraphqlAssignment(request);
         }
@@ -432,8 +438,7 @@ public class ApiAssignmentService {
         assignmentEntity.setOutputs(request.getOutputs());
         assignmentEntity.setEngine(request.getEngine());
         assignmentEntity.setContextList(contextList);
-        assignmentEntity.setResponseFormat(request.getFormatMap().stream()
-                .collect(Collectors.toMap(DataTypeFormatMapValue::getKey, DataTypeFormatMapValue::getValue, (a, b) -> a)));
+        assignmentEntity.setResponseFormat(toFormatMap(request.getFormatMap()));
         assignmentEntity.setNamingStrategy(request.getNamingStrategy());
         assignmentEntity.setFlowStatus(Optional.ofNullable(request.getFlowStatus()).orElse(false));
         assignmentEntity.setFlowGrade(request.getFlowGrade());
@@ -517,6 +522,7 @@ public class ApiAssignmentService {
         if (ExecuteEngineEnum.GRAPHQL == request.getEngine()) {
             validateGraphqlAssignment(request);
         }
+        validateFormatMap(request.getFormatMap());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
         assignmentEntity.setId(request.getId());
@@ -534,8 +540,7 @@ public class ApiAssignmentService {
         assignmentEntity.setOutputs(request.getOutputs());
         assignmentEntity.setEngine(request.getEngine());
         assignmentEntity.setContextList(contextList);
-        assignmentEntity.setResponseFormat(request.getFormatMap().stream()
-                .collect(Collectors.toMap(DataTypeFormatMapValue::getKey, DataTypeFormatMapValue::getValue, (a, b) -> a)));
+        assignmentEntity.setResponseFormat(toFormatMap(request.getFormatMap()));
         assignmentEntity.setNamingStrategy(request.getNamingStrategy());
         assignmentEntity.setFlowStatus(Optional.ofNullable(request.getFlowStatus()).orElse(false));
         assignmentEntity.setFlowGrade(request.getFlowGrade());
@@ -825,6 +830,10 @@ public class ApiAssignmentService {
 
     public VersionDetailResponse showVersion(Long commitId) {
         VersionCommitEntity commitEntity = versionCommitDao.getByCommitId(commitId);
+        if (null == commitEntity) {
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                    "api.version.commit.not.found", commitId);
+        }
         VersionDetailResponse response = new VersionDetailResponse();
         BeanUtil.copyProperties(buildVersionCommitResponse(commitEntity, 0L), response);
         String content = commitEntity.getContent();
@@ -839,6 +848,88 @@ public class ApiAssignmentService {
         ApiAssignmentEntity assignmentEntity = JsonUtils.toBeanObject(commitEntity.getContent(), ApiAssignmentEntity.class);
         assignmentEntity.setId(bizId);
         apiAssignmentDao.update(assignmentEntity);
+    }
+
+    /**
+     * The submitted format list as the map the entity carries. A missing list means "no format
+     * configured": it used to be dereferenced straight away, an NPE on save and — on the debug path —
+     * an NPE after the SQL had already run. An entry whose key is set but whose value is null is kept
+     * as the empty string: every serializer reads a blank as "no format" and falls back to its default,
+     * the same as an input the editor panel left empty, whereas the collecting map refused the null value
+     * itself — an NPE, i.e. a 500, on save.
+     */
+    private static Map<DataTypeFormatEnum, String> toFormatMap(List<DataTypeFormatMapValue> formatMap) {
+        if (CollectionUtils.isEmpty(formatMap)) {
+            return new HashMap<>();
+        }
+        return formatMap.stream()
+                .filter(v -> null != v.getKey())
+                .collect(Collectors.toMap(DataTypeFormatMapValue::getKey,
+                        v -> null == v.getValue() ? "" : v.getValue(), (a, b) -> a));
+    }
+
+    /** The scale NumberValueSerializer falls back to when the configured value does not parse, blank included. */
+    private static final int DECIMAL_SCALE_DEFAULT = 6;
+
+    /**
+     * Largest scale magnitude accepted for BIG_DECIMAL. {@code BigDecimal.setScale} materializes a number
+     * that carries exactly that many digits (a positive scale) or a power of ten of that size (a negative one)
+     * on every response the API writes: a scale of a hundred million ran for 19 seconds and then died with an
+     * OutOfMemoryError in a 96 MB heap, and the int extremes fail on the spot with an ArithmeticException.
+     * 1000 digits is far beyond any display need and harmless at run time.
+     */
+    static final int MAX_ABS_DECIMAL_SCALE = 1000;
+
+    /**
+     * Rejects formats that cannot work at run time. The serializers compile a pattern only while a
+     * response is being written, so an illegal date/time pattern was saved happily and then failed
+     * every single call of the API. The trial below mirrors the run-time construction exactly (see
+     * {@code DateTimeSerDesFactory} and the serializers it creates — a new serializer needs its case
+     * here): none of them compiles anything in its constructor, the java.sql flavors compile a
+     * {@code SimpleDateFormat} in {@code serialize()} and the java.time flavors call
+     * {@code DateTimeFormatter.ofPattern} there, so exactly those calls are repeated here, with the
+     * same blank-to-default fallback. Nothing stricter: no format that works today is refused. The one
+     * addition is the magnitude bound on the BIG_DECIMAL scale ({@link #MAX_ABS_DECIMAL_SCALE}), which
+     * is not a format that works but one that hangs.
+     */
+    static void validateFormatMap(List<DataTypeFormatMapValue> formatMap) {
+        if (null == formatMap) {
+            return;
+        }
+        for (DataTypeFormatMapValue item : formatMap) {
+            if (null == item || null == item.getKey()) {
+                continue;
+            }
+            DataTypeFormatEnum key = item.getKey();
+            String value = item.getValue();
+            try {
+                String pattern = StringUtils.defaultIfBlank(value, key.getDefaultPattern());
+                switch (key) {
+                    case DATE, TIME, TIMESTAMP:
+                        new SimpleDateFormat(pattern);
+                        break;
+                    case LOCAL_DATE, LOCAL_DATE_TIME, INSTANT:
+                        DateTimeFormatter.ofPattern(pattern);
+                        break;
+                    case BIG_DECIMAL:
+                        // NumberValueSerializer hands NumberUtils.toInt(value, 6) to BigDecimal.setScale: text
+                        // that does not parse is the default scale and a negative scale is legal there (it
+                        // rounds away digits), so neither is refused — only a scale that would run away
+                        int scale = NumberUtils.toInt(value, DECIMAL_SCALE_DEFAULT);
+                        if (Math.abs((long) scale) > MAX_ABS_DECIMAL_SCALE) {
+                            throw new NumberFormatException("scale out of range: " + scale);
+                        }
+                        break;
+                    default:
+                        // USE_SYSTEM_RESPONSE_FORMAT is a switch, not a pattern: "false" means data only
+                        // and anything else means the system envelope, so no value of it can fail at run time
+                        break;
+                }
+            } catch (RuntimeException e) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                        "api.response.format.invalid", key, value);
+            }
+        }
     }
 
     /**

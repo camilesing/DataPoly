@@ -2,11 +2,15 @@
 package com.cs.manager.controller;
 
 import com.cs.common.dto.ResultEntity;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.SystemUserDetailResponse;
 import com.cs.core.service.SystemUserService;
+import com.cs.manager.config.LoginGuard;
 import com.cs.manager.service.PermissionService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.security.authorization.AuthorizationDeniedException;
@@ -17,28 +21,38 @@ import static org.junit.Assert.*;
 
 /**
  * The user-detail endpoints carry no matrix cell on purpose — they are self-service: an account's
- * profile (name, mail, address) goes to its owner or to an ADMIN, and to nobody else.
+ * profile (name, mail, address) goes to its owner or to an ADMIN, and to nobody else. The
+ * self-service password change goes through the login guard (rate limit + lockout).
  */
 public class SystemUserControllerTest {
 
+    private static final String REMOTE_ADDR = "10.0.0.9";
+
     private StubUserService service;
     private StubPermissionService permissionService;
+    private RecordingGuard guard;
     private SystemUserController controller;
 
     @Before
     public void setUp() {
         service = new StubUserService();
         permissionService = new StubPermissionService();
+        guard = new RecordingGuard();
         controller = new SystemUserController();
         DataTaskTestSupport.setField(controller, "systemUserService", service);
         DataTaskTestSupport.setField(controller, "permissionService", permissionService);
+        DataTaskTestSupport.setField(controller, "loginGuard", guard);
     }
 
+    /** A request of {@code username}, as the token filter leaves it behind; remote address 10.0.0.9. */
     private static HttpServletRequest caller(String username) {
         return (HttpServletRequest) Proxy.newProxyInstance(SystemUserControllerTest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
                     if ("getAttribute".equals(m.getName())) {
                         return username;
+                    }
+                    if ("getRemoteAddr".equals(m.getName())) {
+                        return REMOTE_ADDR;
                     }
                     if ("hashCode".equals(m.getName())) {
                         return System.identityHashCode(p);
@@ -89,8 +103,108 @@ public class SystemUserControllerTest {
         assertEquals(2, permissionService.adminChecks);
     }
 
+    // ------------------------------------------------------------------
+    // change own password: guarded like the login endpoint
+    // ------------------------------------------------------------------
+
+    /**
+     * Regression: the endpoint had no rate limit and no lockout, so whoever held a stolen session
+     * could guess the account's password online — and a success turned into a lasting takeover.
+     */
+    @Test
+    public void aWrongOldPasswordCountsAgainstTheLoginGuard() {
+        service.passwordChangeFailure =
+                new CommonException(ResponseErrorCode.ERROR_USER_PASSWORD_WRONG, "wrong");
+
+        try {
+            controller.changeOwnPassword(caller("alice"), "old", "new-password");
+            fail("the wrong old password must still be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_USER_PASSWORD_WRONG, e.getCode());
+        }
+        Assert.assertEquals(1, guard.failures);
+        Assert.assertEquals(0, guard.successes);
+    }
+
+    @Test
+    public void aRejectedNewPasswordIsNotCountedAsAGuess() {
+        // the length policy refuses the new password: that says nothing about whether the old one was known
+        service.passwordChangeFailure =
+                new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "user.password.length.invalid");
+
+        try {
+            controller.changeOwnPassword(caller("alice"), "old", "short");
+            fail("expected the length policy to refuse");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertEquals(0, guard.failures);
+        Assert.assertEquals(0, guard.successes);
+    }
+
+    @Test
+    public void aSuccessfulChangeClearsTheFailureCount() {
+        controller.changeOwnPassword(caller("alice"), "old", "new-password");
+
+        Assert.assertEquals(1, service.passwordChanges);
+        Assert.assertEquals(1, guard.successes);
+        Assert.assertEquals(0, guard.failures);
+        // the guard is consulted for the caller's own account and address, before anything is checked
+        Assert.assertArrayEquals(new Object[]{"alice", REMOTE_ADDR}, guard.lastKey);
+    }
+
+    @Test
+    public void aLockedOutCallerIsRefusedBeforeThePasswordIsChecked() {
+        guard.refuse = true;
+
+        try {
+            controller.changeOwnPassword(caller("alice"), "old", "new-password");
+            fail("expected the lockout to refuse");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
+        }
+        Assert.assertEquals("the old password must not even be verified while locked out",
+                0, service.passwordChanges);
+    }
+
+    /** The login guard as this endpoint uses it: the key it was asked about, and counts. */
+    private static class RecordingGuard extends LoginGuard {
+        Object[] lastKey;
+        int failures;
+        int successes;
+        boolean refuse;
+
+        @Override
+        public void checkAllowed(String username, String remoteAddr) {
+            lastKey = new Object[]{username, remoteAddr};
+            if (refuse) {
+                throw new CommonException(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, "token.rate.limited");
+            }
+        }
+
+        @Override
+        public void recordFailure(String username, String remoteAddr) {
+            failures++;
+        }
+
+        @Override
+        public void recordSuccess(String username, String remoteAddr) {
+            successes++;
+        }
+    }
+
     private static class StubUserService extends SystemUserService {
         String requestedUsername;
+        int passwordChanges;
+        RuntimeException passwordChangeFailure;
+
+        @Override
+        public void changeOwnPassword(HttpServletRequest request, String oldPassword, String newPassword) {
+            passwordChanges++;
+            if (null != passwordChangeFailure) {
+                throw passwordChangeFailure;
+            }
+        }
 
         @Override
         public SystemUserDetailResponse getUserDetailByUsername(String username) {

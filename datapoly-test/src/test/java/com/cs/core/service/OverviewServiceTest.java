@@ -5,6 +5,8 @@ import com.cs.common.dto.DateCount;
 import com.cs.common.dto.HourCount;
 import com.cs.common.dto.NameCount;
 import com.cs.common.dto.PageResult;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.ApiAccessLogBasicResponse;
 import com.cs.persistence.PersistenceTestSupport;
@@ -22,6 +24,7 @@ import org.junit.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.sql.Timestamp;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -276,6 +279,12 @@ public class OverviewServiceTest {
             assertTrue(sql, sql.contains("api_id"));
             assertTrue(sql.contains("status"));
             assertTrue(sql.contains("create_time"));
+            // bound as timestamps, not as the strings the UI sent: PostgreSQL rejects
+            // "timestamp >= character varying" where MySQL coerced it implicitly
+            Map<String, Object> bound = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) wrapper)
+                    .getParamNameValuePairs();
+            assertTrue(String.valueOf(bound.values()), bound.containsValue(Timestamp.valueOf("2026-11-01 00:00:00")));
+            assertTrue(String.valueOf(bound.values()), bound.containsValue(Timestamp.valueOf("2026-11-16 00:00:00")));
         } finally {
             Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
             field.setAccessible(true);
@@ -305,6 +314,39 @@ public class OverviewServiceTest {
             assertTrue("blank strings must not become create_time predicates", !sql.contains("create_time"));
             assertTrue(sql.contains("api_id"));
         } finally {
+            Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
+            field.setAccessible(true);
+            field.set(null, null);
+        }
+    }
+
+    @Test
+    public void pageByApiIdRejectsAnUnparsableTimeFilterBeforeQuerying() throws Exception {
+        installBeanFactory(new AppClientDao() {
+            @Override
+            public List<AppClientEntity> listAll() {
+                return Collections.emptyList();
+            }
+        });
+        try {
+            accessRecorder.stub("selectList", Collections.<AccessRecordEntity>emptyList());
+            try {
+                service.pageByApiId(2L, 1, 10, null, "2026-11-01", "2026-11-16 00:00:00");
+                fail("a date-only filter is not the yyyy-MM-dd HH:mm:ss the endpoint takes");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+            assertEquals("the query must not run with a malformed time", 0, accessRecorder.count("selectList"));
+
+            try {
+                service.pageByApiId(2L, 1, 10, null, "2026-11-01 00:00:00", "yesterday");
+                fail("a non-timestamp end time must be rejected");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+            assertEquals(0, accessRecorder.count("selectList"));
+        } finally {
+            PageHelper.clearPage();
             Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
             field.setAccessible(true);
             field.set(null, null);

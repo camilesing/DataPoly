@@ -6,12 +6,30 @@ import com.cs.common.dto.ItemParam;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.manager.EnglishMessages;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.*;
 
 public class DataTaskParamBinderTest {
+
+    /**
+     * The binder reports every binding problem as ERROR_INVALID_ARGUMENT, so the code alone cannot tell
+     * which rule fired: a wrong rule, or the wrong parameter path, used to pass the same way. Checked here
+     * through the real English bundle, so the message names both the rule and the offending parameter.
+     */
+    private static void assertRejectedWith(ResponseErrorCode code, String expectedMessage, Runnable binding) {
+        EnglishMessages.run(() -> {
+            try {
+                binding.run();
+                Assert.fail("expected CommonException: " + expectedMessage);
+            } catch (CommonException e) {
+                Assert.assertEquals(code, e.getCode());
+                Assert.assertEquals(expectedMessage, e.getMessage());
+            }
+        });
+    }
 
     private ItemParam simple(String name, ParamTypeEnum type, boolean isArray, boolean required, String defaultValue) {
         ItemParam param = new ItemParam();
@@ -47,14 +65,10 @@ public class DataTaskParamBinderTest {
 
     @Test
     public void missingRequiredThrowsCommonException() {
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("name", ParamTypeEnum.STRING, false, true, null)),
-                    Collections.emptyMap());
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: name", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("name", ParamTypeEnum.STRING, false, true, null)),
+                        Collections.emptyMap()));
     }
 
     @Test
@@ -62,13 +76,9 @@ public class DataTaskParamBinderTest {
         Map<String, Object> body = new HashMap<>();
         body.put("name", "  ");
 
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("name", ParamTypeEnum.STRING, false, true, null)), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: name", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("name", ParamTypeEnum.STRING, false, true, null)), body));
     }
 
     @Test
@@ -236,12 +246,9 @@ public class DataTaskParamBinderTest {
         inner.put("sub", "9");
         body.put("obj", inner);
 
-        try {
-            DataTaskParamBinder.bind(Collections.singletonList(decl), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                "array declaration not supported for object parameter: obj", () ->
+                        DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
 
     // --------------------------------------------------- array edge branches
@@ -256,14 +263,10 @@ public class DataTaskParamBinderTest {
 
     @Test
     public void requiredArrayAbsentReportsMissing() {
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)),
-                    Collections.emptyMap());
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: ids", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)),
+                        Collections.emptyMap()));
     }
 
     @Test
@@ -271,13 +274,9 @@ public class DataTaskParamBinderTest {
         Map<String, Object> body = new HashMap<>();
         body.put("ids", new ArrayList<Object>());
 
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: ids", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)), body));
     }
 
     @Test
@@ -297,8 +296,30 @@ public class DataTaskParamBinderTest {
 
         Map<String, Object> bound = DataTaskParamBinder.bind(
                 Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, "a,b")), body);
-        // the raw wire value has no array shape, so the declared default is coerced instead
-        Assert.assertEquals("a,b", bound.get("names"));
+        // the raw wire value has no array shape, so the declared default applies — as a list,
+        // the same shape a real submission binds (a bare "a,b" String is not iterable in <foreach>)
+        Assert.assertEquals(Arrays.asList("a", "b"), bound.get("names"));
+    }
+
+    @Test
+    public void arrayDefaultAcceptsEveryWireFormAndCoercesElements() {
+        // a pre-serialized JSON array literal
+        Map<String, Object> bound = DataTaskParamBinder.bind(
+                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, "[\"a\",\"b\"]")),
+                Collections.emptyMap());
+        Assert.assertEquals(Arrays.asList("a", "b"), bound.get("names"));
+
+        // a single value
+        bound = DataTaskParamBinder.bind(
+                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, "a")),
+                Collections.emptyMap());
+        Assert.assertEquals(Collections.singletonList("a"), bound.get("names"));
+
+        // elements of a default are converted to the declared type like submitted ones
+        bound = DataTaskParamBinder.bind(
+                Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, false, "1,2")),
+                Collections.emptyMap());
+        Assert.assertEquals(Arrays.asList(1L, 2L), bound.get("ids"));
     }
 
     @Test
@@ -358,13 +379,9 @@ public class DataTaskParamBinderTest {
         Map<String, Object> body = new HashMap<>();
         body.put("ids", Arrays.asList("1", "abc"));
 
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Invalid param value: [ids[1]]", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, true, null)), body));
     }
 
     // --------------------------------------------------- scalar edge branches
@@ -384,13 +401,9 @@ public class DataTaskParamBinderTest {
         Map<String, Object> body = new HashMap<>();
         body.put("offset", "abc");
 
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, true, null)), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Invalid param value: [offset]", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, true, null)), body));
     }
 
     @Test
@@ -405,12 +418,8 @@ public class DataTaskParamBinderTest {
         Map<String, Object> body = new HashMap<>();
         body.put("weird", "value");
 
-        try {
-            DataTaskParamBinder.bind(Collections.singletonList(decl), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INTERNAL_ERROR, "parameter type must is not null", () ->
+                DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
 
     @Test
@@ -435,14 +444,10 @@ public class DataTaskParamBinderTest {
 
     @Test
     public void requiredObjectWithNothingSubmittedReportsMissing() {
-        try {
-            DataTaskParamBinder.bind(
-                    Collections.singletonList(simple("obj", ParamTypeEnum.OBJECT, false, true, null)),
-                    Collections.emptyMap());
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: obj", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("obj", ParamTypeEnum.OBJECT, false, true, null)),
+                        Collections.emptyMap()));
     }
 
     @Test
@@ -458,12 +463,8 @@ public class DataTaskParamBinderTest {
         inner.put("sub", "9");
         body.put("obj", inner);
 
-        try {
-            DataTaskParamBinder.bind(Collections.singletonList(decl), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "object parameter lacks child definitions: obj", () ->
+                DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
 
     @Test
@@ -485,12 +486,9 @@ public class DataTaskParamBinderTest {
         inner.put("other", "x"); // sibling keeps the container non-empty while tags is absent
         body.put("obj", inner);
 
-        try {
-            DataTaskParamBinder.bind(Collections.singletonList(decl), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        // names the child by its full path: the message has to say which parameter of the object is missing
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "missing required parameter: obj.tags", () ->
+                DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
 
     @Test
@@ -582,7 +580,7 @@ public class DataTaskParamBinderTest {
 
         Map<String, Object> bound = DataTaskParamBinder.bind(
                 Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, "a,b")), body);
-        Assert.assertEquals("a,b", bound.get("names"));
+        Assert.assertEquals(Arrays.asList("a", "b"), bound.get("names"));
     }
 
     @Test
@@ -623,12 +621,8 @@ public class DataTaskParamBinderTest {
         inner.put("sub", "9");
         body.put("obj", inner);
 
-        try {
-            DataTaskParamBinder.bind(Collections.singletonList(decl), body);
-            Assert.fail("expected CommonException");
-        } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
-        }
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "object parameter lacks child definitions: obj", () ->
+                DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
 
     @Test

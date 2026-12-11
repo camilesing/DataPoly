@@ -212,9 +212,7 @@ public class DataSourceService {
     }
 
     public void updateDataSource(DataSourceSaveRequest request) {
-        if (Objects.isNull(request.getId()) || Objects.isNull(dataSourceDao.getById(request.getId()))) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, "common.id.not.found", request.getId());
-        }
+        DataSourceEntity current = requireById(request.getId());
 
         DataSourceEntity exist = dataSourceDao.getByName(request.getName());
         if (Objects.nonNull(exist) && !exist.getId().equals(request.getId())) {
@@ -225,13 +223,21 @@ public class DataSourceService {
         BeanUtil.copyProperties(request, dataSourceEntity);
 
         // A masked round-trip means "keep the stored credential": the DB value is already in
-        // encrypted form, so it must bypass the encrypt step to avoid double encryption
+        // encrypted form, so it must bypass the encrypt step to avoid double encryption.
+        // The username has no mask: list/detail hand back the stored (possibly encrypted) value as is,
+        // so a username echoed back unchanged is recognized by equality and kept verbatim — encrypting
+        // the ciphertext a second time left a value the runtime decrypts only one layer of, garbling
+        // the login of the datasource and failing the auth of every API on it
         boolean keepStoredPassword = ParamMaskUtils.MASK.equals(dataSourceEntity.getPassword());
+        boolean keepStoredUsername = null != dataSourceEntity.getUsername()
+                && dataSourceEntity.getUsername().equals(current.getUsername());
         validJdbcUrlFormat(dataSourceEntity);
         DataSourceUtils.encrypt(dataSourceEntity);
         if (keepStoredPassword) {
-            DataSourceEntity current = dataSourceDao.getById(request.getId());
             dataSourceEntity.setPassword(current.getPassword());
+        }
+        if (keepStoredUsername) {
+            dataSourceEntity.setUsername(current.getUsername());
         }
         dataSourceDao.updateById(dataSourceEntity);
         DataSourceUtils.dropHikariDataSource(request.getId());
@@ -377,8 +383,9 @@ public class DataSourceService {
                     ? connection.getCatalog()
                     : getAdapter(productType, connection, schema).getLeft();
             String schemaName = getAdapter(productType, connection, schema).getRight();
-            try (ResultSet rs = connection.getMetaData()
-                    .getColumns(catalogName, schemaName, table, null)) {
+            DatabaseMetaData metaData = connection.getMetaData();
+            try (ResultSet rs = metaData
+                    .getColumns(catalogName, schemaName, escapeTablePattern(metaData, table), null)) {
                 while (rs.next()) {
                     String columnName = rs.getString("COLUMN_NAME");
                     String typeName = rs.getString("TYPE_NAME");
@@ -392,6 +399,29 @@ public class DataSourceService {
             throw new RuntimeException(e);
         }
         return result;
+    }
+
+    /**
+     * JDBC metadata patterns treat {@code _} as a single-character and {@code %} as a multi-character
+     * wildcard, so an exact table name such as {@code t_order} asked for as-is also matched {@code txorder}
+     * and returned its columns too. The table here is the one the user picked from the table list, so
+     * the name is escaped with the driver's own escape string and matched literally; a driver without
+     * an escape string (null/empty) gets the name unchanged.
+     */
+    static String escapeTablePattern(DatabaseMetaData metaData, String table) throws SQLException {
+        String escape = metaData.getSearchStringEscape();
+        if (StringUtils.isEmpty(escape) || StringUtils.isEmpty(table)) {
+            return table;
+        }
+        StringBuilder escaped = new StringBuilder(table.length() + 8);
+        for (int i = 0; i < table.length(); i++) {
+            char ch = table.charAt(i);
+            if (ch == '_' || ch == '%' || escape.indexOf(ch) >= 0) {
+                escaped.append(escape);
+            }
+            escaped.append(ch);
+        }
+        return escaped.toString();
     }
 
     private void validJdbcUrlFormat(DataSourceEntity conn) {

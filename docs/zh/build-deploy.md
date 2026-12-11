@@ -49,8 +49,15 @@ sh ./docker-maven-build.sh debug
 # Debug模式 + docker compose 部署：UI 打进 manager jar，须重建镜像再起容器
 # （docker compose up -d 本身不重建镜像，否则容器继续跑旧 jar）
 sh build-docker/build_and_push_image.sh debug
+# macOS 本地运行须显式叠加覆盖文件（它不会被自动合并），见 build-docker/install/README.md 第五节
 cd build-docker/install && docker compose up -d
 ```
+
+> 迁移提示：Docker 构建以宿主 uid:gid 运行，新建的文件不归 root。Linux 上曾用旧版脚本（容器内 root）
+> 构建过的环境，工作区里的构建产物（各模块 `target/` 等）与 `~/.m2` 中留有 root 属主的文件，首次使用新版
+> 脚本前需先在仓库根目录（即上面 `cd datapoly/` 进入的检出目录，`.` 指它）执行一次
+> `sudo chown -R "$(id -u):$(id -g)" . ~/.m2`，否则 clean 与写本地仓库会报权限错误。
+> macOS 的 Docker Desktop 与全新的 CI 环境没有这类文件，不受影响。
 
 **(4) 宿主扩展装配（可选）：**
 

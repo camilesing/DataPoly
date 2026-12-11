@@ -7,7 +7,9 @@ import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.PoolConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
@@ -17,10 +19,14 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -209,9 +215,36 @@ public class DataSourceUtilsTest {
         field.set(null, null);
     }
 
-    /** Packs the compiled FakeJarDriver class into a fresh jar under a temp dir. */
-    private static String driverJarDir() throws Exception {
+    /** Driver jar of this class, packed once; its directory and its class loader go away in the class teardown. */
+    private static Path driverDir;
+    /** Driver paths whose loaders were registered before this class ran: none this class adds may survive it. */
+    private static Set<String> driverPathsBeforeClass;
+
+    /**
+     * Packs the compiled FakeJarDriver class into a jar under a temp directory — once per class. Every
+     * test used to pack its own, so each one left behind a directory and, worse, an open class loader:
+     * DataSourceUtils registers one per driver path for the life of the JVM.
+     */
+    /** Every directory this class packed a driver jar into: all of them are removed in the class teardown. */
+    private static final List<Path> packedDriverDirs = new ArrayList<>();
+
+    @BeforeClass
+    public static void packTheDriverJarOnce() throws Exception {
+        driverPathsBeforeClass = DriverJarTestSupport.registeredDriverPaths();
+        driverDir = packDriverJar();
+    }
+
+    /**
+     * One more copy of the driver jar, in a directory of its own. DataSourceUtils registers a class loader
+     * per driver path, so a test about the very first access to a path needs a path nothing used before.
+     */
+    private static Path packAnotherDriverJar() throws Exception {
+        return packDriverJar();
+    }
+
+    private static Path packDriverJar() throws Exception {
         Path dir = Files.createTempDirectory("ds-driver");
+        packedDriverDirs.add(dir);
         Path jar = dir.resolve("fake-driver.jar");
         String entry = FakeJarDriver.class.getName().replace('.', '/') + ".class";
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
@@ -225,7 +258,26 @@ public class DataSourceUtilsTest {
             }
             out.closeEntry();
         }
-        return dir.toString();
+        return dir;
+    }
+
+    @AfterClass
+    public static void removeTheDriverJarsAndTheirClassLoaders() throws Exception {
+        // the jars are held open by the loaders: forget and close them first, then the directories can go.
+        // All of the cleanup runs before any assertion: a violated invariant must not add a leak to it.
+        DriverJarTestSupport.forgetDriverLoadersRegisteredSince(driverPathsBeforeClass);
+        Set<String> registeredAfter = DriverJarTestSupport.registeredDriverPaths();
+        for (Path dir : packedDriverDirs) {
+            DriverJarTestSupport.deleteRecursively(dir);
+        }
+        assertEquals("no driver class loader of this class may outlive it", driverPathsBeforeClass, registeredAfter);
+        for (Path dir : packedDriverDirs) {
+            assertFalse("a temp directory of this class must not outlive it: " + dir, Files.exists(dir));
+        }
+    }
+
+    private static String driverJarDir() {
+        return driverDir.toString();
     }
 
     private DataSourceEntity entity(long id, ProductTypeEnum type, String password) {
@@ -308,7 +360,9 @@ public class DataSourceUtilsTest {
     public void testCreateDataSourceProductTypeBranches() throws Exception {
         HikariDataSource oracle = DataSourceUtils.createDataSource(entity(5, ProductTypeEnum.ORACLE, "pw"), driverJarDir());
         assertEquals("SELECT 'Hello' from DUAL", oracle.getConnectionTestQuery());
-        assertEquals("true", System.getProperty("oracle.jdbc.J2EE13Compliant"));
+        assertEquals("the Oracle pool switches the driver to J2EE compliance",
+                "true", System.getProperty("oracle.jdbc.J2EE13Compliant"));
+        System.clearProperty("oracle.jdbc.J2EE13Compliant"); // a JVM-wide flag: not this test's to leave behind
         oracle.close();
 
         // INCEPTOR has no test sql: no connection test query is configured
@@ -456,47 +510,85 @@ public class DataSourceUtilsTest {
     }
 
     /**
-     * Two threads racing into getOrCreateClassLoader: the loser must observe the inner
-     * (double-checked) map hit and reuse the winner's loader instead of building a second
-     * one. The winner holds the DataSourceUtils class lock while initializing, the loser's
-     * outer lookup happens in that window and then blocks until the lock is released.
+     * Two threads racing into getOrCreateClassLoader: the loser must observe the inner (double-checked)
+     * map hit and reuse the winner's loader instead of building a second one. The winner holds the
+     * DataSourceUtils class lock; the loser starts afterwards and is waited for until it is really parked
+     * on that monitor — its outer lookup is done and found nothing — and only then may the winner build.
+     * A fixed sleep used to stand in for that ordering.
      */
     @Test
     public void testConcurrentFirstAccessReusesOneClassLoader() throws Exception {
-        final String path = driverJarDir();
+        // a path nothing is registered for yet: with a known path the loser finds the loader at once
+        // and never reaches the lock the winner is holding
+        final String path = packAnotherDriverJar().toString();
         final Exception[] holderError = new Exception[1];
+        final Exception[] contenderError = new Exception[1];
+        final Object[] holderLoader = new Object[1];
+        final Object[] contenderLoader = new Object[1];
         final CountDownLatch lockHeld = new CountDownLatch(1);
+        final CountDownLatch contenderParked = new CountDownLatch(1);
         Thread holder = new Thread(() -> {
             synchronized (DataSourceUtils.class) {
                 lockHeld.countDown();
-                try {
-                    Thread.sleep(300L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
+                if (!await(contenderParked)) {
+                    holderError[0] = new IllegalStateException("the contender never reached the class lock");
+                    return;
                 }
-                try (HikariDataSource ignored2 = DataSourceUtils.createDataSource(
+                try (HikariDataSource pool = DataSourceUtils.createDataSource(
                         entity(14, ProductTypeEnum.MYSQL, "pw"), path)) {
-                    // loader created while holding the class lock
+                    holderLoader[0] = loaderOf(pool); // built while holding the class lock
                 } catch (Exception e) {
                     holderError[0] = e;
                 }
             }
         }, "classloader-holder");
-        holder.start();
-        assertTrue("holder never acquired the class lock", lockHeld.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        Thread contender = new Thread(() -> {
+            try (HikariDataSource pool = DataSourceUtils.createDataSource(
+                    entity(15, ProductTypeEnum.MYSQL, "pw"), path)) {
+                contenderLoader[0] = loaderOf(pool);
+            } catch (Exception e) {
+                contenderError[0] = e;
+            }
+        }, "classloader-contender");
 
-        HikariDataSource ds = DataSourceUtils.createDataSource(entity(15, ProductTypeEnum.MYSQL, "pw"), path);
+        holder.start();
+        assertTrue("holder never acquired the class lock", lockHeld.await(10, TimeUnit.SECONDS));
+        contender.start();
+        assertParkedOnClassLock(contender);
+        contenderParked.countDown();
         holder.join(10_000);
+        contender.join(10_000);
+
         assertNull("holder thread failed", holderError[0]);
-        Object sharedLoader = loaderFor(path);
-        assertNotNull("loader for the driver path must be registered", sharedLoader);
-        assertSame("both creations must share the single loader registered for the path",
-                sharedLoader, loaderFor(path));
+        assertNull("contender thread failed", contenderError[0]);
+        // observed on the pools themselves: both open their connections through the loader the winner
+        // registered while the loser waited (comparing the map entry with itself used to prove nothing)
+        assertSame("the loser must reuse the loader the winner built", holderLoader[0], contenderLoader[0]);
+        assertSame("and that is the one registered for the driver path", loaderFor(path), contenderLoader[0]);
+    }
+
+    /** The ClassLoader a pool built by DataSourceUtils really opens its connections through. */
+    private static Object loaderOf(HikariDataSource pool) {
+        return ((com.cs.common.model.SimpleDataSource) pool.getDataSource()).getClassLoader();
+    }
+
+    private static boolean await(CountDownLatch latch) {
         try {
-            ds.close();
-        } catch (Exception ignored) {
-            // closing an already closed pool from the same config is not the point here
+            return latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
+    }
+
+    /** Waits (on the thread state, not on a timer) until the thread blocks on the DataSourceUtils monitor. */
+    private static void assertParkedOnClassLock(Thread thread) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (thread.isAlive() && thread.getState() != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertEquals("the thread must be parked on the DataSourceUtils class lock: its outer lookup found nothing",
+                Thread.State.BLOCKED, thread.getState());
     }
 
     /**
@@ -507,31 +599,54 @@ public class DataSourceUtilsTest {
     public void testConcurrentToolAesInitReusesOneInstance() throws Exception {
         setToolAES(null);
         final Exception[] holderError = new Exception[1];
+        final Exception[] contenderError = new Exception[1];
+        final Object[] holderTool = new Object[1];
         final CountDownLatch lockHeld = new CountDownLatch(1);
+        final CountDownLatch contenderParked = new CountDownLatch(1);
         Thread holder = new Thread(() -> {
             synchronized (DataSourceUtils.class) {
                 lockHeld.countDown();
-                try {
-                    Thread.sleep(300L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
+                if (!await(contenderParked)) {
+                    holderError[0] = new IllegalStateException("the contender never reached the class lock");
+                    return;
                 }
                 try {
                     DataSourceUtils.encrypt(entity(16, ProductTypeEnum.MYSQL, "pw"));
+                    holderTool[0] = currentToolAES(); // the instance the winner just built
                 } catch (Exception e) {
                     holderError[0] = e;
                 }
             }
         }, "toolaes-holder");
-        holder.start();
-        assertTrue(lockHeld.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        final DataSourceEntity e = entity(17, ProductTypeEnum.MYSQL, "race-secret");
+        Thread contender = new Thread(() -> {
+            try {
+                DataSourceUtils.encrypt(e);
+                DataSourceUtils.decrypt(e);
+            } catch (Exception ex) {
+                contenderError[0] = ex;
+            }
+        }, "toolaes-contender");
 
-        DataSourceEntity e = entity(17, ProductTypeEnum.MYSQL, "race-secret");
-        DataSourceUtils.encrypt(e);
-        DataSourceUtils.decrypt(e);
+        holder.start();
+        assertTrue("holder never acquired the class lock", lockHeld.await(10, TimeUnit.SECONDS));
+        contender.start();
+        assertParkedOnClassLock(contender);
+        contenderParked.countDown();
         holder.join(10_000);
+        contender.join(10_000);
+
         assertNull("holder thread failed", holderError[0]);
+        assertNull("contender thread failed", contenderError[0]);
+        // a loser that built its own tool would have replaced the winner's instance in the field
+        assertSame("the loser must keep the AES tool the winner built", holderTool[0], currentToolAES());
         assertEquals("race-secret", e.getPassword());
+    }
+
+    private static Object currentToolAES() throws Exception {
+        java.lang.reflect.Field field = DataSourceUtils.class.getDeclaredField("toolAES");
+        field.setAccessible(true);
+        return field.get(null);
     }
 
     @Test
@@ -666,11 +781,11 @@ public class DataSourceUtilsTest {
         field.set(null, value);
     }
 
+    /** The class loader DataSourceUtils registered for the driver path (null: none). */
     @SuppressWarnings("unchecked")
     private static Object loaderFor(String path) throws Exception {
         java.lang.reflect.Field field = DataSourceUtils.class.getDeclaredField("classLoaderMap");
         field.setAccessible(true);
-        Map<String, ?> map = (Map<String, ?>) field.get(null);
-        return map.get(path);
+        return ((Map<String, ?>) field.get(null)).get(path);
     }
 }

@@ -76,10 +76,12 @@ public final class PageUtils {
     private static <E> List<E> subList(List<E> list, int pageNum, int pageSize) {
         int size = list.size();
         List<E> result = new ArrayList<>();
-        int idx = (pageNum - 1) * pageSize;
-        int end = idx + pageSize;
+        // in long: (pageNum - 1) * pageSize overflows an int for a large page number, and the negative index
+        // then surfaced as an IndexOutOfBoundsException instead of the empty page it describes
+        long idx = (long) (pageNum - 1) * pageSize;
+        long end = idx + pageSize;
         while (idx < size && idx < end) {
-            result.add(list.get(idx));
+            result.add(list.get((int) idx));
             idx++;
         }
 

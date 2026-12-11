@@ -184,9 +184,15 @@ public final class DataTaskParamBinder {
         return fallback.get();
     }
 
+    /**
+     * Default of an array-declared parameter. It goes through the same element parsing as a
+     * submitted value (JSON array literal, comma-separated list, single value), so the template
+     * receives a List like it does for a real submission; the plain coerce used to hand it the
+     * scalar text instead, and a {@code <foreach>} over a String failed the job.
+     */
     private static Object defaultList(ItemParam decl) {
         return StringUtils.isNotBlank(decl.getDefaultValue())
-                ? coerce(decl.getType(), decl.getDefaultValue(), decl.getName(), false)
+                ? arrayElements(decl, decl.getDefaultValue(), decl.getName(), false)
                 : null;
     }
 

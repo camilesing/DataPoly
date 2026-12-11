@@ -116,7 +116,8 @@ public interface AccessRecordMapper extends BaseMapper<AccessRecordEntity> {
             + "  FROM DATAPOLY_ACCESS_RECORD "
             + "  WHERE create_time >= DATE_SUB( CURDATE(), INTERVAL #{days} DAY ) "
             + " ) t  "
-            + " GROUP BY of_date"
+            + " GROUP BY of_date "
+            + "ORDER BY of_date ASC "
             + "</if>"
             + "<if test='_databaseId == \"postgresql\" '>"
             + "SELECT "
@@ -128,7 +129,8 @@ public interface AccessRecordMapper extends BaseMapper<AccessRecordEntity> {
             + "  FROM DATAPOLY_ACCESS_RECORD "
             + "  WHERE create_time >= CURRENT_DATE - (#{days} * INTERVAL '1 day') "
             + " ) t  "
-            + " GROUP BY of_date"
+            + " GROUP BY of_date "
+            + "ORDER BY of_date ASC "
             + "</if>"
             + "</script>")
     List<DateCount> getDailyTrend(@Param("days") Integer days);

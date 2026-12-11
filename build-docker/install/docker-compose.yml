@@ -26,7 +26,7 @@ services:
       start_period: 30s
   manager:
     container_name: datapoly_manager
-    image: camilesing/datapoly-manager:latest
+    image: ${IMAGE_NAMESPACE:-camilesing}/datapoly-manager:latest
     networks:
       datapoly-net:
         ipv4_address: 172.28.0.20
@@ -70,7 +70,7 @@ services:
       start_period: 30s
   executor:
     container_name: datapoly_executor
-    image: camilesing/datapoly-executor:latest
+    image: ${IMAGE_NAMESPACE:-camilesing}/datapoly-executor:latest
     networks:
       datapoly-net:
         ipv4_address: 172.28.0.30
@@ -121,7 +121,7 @@ services:
       start_period: 90s
   gateway:
     container_name: datapoly_gateway
-    image: camilesing/datapoly-gateway:latest
+    image: ${IMAGE_NAMESPACE:-camilesing}/datapoly-gateway:latest
     networks:
       datapoly-net:
         ipv4_address: 172.28.0.40

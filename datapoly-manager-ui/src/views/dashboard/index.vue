@@ -157,7 +157,15 @@ export default {
   data () {
     return {
       startVal: 0,
-      statistics: {},
+      // Zero, not unset: vue-count-to falls back to its own default endVal (2017) for an
+      // undefined one, so the cards counted up to 2,017 before the first answer arrived — and
+      // stayed there whenever the request failed or the caller may not read the statistics
+      statistics: {
+        totalCount: 0,
+        openCount: 0,
+        publishCount: 0,
+        datasourceCount: 0
+      },
       optionDays: [
         { label: '1', value: 1 },
         { label: '3', value: 3 },

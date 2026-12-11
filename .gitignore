@@ -50,7 +50,7 @@ yarn-error.log*
 .codex
 .opencode
 .zcode
-# 本机 jenv 工具链选择（第六节：本地构建统一 JDK 8）
+# 本机 jenv 工具链选择（.java-version 只记录本机 JDK 指向；构建基线为 JDK 25，见 AGENTS.md）
 .java-version
 
 docs/example/

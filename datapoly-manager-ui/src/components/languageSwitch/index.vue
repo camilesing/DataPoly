@@ -42,7 +42,7 @@ export default {
       this.$i18n.locale = lang
       localStorage.setItem('locale', lang)
       this.$message({
-        message: this.locale === 'zh-CN' ? '语言切换成功' : 'Language switched successfully',
+        message: this.$t('common.languageSwitchSuccess'),
         type: 'success'
       })
     }

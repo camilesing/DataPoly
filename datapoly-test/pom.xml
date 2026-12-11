@@ -94,6 +94,47 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- InetUtilsTest must be the first thing in its JVM to touch java.net.InetAddress: the JDK reads
+                 jdk.net.hosts.file once while loading that class, so the hosts-file probe of that test cannot be
+                 installed once any other test class has resolved a name (it was silently skipped that way).
+                 Its own execution forks a second JVM in which no other test class runs before it; what does run
+                 before it — the coverage agent — is accounted for by that execution's argLine below.
+                 The default execution leaves the class out, so no test class runs twice. The class is named
+                 through <test> instead of <includes> on purpose: -Dtest=... on the command line overrides
+                 includes/excludes and would otherwise run the named classes a second time inside this execution. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/InetUtilsTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>inet-utils-test</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <test>InetUtilsTest</test>
+                            <!--
+                                The jacoco agent in ${argLine} resolves the local host name while starting up, which
+                                initialises java.net.InetAddress before any test code runs — and the JDK reads
+                                jdk.net.hosts.file and the two networkaddress.cache.* policies exactly once there.
+                                The hosts-file resolver InetUtilsTest depends on can therefore only be installed on
+                                this JVM's command line. The file itself is created, rewritten and deleted by the test.
+                            -->
+                            <argLine>${argLine} -Djdk.net.hosts.file=${project.build.directory}/inetutils-hosts.txt
+                                -Dnetworkaddress.cache.ttl=0 -Dnetworkaddress.cache.negative.ttl=0</argLine>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 

@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.McpClientEntity;
@@ -16,7 +17,9 @@ import static org.junit.Assert.*;
 
 /**
  * One-line mapper delegations; the two {@code exists*} probes hinge on
- * {@code selectOne} returning null vs a row, so both outcomes are pinned.
+ * {@code selectOne} returning null vs a row, so both outcomes are pinned — together with the
+ * query each probe sends: {@code existsManageAccessToken} is the only gate of the admin MCP
+ * server, so it has to ask for the manage flag and not only for the token.
  */
 public class McpClientDaoTest {
 
@@ -127,6 +130,11 @@ public class McpClientDaoTest {
         McpClientEntity entity = new McpClientEntity();
         recorder.stub("selectOne", entity);
         assertTrue(dao.existsAccessToken("dp_token"));
+
+        // the query is "this token exists": the token column, and nothing else bound
+        QueryWrapper<McpClientEntity> probe = probeOf(1);
+        assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains("token ="));
+        assertEquals(Collections.singletonList("dp_token"), new ArrayList<>(probe.getParamNameValuePairs().values()));
     }
 
     @Test
@@ -137,6 +145,28 @@ public class McpClientDaoTest {
         McpClientEntity entity = new McpClientEntity();
         recorder.stub("selectOne", entity);
         assertTrue(dao.existsManageAccessToken("dp_manage_token"));
+
+        // "a client holding this token has the manage flag": without the flag in the query every
+        // data-only MCP token would pass as an admin one
+        QueryWrapper<McpClientEntity> probe = probeOf(1);
+        assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains("token ="));
+        assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains("manage_flag ="));
+        List<Object> bound = new ArrayList<>(probe.getParamNameValuePairs().values());
+        assertTrue(bound.toString(), bound.contains("dp_manage_token"));
+        assertTrue(bound.toString(), bound.contains(Boolean.TRUE));
+        assertEquals("exactly the token and the flag are bound", 2, bound.size());
+    }
+
+    /**
+     * The query of the {@code selectOne} call number {@code round} (0-based), rendered once —
+     * rendering is also what binds the parameters the probe reads back.
+     */
+    @SuppressWarnings("unchecked")
+    private QueryWrapper<McpClientEntity> probeOf(int round) {
+        QueryWrapper<McpClientEntity> probe =
+                (QueryWrapper<McpClientEntity>) recorder.calls.get("selectOne").get(round)[0];
+        probe.getSqlSegment();
+        return probe;
     }
 
     @Test

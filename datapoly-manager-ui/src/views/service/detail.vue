@@ -19,6 +19,7 @@
               <el-tag size="small">V{{interfaceDetail.version}}</el-tag>
               <el-button size="small"
                          type="danger"
+                         v-if="$can('API','U')"
                          icon="el-icon-timer"
                          @click="handleSwitchVersion(interfaceDetail)"
                          round>{{ $t('service.switchVersion') }}</el-button>
@@ -836,6 +837,17 @@ export default {
       this.$nextTick(() => this.resizeStatCharts());
       setTimeout(() => this.resizeStatCharts(), 300);
     });
+  },
+  beforeDestroy () {
+    // Same cleanup as the dashboard: leaving the page while its charts stay registered would
+    // keep the resize handler and the three ECharts instances alive for the rest of the session
+    window.removeEventListener('resize', this.resizeStatCharts);
+    var charts = [this.statusRatioChart, this.dailyTrendChart, this.hourlyTrendChart];
+    for (var i = 0; i < charts.length; i++) {
+      if (charts[i]) {
+        charts[i].dispose();
+      }
+    }
   },
   computed: {
     currentLocale () {

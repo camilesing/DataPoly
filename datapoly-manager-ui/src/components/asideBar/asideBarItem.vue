@@ -7,7 +7,7 @@
       <span slot="title">{{ $t(router.name) }}</span>
       </template>
       <!-- Render child menus recursively -->
-      <asideBarItem v-for="(child, childKey) in router.children" :key="child.path" :router="child"></asideBarItem>
+      <asideBarItem v-for="(child, childKey) in router.children" :key="child.path" :router="child" @setActivePath="saveActivePath"></asideBarItem>
     </el-submenu>
     <!-- Otherwise render as a single-level menu item -->
     <el-menu-item v-else :key="router.path" :index="router.path" @click="saveActivePath(router.path)">

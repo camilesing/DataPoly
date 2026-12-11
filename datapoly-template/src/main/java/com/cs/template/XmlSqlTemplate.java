@@ -4,6 +4,8 @@ package com.cs.template;
 
 import org.apache.ibatis.mapping.*;
 import org.apache.ibatis.parsing.*;
+import org.apache.ibatis.reflection.MetaObject;
+import org.apache.ibatis.reflection.ReflectionException;
 import org.apache.ibatis.scripting.xmltags.TextSqlNode;
 import org.apache.ibatis.session.Configuration;
 import org.w3c.dom.Node;
@@ -204,22 +206,28 @@ public class XmlSqlTemplate {
         SqlSource sqlSource = builder.parseScriptNode(inputParams);
         BoundSql boundSql = sqlSource.getBoundSql(params);
 
+        // A placeholder is resolved the way MyBatis itself binds it (DefaultParameterHandler):
+        // MetaObject.getValue on the parameter map, which walks an index (#{ids[0]}) and a property path
+        // (#{obj.name}, #{rows[0].id}) level by level, on a Map or a bean alike. The hasGetter(name) guard that
+        // used to sit in front of this call is no such walk — MapWrapper.hasGetter asks the map for the whole
+        // string, "rows[0]" for "rows[0].id" — so it answered false for most of these names and bound NULL.
+        MetaObject metaObject = null == params ? null : configuration.newMetaObject(params);
         List<String> paramNames = new ArrayList<>();
         List<Object> paramValues = new ArrayList<>();
         for (ParameterMapping parameterMapping : boundSql.getParameterMappings()) {
             String name = parameterMapping.getProperty();
-            Object value = boundSql.getAdditionalParameter(name);
-            if (null == value) {
-                int idx = name.indexOf(".");
-                if (idx > 0) {
-                    String objName = name.substring(0, idx);
-                    String subName = name.substring(idx + 1);
-                    value = params.get(objName);
-                    if (value instanceof Map) {
-                        value = ((Map) value).get(subName);
-                    }
-                } else {
-                    value = params.get(name);
+            // Asked for by its base name first: on an indexed name whose base is not an additional parameter
+            // (ids[0] outside a foreach) getAdditionalParameter throws instead of answering null
+            Object value = boundSql.hasAdditionalParameter(name) ? boundSql.getAdditionalParameter(name) : null;
+            if (null == value && null != metaObject) {
+                try {
+                    value = metaObject.getValue(name);
+                } catch (ReflectionException | IndexOutOfBoundsException | NumberFormatException e) {
+                    // The path leads to no value: a null parent, a bean without the property, an index past the
+                    // end of the collection or one that is not a number at all. MyBatis reports the first as a
+                    // ReflectionException and lets the other two out of getCollectionValue unwrapped (3.5.19).
+                    // Bound as NULL, the way a key that is simply missing from the Map always was.
+                    value = null;
                 }
             }
             paramNames.add(name);

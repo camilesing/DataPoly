@@ -174,6 +174,38 @@ public class TemplateTest {
         Assert.assertTrue(String.valueOf(names), names.containsKey("ids.x"));
     }
 
+    @Test
+    public void foreachItemNameIsOnlyReplacedOnTheItemItselfAndItsMembers() {
+        String template = "<foreach collection='ids' item='id' open='(' separator=',' close=')'>"
+                + "#{id}, #{id.name}, #{id[0]}, #{idType.name}, #{idType}"
+                + "</foreach>";
+        Map<String, Boolean> names = new XmlSqlTemplate(template).getParameterNames();
+        // the item and what hangs off it are attributed to the collection
+        Assert.assertEquals(Boolean.TRUE, names.get("ids"));
+        Assert.assertTrue(String.valueOf(names), names.containsKey("ids.name"));
+        // a parameter that merely starts with the item name is another parameter: it was registered as 'idsType'
+        Assert.assertFalse(String.valueOf(names), names.containsKey("idsType"));
+        Assert.assertFalse(String.valueOf(names), names.containsKey("idsType.name"));
+        Assert.assertEquals(Boolean.FALSE, names.get("idType"));
+        Assert.assertEquals(Boolean.FALSE, names.get("idType.name"));
+    }
+
+    @Test
+    public void foreachBindsOtherParametersFromTheRequestNotFromTheItem() {
+        String template = "select * from t where id in "
+                + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>"
+                + "#{id.name}, #{idType.name}"
+                + "</foreach>";
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("ids", Arrays.asList(Collections.singletonMap("name", "a"), Collections.singletonMap("name", "b")));
+        params.put("idType", Collections.singletonMap("name", "T"));
+        SqlMeta sqlMeta = new XmlSqlTemplate(template).process(params);
+
+        // 'id.name' follows the item, 'idType.name' the request parameter of that name
+        Assert.assertEquals(Arrays.asList((Object) "a", "T", "b", "T"), sqlMeta.getParameter());
+    }
+
     private static void assertInvalidTemplate(String template) {
         try {
             new XmlSqlTemplate(template).getParameterNames();
@@ -419,7 +451,7 @@ public class TemplateTest {
     }
 
     @Test
-    public void testDottedNameOnNonMapBindsTheWholeObject() {
+    public void testDottedNameOnBeanValueBindsTheProperty() {
         String sql = "SELECT * from employees.departments WHERE dept_no=#{obj.deptNo}";
         XmlSqlTemplate template = new XmlSqlTemplate(sql);
         Department department = new Department("d001");
@@ -428,8 +460,101 @@ public class TemplateTest {
         params.put("obj", department);
         SqlMeta sqlMeta = template.process(params);
         Assert.assertTrue(sqlMeta.getSql().contains("dept_no=?"));
-        // a non-Map object has no member to pull out: the object itself is what gets bound
-        Assert.assertEquals(Arrays.asList((Object) department), sqlMeta.getParameter());
+        // the property of a non-Map value is read through its getter, as MyBatis does: the object itself
+        // used to be bound in its place (the root is always a Map — process() takes one — so this is the
+        // shape a bean has in a template)
+        Assert.assertEquals(Arrays.asList((Object) "d001"), sqlMeta.getParameter());
+    }
+
+    @Test
+    public void testIndexedPlaceholderBindsTheElement() {
+        // the mapping name is 'ids[0]': MyBatis's additional-parameter lookup throws on such a name and the
+        // fallback only knew the raw name, so the template failed at render time
+        String sql = "SELECT * from employees.departments WHERE dept_no = #{ids[0]} OR dept_no = #{ids[1]}";
+        XmlSqlTemplate template = new XmlSqlTemplate(sql);
+        Assert.assertTrue(template.getParameterNames().containsKey("ids"));
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("ids", Arrays.asList("d001", "d002"));
+        SqlMeta sqlMeta = template.process(params);
+        Assert.assertEquals(Arrays.asList((Object) "d001", "d002"), sqlMeta.getParameter());
+        Assert.assertEquals(2, countOccurrences(sqlMeta.getSql(), '?'));
+    }
+
+    @Test
+    public void testIndexedNameFollowedByAPropertyBindsTheElementsProperty() {
+        // 'rows[0].id': MapWrapper.hasGetter("rows[0].id") asks the map for the key "rows[0]", so the hasGetter
+        // guard that used to sit before the lookup answered false and the placeholder was silently bound NULL
+        String sql = "SELECT * from employees.departments WHERE dept_no=#{rows[0].id} OR dept_no=#{rows[1].id}";
+        Map<String, Object> first = new HashMap<>();
+        first.put("id", "d001");
+        Map<String, Object> second = new HashMap<>();
+        second.put("id", "d002");
+        Map<String, Object> params = new HashMap<>();
+        params.put("rows", Arrays.asList(first, second));
+
+        SqlMeta sqlMeta = new XmlSqlTemplate(sql).process(params);
+
+        Assert.assertEquals(Arrays.asList((Object) "d001", "d002"), sqlMeta.getParameter());
+        Assert.assertEquals(2, countOccurrences(sqlMeta.getSql(), '?'));
+    }
+
+    @Test
+    public void testIndexedPlaceholderOfANullCollectionBindsNull() {
+        // ids is present but null: MyBatis's lookup raises a ReflectionException ("the property 'ids' is null"),
+        // which used to escape the renderer instead of binding NULL like any other missing value
+        String sql = "SELECT * from employees.departments WHERE dept_no=#{ids[0]}";
+        Map<String, Object> params = new HashMap<>();
+        params.put("ids", null);
+
+        SqlMeta sqlMeta = new XmlSqlTemplate(sql).process(params);
+
+        Assert.assertEquals(Collections.singletonList(null), sqlMeta.getParameter());
+    }
+
+    @Test
+    public void testAPathThatLeadsToNoValueBindsNull() {
+        // an index past the end, a null element, a null parent, a bean without the property, an index that is
+        // not a number: the lookup fails in each of these ways, and there is nothing to bind
+        String sql = "SELECT * from employees.departments WHERE dept_no=#{rows[5].id} OR dept_no=#{rows[0].id}"
+                + " OR dept_no=#{obj.deptNo} OR dept_no=#{bean.missing} OR dept_no=#{rows[abc].id}"
+                + " OR dept_no=#{ids[5]}";
+        Map<String, Object> params = new HashMap<>();
+        params.put("rows", Collections.singletonList(null));
+        params.put("obj", null);
+        params.put("bean", new Department("d001"));
+        params.put("ids", Arrays.asList("a", "b"));
+
+        SqlMeta sqlMeta = new XmlSqlTemplate(sql).process(params);
+
+        Assert.assertEquals(Arrays.asList(null, null, null, null, null, null), sqlMeta.getParameter());
+        Assert.assertEquals(6, countOccurrences(sqlMeta.getSql(), '?'));
+    }
+
+    @Test
+    public void testNestedMapPropertyBindsTheLeafValue() {
+        String sql = "SELECT * from employees.departments WHERE dept_no=#{a.b.c} AND dept_name=#{a.b.ds[1]}";
+
+        Map<String, Object> leaf = new HashMap<>();
+        leaf.put("c", "d001");
+        leaf.put("ds", Arrays.asList("x", "y"));
+        Map<String, Object> params = new HashMap<>();
+        params.put("a", Collections.singletonMap("b", leaf));
+        SqlMeta sqlMeta = new XmlSqlTemplate(sql).process(params);
+
+        // every level of the path is walked, the index included: only 'a.b' as a whole used to be reachable
+        Assert.assertEquals(Arrays.asList((Object) "d001", "y"), sqlMeta.getParameter());
+    }
+
+    @Test
+    public void testMissingNestedValueStillBindsNull() {
+        String sql = "SELECT * from employees.departments WHERE dept_no=#{obj.deptNo} AND id=#{ids[0]}";
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("obj", null);
+        SqlMeta sqlMeta = new XmlSqlTemplate(sql).process(params);
+
+        Assert.assertEquals(Arrays.asList((Object) null, null), sqlMeta.getParameter());
     }
 
     @Test

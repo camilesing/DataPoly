@@ -66,7 +66,10 @@ public class DataPolyCacheConfiguration {
                 poolConfig.setMaxWaitMillis(pool.getMaxWait().toMillis());
             }
 
-            int timeout = (int) properties.getTimeout().toMillis();
+            // connect-timeout is the budget for establishing the TCP connection, timeout the one for a read;
+            // both used to get the single 'timeout' value, so connect-timeout was never applied
+            int connectionTimeout = (int) properties.getConnectTimeout().toMillis();
+            int soTimeout = (int) properties.getTimeout().toMillis();
             Set<String> sentinels = Optional.ofNullable(properties.getSentinel())
                     .map(
                             s -> Optional.ofNullable(s.getNodes())
@@ -76,19 +79,28 @@ public class DataPolyCacheConfiguration {
             if (CollectionUtils.isNotEmpty(sentinels)) {
                 return new JedisSentinelPool(
                         properties.getSentinel().getMaster(),
-                        sentinels,
+                        sentinels.stream().map(HostAndPort::from).collect(Collectors.toSet()),
                         poolConfig,
-                        timeout,
-                        properties.getUsername(),
-                        properties.getPassword(),
-                        properties.getDatabase(),
-                        properties.getClientName());
+                        // the data connections: ssl applies to them too (the constructor that takes plain values
+                        // has no ssl parameter)
+                        DefaultJedisClientConfig.builder()
+                                .connectionTimeoutMillis(connectionTimeout)
+                                .socketTimeoutMillis(soTimeout)
+                                .user(properties.getUsername())
+                                .password(properties.getPassword())
+                                .database(properties.getDatabase())
+                                .clientName(properties.getClientName())
+                                .ssl(properties.isSsl())
+                                .build(),
+                        // the link to the sentinels themselves keeps the library defaults, as before
+                        DefaultJedisClientConfig.builder().build());
             } else {
                 return new JedisPool(
                         poolConfig,
                         properties.getHost(),
                         properties.getPort(),
-                        timeout,
+                        connectionTimeout,
+                        soTimeout,
                         properties.getUsername(),
                         properties.getPassword(),
                         properties.getDatabase(),

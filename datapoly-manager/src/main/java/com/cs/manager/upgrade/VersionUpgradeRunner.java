@@ -46,7 +46,10 @@ public class VersionUpgradeRunner implements ApplicationRunner {
             // one poison record must not abort manager startup: failures keep their upgrade
             // flag and are retried on the next startup
             try {
-                if (null == versionCommitDao.getLatestVersion(id)) {
+                // Idempotency is the online row — the thing the upgrade exists to create. The version
+                // commit is written first and on its own, so judging by the commit skipped (and
+                // unflagged) an API whose online row had failed to be written, leaving it offline for good
+                if (null == apiOnlineDao.getByApiId(id)) {
                     ApiAssignmentEntity assignment = apiAssignmentDao.getById(id, true);
                     if (null == assignment) {
                         log.warn("API assignment {} disappeared before upgrade, skip it.", id);
@@ -67,9 +70,15 @@ public class VersionUpgradeRunner implements ApplicationRunner {
 
     @Transactional(rollbackFor = Exception.class)
     public void upgradeApiAssignment(ApiAssignmentEntity assignment) {
-        String content = JsonUtils.toJsonString(assignment);
         Long bizId = assignment.getId();
-        VersionCommitEntity commitEntity = versionCommitDao.createVersion(bizId, COMMIT_INIT_DESC, content);
+        // A previous attempt may have committed the first version before the online row could be
+        // written (createVersion commits on its own): reuse it rather than add a second "first" commit
+        VersionCommitEntity commitEntity = versionCommitDao.getLatestVersion(bizId);
+        if (null == commitEntity) {
+            commitEntity = versionCommitDao.createVersion(bizId, COMMIT_INIT_DESC,
+                    JsonUtils.toJsonString(assignment));
+        }
+        // the online row is the snapshot of the version it points at, as on the deploy path
         ApiOnlineEntity onlineEntity = ApiOnlineEntity.builder()
                 .name(assignment.getName())
                 .method(assignment.getMethod())
@@ -83,7 +92,7 @@ public class VersionUpgradeRunner implements ApplicationRunner {
                 .flowStatus(assignment.getFlowStatus())
                 .commitId(commitEntity.getId())
                 .version(commitEntity.getVersion())
-                .content(content)
+                .content(commitEntity.getContent())
                 .build();
         apiOnlineDao.upsert(onlineEntity);
     }

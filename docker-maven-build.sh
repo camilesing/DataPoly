@@ -10,8 +10,18 @@ set -e
 sh "$(dirname "$0")/build-extension.sh"
 sh "$(dirname "$0")/build-ui.sh" "$1"
 
-docker run -it --rm \
+# 不带 -it：CI、`ssh host 'cmd'`、Git Bash/mintty 下 stdin 不是 TTY，-t 会直接报 "input device is not a TTY"。
+# -u 取宿主 uid:gid、HOME=/tmp（与 build-ui.sh 同）：Linux 宿主上 target/ 与 ~/.m2 的新文件才不会归 root
+# （否则宿主后续 clean/删除报权限错误）。Maven 不依赖容器内 HOME：settings 由下方 -s 显式指定，
+# localRepository 固定到挂载的 /opt/maven/localRepository（即宿主 ~/.m2，依赖缓存照旧保留）。
+# ~/.m2 不存在时 Docker 会以 root:root 代建这个挂载源目录：以宿主 uid 运行的 Maven 写不进去（首跑即
+# 失败），宿主随后也删不掉它。先按当前用户建出来；写法与下方 -v 的挂载源一致（都由 shell 做 ~ 展开），保证是同一个目录。
+mkdir -p ~/.m2
+
+docker run --rm \
 	--name my-maven-project \
+	-u "$(id -u):$(id -g)" \
+	-e HOME=/tmp \
 	-v ~/.m2:/opt/maven/localRepository \
 	-v "$PWD":/usr/src/mymaven \
 	-w /usr/src/mymaven \

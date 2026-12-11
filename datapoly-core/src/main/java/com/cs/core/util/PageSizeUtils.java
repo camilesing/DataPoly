@@ -5,6 +5,8 @@ package com.cs.core.util;
 import cn.hutool.core.util.NumberUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -40,6 +42,21 @@ public class PageSizeUtils {
             size = 10;
         }
         return size;
+    }
+
+    /**
+     * Guards the paging arithmetic: every dialect's page consumer computes {@code (page - 1) * size} in
+     * int, and the row-number dialects (Oracle, DB2, Sybase) also the upper bound {@code page * size},
+     * so an oversized page/size (apiPageSize=2000000000 with page=2) wrapped around to a negative OFFSET
+     * or bound and surfaced as a driver SQL error or an empty page. Both products must fit an int; the
+     * first one alone never trips for page=2, the second one is what does. An upper bound on the page
+     * size itself is a product decision and is deliberately not made here — any size on page 1 passes.
+     * Call it right before a page consumer runs.
+     */
+    public static void checkPageOffset(int page, int size) {
+        if ((long) (page - 1) * size > Integer.MAX_VALUE || (long) page * size > Integer.MAX_VALUE) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.page.out.of.range");
+        }
     }
 
     /**

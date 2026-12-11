@@ -48,7 +48,7 @@ public class RedisCacheMap<V> implements Map<String, V> {
         return jedisClient.doAction(
                 jedis -> {
                     String value = jedis.hget(hashTableKey, o.toString());
-                    return JSONUtil.toBean(value, valueClazz, true);
+                    return fromStored(value);
                 }
         );
     }
@@ -59,7 +59,7 @@ public class RedisCacheMap<V> implements Map<String, V> {
                 jedis -> {
                     String value = jedis.hget(hashTableKey, k);
                     jedis.hset(hashTableKey, k, JSONUtil.toJsonStr(v));
-                    return JSONUtil.toBean(value, valueClazz, true);
+                    return fromStored(value);
                 }
         );
     }
@@ -70,7 +70,7 @@ public class RedisCacheMap<V> implements Map<String, V> {
                 jedis -> {
                     String value = jedis.hget(hashTableKey, o.toString());
                     jedis.hdel(hashTableKey, o.toString());
-                    return JSONUtil.toBean(value, valueClazz, true);
+                    return fromStored(value);
                 }
         );
     }
@@ -121,8 +121,24 @@ public class RedisCacheMap<V> implements Map<String, V> {
         );
         Map<String, V> result = new LinkedHashMap<>(null == raw ? 4 : raw.size());
         if (null != raw) {
-            raw.forEach((k, v) -> result.put(k, JSONUtil.toBean(v, valueClazz, true)));
+            raw.forEach((k, v) -> result.put(k, fromStored(v)));
         }
         return result;
+    }
+
+    /**
+     * A stored value as its own type. Text is returned as written — it is stored unquoted, and JSONUtil
+     * cannot read a bare string back, so a String-valued map threw on every read; everything else is
+     * parsed from JSON.
+     */
+    @SuppressWarnings("unchecked")
+    private V fromStored(String value) {
+        if (null == value) {
+            return null;
+        }
+        if (String.class.equals(valueClazz)) {
+            return (V) value;
+        }
+        return JSONUtil.toBean(value, valueClazz, true);
     }
 }

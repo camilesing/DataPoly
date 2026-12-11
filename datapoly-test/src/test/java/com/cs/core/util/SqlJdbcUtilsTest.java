@@ -3,6 +3,8 @@ package com.cs.core.util;
 
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.template.SqlMeta;
 import org.junit.Test;
 
@@ -402,6 +404,45 @@ public class SqlJdbcUtilsTest {
         // size clamped to 10: pagination params become (10, 20) for page 3
         assertEquals(Arrays.asList(10, 20), jdbc.boundParams);
         assertEquals(10, jdbc.fetchSize);
+    }
+
+    @Test
+    public void testPagingOffsetOverflowRejectedBeforeTheDriverIsTouched() throws SQLException {
+        FakeJdbc jdbc = new FakeJdbc("Oracle");
+        SqlMeta meta = new SqlMeta("SELECT * FROM t", new ArrayList<Object>());
+        try {
+            // apiPageSize=2000000000 with page=2: page * size wraps to a negative bound
+            SqlJdbcUtils.execute(ProductTypeEnum.ORACLE, jdbc.connection(), meta, null,
+                    2, 2000000000, true, false);
+            fail("an int overflow in the paging arithmetic must be rejected");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertEquals("nothing is prepared for a request that cannot be paged",
+                Collections.emptyList(), jdbc.preparedSqls);
+        assertEquals(Collections.emptyList(), jdbc.boundParams);
+    }
+
+    @Test
+    public void testPagingWindowUpToTheIntLimitStillRuns() throws SQLException {
+        FakeJdbc jdbc = new FakeJdbc("FakeDB");
+        jdbc.columns = Collections.emptyList();
+        jdbc.rows = Collections.emptyList();
+        SqlMeta meta = new SqlMeta("SELECT * FROM t", new ArrayList<Object>());
+        // no cap on the size itself: the largest one is still legal on the first page
+        SqlJdbcUtils.execute(ProductTypeEnum.POSTGRESQL, jdbc.connection(), meta, null,
+                1, Integer.MAX_VALUE, true, false);
+        assertEquals("LIMIT and OFFSET both bind the size on page one",
+                Arrays.asList(Integer.MAX_VALUE, 0), jdbc.boundParams);
+
+        // a non-paged statement never runs the paging arithmetic: the guard leaves it alone (a fresh
+        // SqlMeta, the dialect above appended the paging values to the first one)
+        FakeJdbc unpaged = new FakeJdbc("FakeDB");
+        SqlJdbcUtils.execute(ProductTypeEnum.POSTGRESQL, unpaged.connection(),
+                new SqlMeta("SELECT * FROM t", new ArrayList<Object>()), null,
+                2000000000, Integer.MAX_VALUE, false, false);
+        assertEquals("no LIMIT/OFFSET values are bound", Collections.emptyList(), unpaged.boundParams);
+        assertEquals(1, unpaged.preparedSqls.size());
     }
 
     @Test

@@ -17,6 +17,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.annotation.Resource;
+import java.util.List;
 
 @Tag(name = "节点信息接口")
 @RestController
@@ -45,7 +46,7 @@ public class NodeController {
     // https://blog.csdn.net/weixin_39085822/article/details/114287774
     @RequirePermission(module = PermissionModule.NODE, action = PermissionAction.R)
     @GetMapping(value = "/topology", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResultEntity<TopologyNodeResponse> getNodesTopology() {
+    public ResultEntity<List<TopologyNodeResponse>> getNodesTopology() {
         return ResultEntity.success(nodeService.getNodesTopology());
     }
 

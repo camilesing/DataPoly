@@ -41,21 +41,21 @@
 
           <el-button type="primary"
                      size="mini"
-                     v-if="!isOnlyShowDetail"
+                     v-if="!isOnlyShowDetail && $can('API','X')"
                      icon="el-icon-arrow-left"
                      @click="handleDebug">
             {{ $t('common2.debug') }}
           </el-button>
           <el-button type="primary"
                      size="mini"
-                     v-if="!isOnlyShowDetail"
+                     v-if="!isOnlyShowDetail && $can('API', isUpdatePage() ? 'U' : 'C')"
                      icon="el-icon-arrow-left"
                      @click="handleSave">
             {{ $t('common2.save') }}
           </el-button>
           <el-button type="success"
                      size="mini"
-                     v-if="!isOnlyShowDetail && isUpdatePage() && !showVersionDetail"
+                     v-if="!isOnlyShowDetail && isUpdatePage() && !showVersionDetail && $can('API','U')"
                      icon="el-icon-s-promotion"
                      :loading="submitting"
                      @click="handleQuickOnline">
@@ -197,7 +197,7 @@
                         <el-button type="primary"
                                    size="mini"
                                    icon="el-icon-arrow-down"
-                                   v-if="!isOnlyShowDetail"
+                                   v-if="!isOnlyShowDetail && $can('API','X')"
                                    @click="handleParseInputParams">
                           {{ $t('common2.parseInputParams') }}
                         </el-button>
@@ -494,6 +494,7 @@
                                   style="width:100%">
                       <el-input type="textarea"
                                 v-model="createParam.description"
+                                :disabled="isOnlyShowDetail"
                                 auto-complete="off"></el-input>
                     </el-form-item>
                   </el-col>
@@ -541,6 +542,7 @@
                         <el-input type="text"
                                   :key="item.key"
                                   v-model="item.value"
+                                  :disabled="isOnlyShowDetail"
                                   :value="item.value"> </el-input>
                       </div>
                     </el-form-item>
@@ -832,6 +834,7 @@
                            min-width="10%">
             <template slot-scope="scope">
               <el-link icon="el-icon-male"
+                       v-if="$can('VERSION','U')"
                        @click="handleRevertVersionDetail(scope.$index, scope.row)"></el-link>
             </template>
           </el-table-column>
@@ -1264,7 +1267,11 @@ export default {
                 this.$alert(this.$t('common2.loadFailed') + res.data.message, this.$t('common2.dataLoadFailed'));
               }
             }
-          );
+          ).catch(() => {
+            // The root level is not lazy-loaded, so no node is waiting on a resolve here: the
+            // tree stays as it was left before the request, i.e. empty
+            this.treeData = [];
+          });
         }, 500);
       }
     },
@@ -1318,20 +1325,21 @@ export default {
               nameList.push(element)
             }
 
-            if (this.tableHints[schema] && Array.isArray(this.tableHints[schema])) {
-              this.tableHints[schema].push(nameList)
-            } else {
-              this.tableHints[schema] = nameList;
-            }
+            // A flat list of names: the hint addon reads the entries as strings, and a schema
+            // loaded twice (its tables, then its views) merges instead of pushing the whole
+            // new array in as one entry
+            this.tableHints[schema] = (this.tableHints[schema] || []).concat(nameList)
             if (this.$refs.sqlEditors) {
               this.$refs.sqlEditors.setTableHints(this.tableHints)
             }
             return resolve(tableList);
           } else {
             this.$alert(this.$t('common2.loadFailed') + res.data.message, this.$t('common2.dataLoadFailed'));
+            // Nothing to show under this node: resolve anyway, or it keeps spinning
+            resolve([]);
           }
         }
-      );
+      ).catch(() => resolve([]));
     },
     loadColumnList: function (resolve, id, schema, table) {
       this.$http({
@@ -1353,9 +1361,11 @@ export default {
             return resolve(columnList);
           } else {
             this.$alert(this.$t('common2.loadFailed') + res.data.message, this.$t('common2.dataLoadFailed'));
+            // Nothing to show under this node: resolve anyway, or it keeps spinning
+            resolve([]);
           }
         }
-      );
+      ).catch(() => resolve([]));
     },
     renderContent (h, { node, data, store }) {
       if (node.level === 1) {

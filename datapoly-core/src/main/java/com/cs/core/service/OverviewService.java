@@ -6,6 +6,8 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cs.common.dto.*;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.ApiAccessLogBasicResponse;
 import com.cs.persistence.dao.AppClientDao;
 import com.cs.persistence.entity.*;
@@ -14,6 +16,7 @@ import com.cs.persistence.util.PageUtils;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
+import java.sql.Timestamp;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -120,10 +123,10 @@ public class OverviewService {
             query.eq(AccessRecordEntity::getStatus, statusCode);
         }
         if (startTime != null && !startTime.isEmpty()) {
-            query.ge(AccessRecordEntity::getCreateTime, startTime);
+            query.ge(AccessRecordEntity::getCreateTime, parseTime(startTime));
         }
         if (endTime != null && !endTime.isEmpty()) {
-            query.le(AccessRecordEntity::getCreateTime, endTime);
+            query.le(AccessRecordEntity::getCreateTime, parseTime(endTime));
         }
         query.orderByDesc(AccessRecordEntity::getId);
         return PageUtils.getPage(() ->
@@ -143,5 +146,18 @@ public class OverviewService {
                                         .build()
                         ).collect(Collectors.toList())
                 , page, size);
+    }
+
+    /**
+     * The access-log filters arrive as {@code yyyy-MM-dd HH:mm:ss} strings. MySQL coerced them against
+     * its timestamp column implicitly, PostgreSQL rejected the query ("operator does not exist:
+     * timestamp without time zone >= character varying"), so they are bound as real timestamps here.
+     */
+    private static Timestamp parseTime(String time) {
+        try {
+            return Timestamp.valueOf(time);
+        } catch (IllegalArgumentException e) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.time.format.invalid", time);
+        }
     }
 }

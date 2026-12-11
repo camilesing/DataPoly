@@ -76,13 +76,16 @@ runModule() {
   return "$status"
 }
 runModule || {
+  # capture the JVM exit code first: the `if` below already overwrites $?, so reading it
+  # at the echo would always log "code 0"
+  rc=$?
   if [ "$SIGNALED" = "1" ]; then
     # graceful stop requested by the container runtime — not a crash, do not retry
     exit 0
   fi
   # one automatic retry: startup races (e.g. aarch64 first-boot SIGBUS) leave the
   # container exited-0 otherwise; a single relaunch is enough to self-heal
-  echo "JVM exited abnormally (code $?), retrying once..."
+  echo "JVM exited abnormally (code $rc), retrying once..."
   sleep 2
   runModule
 }

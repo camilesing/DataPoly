@@ -4,6 +4,7 @@ package com.cs.core.service;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.EntitySearchRequest;
 import com.cs.persistence.dao.ApiAssignmentDao;
@@ -144,21 +145,15 @@ public class ApiGroupServiceTest {
         assertEquals(1, groupRecorder.count("insert"));
 
         groupRecorder.stub("insert", new DuplicateKeyException("dup"));
-        try {
-            service.createGroup("g");
-            fail("duplicate name must translate to CommonException");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS,
+                () -> service.createGroup("g"));
     }
 
     @Test
     public void testUpdateGroupRequiresExistingRow() {
         groupRecorder.stub("selectById", (Object) null);
-        try {
-            service.updateGroup(5L, "new-name");
-            fail("missing group must throw");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                () -> service.updateGroup(5L, "new-name"));
 
         ApiGroupEntity entity = ApiGroupEntity.builder().id(5L).name("old").build();
         groupRecorder.stub("selectById", entity);
@@ -169,28 +164,24 @@ public class ApiGroupServiceTest {
 
     @Test
     public void testDeleteGroupGuards() {
-        try {
-            service.deleteGroup(1L);
-            fail("default group must not be deletable");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_INVALID_ARGUMENT, () -> service.deleteGroup(1L));
+        assertEquals("the default group is refused before any usage lookup: a bad request, not an in-use one",
+                0, assignmentRecorder.count("selectCount") + onlineRecorder.count("selectCount"));
 
         assignmentRecorder.stub("selectCount", 1L);
-        try {
-            service.deleteGroup(5L);
-            fail("group in use by assignments must not be deletable");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED,
+                () -> service.deleteGroup(5L));
         assertEquals(0, groupRecorder.count("deleteById"));
+        assertEquals("refused because of its assignments: the online APIs were not even asked",
+                0, onlineRecorder.count("selectCount"));
 
         assignmentRecorder.stub("selectCount", 0L);
         onlineRecorder.stub("selectCount", 2L);
-        try {
-            service.deleteGroup(5L);
-            fail("group in use by online APIs must not be deletable");
-        } catch (CommonException expected) {
-        }
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED,
+                () -> service.deleteGroup(5L));
         assertEquals(0, groupRecorder.count("deleteById"));
+        assertEquals("this refusal came from the online APIs: that lookup did happen",
+                1, onlineRecorder.count("selectCount"));
     }
 
     @Test

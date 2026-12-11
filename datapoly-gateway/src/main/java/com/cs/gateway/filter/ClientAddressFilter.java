@@ -29,12 +29,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Component
 public class ClientAddressFilter implements GlobalFilter, Ordered {
 
     private static final String TOKEN_PATH = "/token/generate";
+    /** Semicolon path parameters, removed within each segment. */
+    private static final Pattern PATH_PARAMETERS = Pattern.compile(";[^/]*");
     private static final long RATE_WINDOW_MILLIS = 60 * 1000L;
     private static final int RATE_TRACK_MAX_SIZE = 10000;
     private static final MediaType JSON_CONTENT_TYPE =
@@ -105,7 +108,7 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
             return writeJson(response, data, HttpStatus.FORBIDDEN);
         }
 
-        if (TOKEN_PATH.equals(path) && !isTokenRequestAllowed(clientHostAddr)) {
+        if (TOKEN_PATH.equals(tokenPath(path)) && !isTokenRequestAllowed(clientHostAddr)) {
             log.warn("Token generate rate limited for client : {}", clientHostAddr);
             Locale locale = LocaleUtils.resolveLocale(request);
             ResultEntity data = ResultEntity.failed(
@@ -119,6 +122,21 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
                 .header(Constants.REQUEST_HEADER_GATEWAY_IP, InetUtils.getLocalIpStr())
                 .build();
         return chain.filter(exchange.mutate().request(newRequest).build());
+    }
+
+    /**
+     * The request path in the form the token route matches: semicolon path parameters are removed
+     * segment by segment and one trailing slash is dropped. The route predicate is a PathPattern,
+     * which ignores both, and MVC strips them again before the controller runs — so
+     * {@code /token/generate;x=1}, {@code /token/generate/} and {@code /token;x/generate} all reach
+     * the executor, while comparing the raw path let every one of them skip the per-IP limit.
+     */
+    static String tokenPath(String path) {
+        String normalized = PATH_PARAMETERS.matcher(path).replaceAll("");
+        if (normalized.length() > 1 && normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
     }
 
     private boolean isTokenRequestAllowed(String clientHostAddr) {

@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.DataSourceEntity;
@@ -121,6 +122,12 @@ public class DataSourceDaoTest {
         DataSourceEntity entity = new DataSourceEntity();
         recorder.stub("selectOne", entity);
         assertSame(entity, dao.getByName("mysql-prod"));
+
+        // looked up by an equality on the name column, with exactly that name bound
+        AbstractWrapper<?, ?, ?> lookup = wrapperOf("selectOne", 0);
+        assertTrue(lookup.getSqlSegment(), lookup.getSqlSegment().contains("name ="));
+        assertEquals(Collections.singletonList("mysql-prod"),
+                new ArrayList<>(lookup.getParamNameValuePairs().values()));
     }
 
     @Test
@@ -131,6 +138,26 @@ public class DataSourceDaoTest {
         // no-arg and blank text both mean "no filter" — same mapper call shape
         assertEquals(entity, dao.listAll().get(0));
         recorder.calls.get("selectList").forEach(call -> assertNotNull(call[0]));
+
+        // with text: a like on the name column carrying the wrapped text; without: no filter at all
+        AbstractWrapper<?, ?, ?> filtered = wrapperOf("selectList", 0);
+        assertTrue(filtered.getSqlSegment(), filtered.getSqlSegment().contains("name LIKE"));
+        assertEquals(Collections.singletonList("%prod%"),
+                new ArrayList<>(filtered.getParamNameValuePairs().values()));
+        AbstractWrapper<?, ?, ?> unfiltered = wrapperOf("selectList", 1);
+        assertFalse(unfiltered.getSqlSegment(), unfiltered.getSqlSegment().contains("LIKE"));
+        assertTrue(unfiltered.getParamNameValuePairs().values().isEmpty());
+    }
+
+    /**
+     * The wrapper of call number {@code round} of mapper method {@code method}; rendering it is
+     * also what binds its parameters.
+     */
+    private AbstractWrapper<?, ?, ?> wrapperOf(String method, int round) {
+        AbstractWrapper<?, ?, ?> wrapper =
+                (AbstractWrapper<?, ?, ?>) recorder.calls.get(method).get(round)[0];
+        wrapper.getSqlSegment();
+        return wrapper;
     }
 
     @Test

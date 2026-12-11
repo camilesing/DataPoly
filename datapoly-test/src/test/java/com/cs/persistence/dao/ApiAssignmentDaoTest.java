@@ -208,6 +208,24 @@ public class ApiAssignmentDaoTest {
         assertFalse(dao.existsGroupById(2L));
         assertTrue(dao.existsModuleById(1L));
         assertFalse(dao.existsModuleById(2L));
+
+        // each existence check asks for rows of its own foreign key: the count alone would not
+        // notice one of them counting by the wrong column
+        assertCountsRowsOf(assignmentRecorder, 0, "datasource_id", 1L);
+        assertCountsRowsOf(assignmentRecorder, 2, "group_id", 1L);
+        assertCountsRowsOf(assignmentRecorder, 4, "module_id", 1L);
+    }
+
+    /**
+     * The count probe of the mapper call number {@code round} asks for rows with {@code id} in
+     * {@code column} — and binds nothing else.
+     */
+    private static void assertCountsRowsOf(Recorder recorder, int round, String column, Long id) {
+        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls.get("selectCount").get(round)[0];
+        // rendering the segment is also what binds the parameters the probe reads back
+        assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains(column + " ="));
+        assertEquals("exactly the foreign key is bound", Collections.singletonList(id),
+                new ArrayList<>(probe.getParamNameValuePairs().values()));
     }
 
     @Test

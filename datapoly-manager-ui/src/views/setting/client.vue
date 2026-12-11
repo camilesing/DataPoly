@@ -200,7 +200,7 @@
                   style="display:inline-block;">
               {{ $t('setting.tokenLife') }}
               <el-tooltip effect="dark"
-                          :content="$t('mcp.toolDescTip')"
+                          :content="$t('setting.tokenLifeTip')"
                           placement="bottom">
                 <i class='el-icon-question' />
               </el-tooltip>
@@ -222,7 +222,8 @@
       </el-dialog>
 
       <el-dialog :title="$t('setting.viewSecret')"
-                 :visible.sync="ShowSecretDialog">
+                 :visible.sync="ShowSecretDialog"
+                 @close="clearSecret">
         <el-input type="input"
                   style="width:55%"
                   id="secretTextInput"
@@ -277,6 +278,8 @@ export default {
       showAuthDialog: false,
       ShowSecretDialog: false,
       clientSecret: '',
+      // 读取密钥的请求序号：关框即作废还在路上的读取
+      secretRequestId: 0,
       authTypes: [{ type: 'token', name: 'Token', description: '', defaultType: true }],
       createform: {
         name: "",
@@ -474,6 +477,8 @@ export default {
     handleSizeChange: function (pageSize) {
       this.loading = true;
       this.pageSize = pageSize;
+      // a smaller page size can leave the current page beyond the last row: back to page 1
+      this.currentPage = 1;
       this.loadData();
     },
     handleCurrentChange: function (currentPage) {
@@ -481,10 +486,25 @@ export default {
       this.currentPage = currentPage;
       this.loadData();
     },
+    // The plaintext must not outlive the box: closed, it stayed in the component's state
+    clearSecret: function () {
+      this.clientSecret = ''
+      // closing the box also retires the read still on its way: its answer, arriving later,
+      // must not put the plaintext back
+      this.secretRequestId++
+    },
     handleShowSecret: function (index, row) {
+      // opens empty: the secret of the app shown before must not be on screen (and copyable)
+      // while this one is on its way, or for good when its request fails
+      this.clientSecret = ''
       this.ShowSecretDialog = true
+      const requestId = ++this.secretRequestId
       this.$http.get("/datapoly/manager/api/v1/client/secret/" + row.id)
         .then((res) => {
+          // closed in the meantime, or reopened for another app: this read is out of date
+          if (requestId !== this.secretRequestId) {
+            return
+          }
           if (0 === res.data.code) {
             this.clientSecret = res.data.data
           } else {
@@ -499,14 +519,23 @@ export default {
       this.$message.success(this.$t('setting.copySuccess'))
     },
     handleAuthorize: function (index, row) {
-      this.showAuthDialog = true
       this.$http.get("/datapoly/manager/api/v1/client/auth/" + row.id)
         .then((res) => {
+          // The endpoint answers the array itself, so a failure body ({code, message}) is not one.
+          // Iterating it threw without a word, the box showed every group unticked, and saving
+          // that wiped the app's authorisations: the box only opens once the list is in hand.
+          if (!Array.isArray(res.data)) {
+            alert(this.$t('message.operationFailed') + (res.data && res.data.message ? res.data.message : ''));
+            return
+          }
           this.selectList = []
           this.clientId = row.id
           for (let item of res.data) {
             this.selectList.push(item.id)
           }
+          this.showAuthDialog = true
+        }).catch(() => {
+          alert(this.$t('message.operationFailed'));
         })
     },
     handleSaveAuth: function () {

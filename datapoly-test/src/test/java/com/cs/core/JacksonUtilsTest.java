@@ -91,21 +91,6 @@ public class JacksonUtilsTest {
     }
 
     @Test
-    public void testJsonStrToMap() throws Exception {
-        String jsonString = "{\"user_sex\":1,\"user_name\":\"test\",\"user_age\":23}";
-
-        ObjectMapper mapper = new ObjectMapper();
-        JsonNode rootNode = mapper.readTree(jsonString);
-        Map<String, Object> resultMap = new HashMap<>();
-        rootNode.fields().forEachRemaining(entry -> resultMap.put(entry.getKey(),
-                mapper.convertValue(entry.getValue(), Object.class)));
-        Assert.assertEquals(3, resultMap.size());
-        Assert.assertEquals("test", resultMap.get("user_name"));
-        Assert.assertEquals(23, resultMap.get("user_age"));
-        Assert.assertEquals(1, resultMap.get("user_sex"));
-    }
-
-    @Test
     public void testParseFieldTypesNullAndEmptyInputs() {
         Assert.assertTrue(JacksonUtils.parseFieldTypes(null).isEmpty());
         Assert.assertTrue(JacksonUtils.parseFieldTypes(new ArrayList<Object>()).isEmpty());

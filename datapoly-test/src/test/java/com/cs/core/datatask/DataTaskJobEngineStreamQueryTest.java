@@ -288,10 +288,16 @@ public class DataTaskJobEngineStreamQueryTest {
         // reads never commit, the engine restores auto-commit before closing, and
         // restore + close happen after the statement finished
         Assert.assertFalse(trace.committed);
-        Assert.assertTrue(indexOf(trace.calls, "conn.setAutoCommit")
-                < indexOf(trace.calls, "conn.prepareStatement"));
-        Assert.assertTrue(lastIndexOf(trace.calls, "conn.setAutoCommit") > indexOf(trace.calls, "stmt.close"));
-        Assert.assertTrue(lastIndexOf(trace.calls, "conn.setAutoCommit") < indexOf(trace.calls, "conn.close"));
+        int switchedOff = indexOfRequired(trace.calls, "conn.setAutoCommit");
+        int prepared = indexOfRequired(trace.calls, "conn.prepareStatement");
+        int lastRestore = lastIndexOfRequired(trace.calls, "conn.setAutoCommit");
+        int statementClosed = indexOfRequired(trace.calls, "stmt.close");
+        int connectionClosed = indexOfRequired(trace.calls, "conn.close");
+        Assert.assertEquals("off before the statement, and back on once after it: exactly two toggles",
+                2, count(trace.calls, "conn.setAutoCommit"));
+        Assert.assertTrue("auto-commit is switched off before the statement is prepared", switchedOff < prepared);
+        Assert.assertTrue("and restored only after the statement finished", lastRestore > statementClosed);
+        Assert.assertTrue("the restore happens before the connection goes back to the pool", lastRestore < connectionClosed);
         Assert.assertTrue(trace.closed);
     }
 
@@ -312,9 +318,13 @@ public class DataTaskJobEngineStreamQueryTest {
         // DML now runs outside autocommit: rows must be committed, and the commit
         // lands after execute but before restore + close
         Assert.assertTrue(trace.committed);
-        Assert.assertTrue(indexOf(trace.calls, "conn.commit") > indexOf(trace.calls, "stmt.execute"));
-        Assert.assertTrue(indexOf(trace.calls, "conn.commit") < lastIndexOf(trace.calls, "conn.setAutoCommit"));
-        Assert.assertTrue(lastIndexOf(trace.calls, "conn.setAutoCommit") < indexOf(trace.calls, "conn.close"));
+        int executed = indexOfRequired(trace.calls, "stmt.execute");
+        int committed = indexOfRequired(trace.calls, "conn.commit");
+        int lastRestore = lastIndexOfRequired(trace.calls, "conn.setAutoCommit");
+        int connectionClosed = indexOfRequired(trace.calls, "conn.close");
+        Assert.assertTrue("the commit lands after execute", committed > executed);
+        Assert.assertTrue("but before the restore", committed < lastRestore);
+        Assert.assertTrue("and the restore before the close", lastRestore < connectionClosed);
     }
 
     @Test
@@ -336,15 +346,28 @@ public class DataTaskJobEngineStreamQueryTest {
         Assert.assertTrue(trace.closed);
     }
 
-    private static int indexOf(List<String> calls, String name) {
-        return calls.indexOf(name);
-    }
-
-    private static int lastIndexOf(List<String> calls, String name) {
-        return calls.lastIndexOf(name);
-    }
-
     private static boolean contains(List<String> calls, String name) {
         return calls.contains(name);
+    }
+
+    private static int count(List<String> calls, String name) {
+        return Collections.frequency(calls, name);
+    }
+
+    /**
+     * Index of a call the test compares against. A missing call is -1, and {@code someIndex > -1} /
+     * {@code -1 < someIndex} are silently true, so an order assertion built on it passes without the call
+     * ever having happened.
+     */
+    private static int indexOfRequired(List<String> calls, String name) {
+        int index = calls.indexOf(name);
+        Assert.assertTrue("the call " + name + " never happened; trace: " + calls, index >= 0);
+        return index;
+    }
+
+    private static int lastIndexOfRequired(List<String> calls, String name) {
+        int index = calls.lastIndexOf(name);
+        Assert.assertTrue("the call " + name + " never happened; trace: " + calls, index >= 0);
+        return index;
     }
 }

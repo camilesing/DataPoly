@@ -142,20 +142,24 @@ export default {
           setAuth('role', res.data.data.role || '');
           // 拉取自己的有效权限矩阵，进入后菜单/按钮按它裁剪（utils/permissions.js 唯一判据）
           refreshPermissions(this.$http);
+          // Entering the app depends on the login alone. The version request only supplies the
+          // number shown in the header, so it neither holds up nor cancels the navigation —
+          // a failed one used to leave a signed-in user on the login page
+          this.$message(this.$t('login.loginSuccess'));
+          this.$router.push({ path: '/dashboard' }).catch(() => {
+            // the navigation itself failed and this page is still showing: unlock the button
+            this.resetLoading();
+          });
           this.$http.get("/datapoly/manager/api/v1/health/version").then(
             res => {
               if (0 === res.data.code) {
                 setAuth('version', res.data.data);
-                this.$message(this.$t('login.loginSuccess'));
-                this.$router.push({ path: '/dashboard' });
-              } else {
+              } else if (res.data.message) {
                 this.$message(res.data.message);
               }
-              this.resetLoading();
             }
           ).catch(() => {
-            // Version check failure must not leave the login button disabled forever
-            this.resetLoading();
+            // no version number is a display problem only, the session is already valid
           });
         } else {
           this.showMessageBox(this.$t('login.loginError') + res.data.message);
@@ -163,7 +167,7 @@ export default {
         }
       }).catch(error => {
         this.resetLoading();
-        this.showMessageBox(this.$t('login.loginError') + (error || this.$t('login.connectionFailed')));
+        this.showMessageBox(this.$t('login.loginError') + ((error && error.message) || this.$t('login.connectionFailed')));
       })
     }
   }

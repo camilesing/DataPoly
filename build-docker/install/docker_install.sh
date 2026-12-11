@@ -28,6 +28,7 @@ cat > /etc/docker/daemon.json <<EOF
 EOF
 service docker restart
 
-curl -L https://github.com/docker/compose/releases/download/v2.2.2/docker-compose-`uname -s`-`uname -m` > /usr/local/bin/docker-compose && chmod +x /usr/local/bin/docker-compose
-docker-compose --version
+# get.docker.com 安装 docker-ce 时已带 docker compose 插件（up.sh 用的就是 `docker compose`），
+# 不再另行下载独立的 docker-compose 二进制（既多余，又绕过了包管理器的校验）；这里只确认插件可用。
+docker compose version
 

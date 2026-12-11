@@ -13,6 +13,7 @@ import com.cs.core.service.*;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.MediaType;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -25,6 +26,14 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @Tag(name = "API配置接口")
+// Class-level @Validated keeps this controller behind the method-validation proxy, which is what enforces
+// the parameter constraints below (e.g. @NotEmpty on the export body): it answers ConstraintViolationException,
+// and ExceptionController maps that to an invalid argument. The annotation also switches Spring MVC's built-in
+// method validation off for this class (HandlerMethod.MethodValidationInitializer#checkArguments returns false
+// for a @Validated class); that built-in path raises HandlerMethodValidationException, and only for a controller
+// without the annotation. Both paths end in a 400. The annotation stays so that the constraints do not depend
+// on whether the built-in validation happens to trigger.
+@Validated
 @RestController
 @RequestMapping(value = Constants.MANAGER_API_V1 + "/assignment")
 public class ApiAssignmentController {

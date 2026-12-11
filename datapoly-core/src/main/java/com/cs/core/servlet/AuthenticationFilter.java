@@ -78,7 +78,16 @@ public class AuthenticationFilter implements Filter {
         HttpServletResponse response = (HttpServletResponse) resp;
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(Charsets.UTF_8.name());
-        String path = request.getRequestURI().substring(Constants.API_PATH_PREFIX.length() + 2);
+        // The servlet mapping /api/* also matches the bare /api, and the URI carries the context
+        // path when one is configured: strip what precedes the prefix and let a remainder that is
+        // too short fall through to the "path not exists" answer instead of an index-out-of-bounds.
+        String requestUri = Optional.ofNullable(request.getRequestURI()).orElse("");
+        String contextPath = request.getContextPath();
+        if (null != contextPath && !contextPath.isEmpty() && requestUri.startsWith(contextPath)) {
+            requestUri = requestUri.substring(contextPath.length());
+        }
+        String path = requestUri.length() > Constants.API_PATH_PREFIX.length() + 2
+                ? requestUri.substring(Constants.API_PATH_PREFIX.length() + 2) : "";
         HttpMethodEnum method = Optional.ofNullable(HttpMethodEnum.of(request.getMethod().toUpperCase()))
                 .orElse(HttpMethodEnum.GET);
         // Local short-TTL metadata cache (A2): deploys/offlines take effect within one TTL at most; negative results (404 path) are also cached
@@ -253,8 +262,15 @@ public class AuthenticationFilter implements Filter {
             return;
         }
 
-        Map<String, String> dataModel = AlarmModelUtils.getBusinessModel(config, record, timestamp);
-        unifyAlarmOpsService.triggerAlarm(dataModel);
+        // This runs on its own thread: an exception here would vanish into the Future without a
+        // trace, so the alarm failure is logged where the failed request can be correlated with it
+        try {
+            Map<String, String> dataModel = AlarmModelUtils.getBusinessModel(config, record, timestamp);
+            unifyAlarmOpsService.triggerAlarm(dataModel);
+        } catch (Exception e) {
+            log.error("Failed to trigger failure alarm for api [{}], status [{}]: {}", config.getId(), status,
+                    e.getMessage(), e);
+        }
     }
 
     /**

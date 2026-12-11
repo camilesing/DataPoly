@@ -25,10 +25,14 @@ public class AdminPasswordInitializerTest {
         String updatedUsername;
         String updatedHash;
         int updateCount;
+        /** How often the admin row was looked up: "nothing was written" alone cannot tell a
+         *  swallowed failure or an empty property from a method that never ran at all. */
+        int findCalls;
         boolean fail;
 
         @Override
         public SystemUserEntity findByUsername(String username) {
+            findCalls++;
             if (fail) {
                 throw new IllegalStateException("dao down");
             }
@@ -106,6 +110,7 @@ public class AdminPasswordInitializerTest {
 
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
+        assertEquals("the admin row was looked up and simply not there", 1, userDao.findCalls);
     }
 
     @Test
@@ -133,6 +138,7 @@ public class AdminPasswordInitializerTest {
 
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
+        assertEquals("the row was read and its hash compared, not skipped", 1, userDao.findCalls);
     }
 
     @Test
@@ -154,6 +160,7 @@ public class AdminPasswordInitializerTest {
 
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
+        assertEquals("the row was read before the warning decision", 1, userDao.findCalls);
     }
 
     @Test
@@ -164,6 +171,7 @@ public class AdminPasswordInitializerTest {
 
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
+        assertEquals("the row was read and its hash compared before nothing was done", 1, userDao.findCalls);
     }
 
     @Test
@@ -172,6 +180,9 @@ public class AdminPasswordInitializerTest {
 
         initializer.initAdminPassword();
 
+        // the lookup really happened and its failure was swallowed — as opposed to the method never
+        // having consulted the database
+        assertEquals(1, userDao.findCalls);
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
     }

@@ -234,6 +234,8 @@
             <outputDirectory>lib/common</outputDirectory>
             <excludes>
                 <exclude>datapoly-executor-*.jar</exclude>
+                <!-- 注意：netty-* 不在此排除——executor 自身依赖的 netty 仍随本 fileSet 进 lib/common；
+                     下方 gateway fileSet 的 netty 排除只作用于 gateway 一侧 -->
                 <exclude>spring-boot-starter-tomcat-*.jar</exclude>
                 <exclude>spring-boot-starter-web-*.jar</exclude>
                 <exclude>tomcat-embed-websocket-*.jar</exclude>
@@ -283,8 +285,11 @@
                 <exclude>spring-cloud-starter-gateway-*.jar</exclude>
                 <exclude>spring-cloud-gateway-server-*.jar</exclude>
 
-                <!-- netty belongs to the webflux stack only: leaving it in lib/common puts
-                     the whole netty family on the tomcat-based manager/executor classpath -->
+                <!-- netty belongs to the webflux stack: keeping the gateway-side netty out of lib/common
+                     avoids putting the whole netty family on the tomcat-based manager/executor classpath.
+                     The scope of this exclude is the gateway fileSet only: the executor fileSet above does not
+                     exclude netty, so the netty-* jars the executor itself depends on still land in lib/common
+                     (harmless there, just not sorted out — do not read this as "no netty in common") -->
                 <exclude>netty-*.jar</exclude>
                 <exclude>reactor-netty-*.jar</exclude>
             </excludes>

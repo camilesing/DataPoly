@@ -11,7 +11,7 @@
         <img src="../../assets/user_v2.jpg"
              alt="user" />
       </div>
-      <el-dropdown-menu solt="dropdown">
+      <el-dropdown-menu slot="dropdown">
         <el-dropdown-item>
           <router-link to="/user/self">
             <i class="el-icon-s-custom"></i>{{ $t('common.personalInfo') }}
@@ -44,7 +44,20 @@ export default {
     this.nickname = getAuth("realname");
     this.version = getAuth("version");
   },
+  mounted () {
+    // The version number usually arrives after this header mounted (login navigates first and
+    // fetches it afterwards, see views/login/index.vue): re-read it when it is stored
+    window.addEventListener('storage', this.syncVersion)
+  },
+  beforeDestroy () {
+    window.removeEventListener('storage', this.syncVersion)
+  },
   methods: {
+    syncVersion (event) {
+      if (event.key === 'version') {
+        this.version = getAuth('version')
+      }
+    },
     hadleLogout () {
       // The server revokes the session only if the logout request still carries the
       // token; utils/logout.js sends it before the local login state is cleared

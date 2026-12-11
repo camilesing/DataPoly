@@ -97,7 +97,7 @@ public class McpManageService {
                             .build()
             );
         } catch (DuplicateKeyException e) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "client name already exists");
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "mcp.client.name.exists");
         }
     }
 
@@ -117,7 +117,7 @@ public class McpManageService {
         try {
             mcpClientDao.updateById(clientEntity);
         } catch (DuplicateKeyException e) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "module name already exists");
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "mcp.client.name.exists");
         }
     }
 
@@ -168,7 +168,7 @@ public class McpManageService {
             // Registry mutation runs after commit so a rollback cannot diverge memory from the database
             registerAfterCommitOrRun(() -> addMcpTool(toolEntity));
         } catch (DuplicateKeyException e) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "tool name already exists");
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "mcp.tool.name.exists");
         }
     }
 

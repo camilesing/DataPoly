@@ -8,6 +8,7 @@ import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.*;
+import java.net.*;
 import java.nio.file.Paths;
 import java.security.*;
 import java.util.*;
@@ -47,7 +48,12 @@ public final class PomVersionUtils {
     }
 
     private static String getProjectVersionFromFile(String classPath) {
-        String basePath = classPath.substring(0, classPath.indexOf("/classes/"));
+        int classesIdx = classPath.indexOf("/classes/");
+        if (classesIdx < 0) {
+            // no classes directory on the path (a test-classes directory shadowing the jar, say): nothing to look up
+            return null;
+        }
+        String basePath = classPath.substring(0, classesIdx);
         basePath = URLUtil.decode(FileUtil.normalize(basePath));
         File propertiesFile = Paths.get(basePath, "maven-archiver", "pom.properties").toFile();
         if (propertiesFile.exists()) {
@@ -59,7 +65,7 @@ public final class PomVersionUtils {
     private static String getProjectVersionFromJar(Class<?> clazz) {
         ProtectionDomain protectionDomain = clazz.getProtectionDomain();
         CodeSource codeSource = protectionDomain.getCodeSource();
-        try (JarFile jarFile = new JarFile(codeSource.getLocation().getPath())) {
+        try (JarFile jarFile = new JarFile(jarLocation(codeSource))) {
             Enumeration<JarEntry> entries = jarFile.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
@@ -72,6 +78,21 @@ public final class PomVersionUtils {
             log.warn("Get project version from jar failed:{}", e.getMessage(), e);
         }
         return null;
+    }
+
+    /**
+     * The jar as a filesystem path. A code source URL is percent-encoded, so a jar under a directory with a
+     * space or a non-ASCII name has to be decoded before it can be opened. A URL that is no usable file URI
+     * (a nested one inside a fat jar, for one) falls back to the decoded path, which then reports the jar as
+     * missing — as it always did.
+     */
+    private static File jarLocation(CodeSource codeSource) {
+        URL location = codeSource.getLocation();
+        try {
+            return Paths.get(location.toURI()).toFile();
+        } catch (URISyntaxException | RuntimeException e) {
+            return new File(URLUtil.decode(FileUtil.normalize(location.getPath())));
+        }
     }
 
     private static String extractPomVersion(InputStream inputStream) {

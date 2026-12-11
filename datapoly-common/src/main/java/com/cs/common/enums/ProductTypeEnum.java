@@ -158,7 +158,9 @@ public enum ProductTypeEnum {
                             "SELECT * FROM (SELECT TMP_PAGE.*,ROWNUMBER() OVER() AS ROW_ID FROM ( %s ) AS TMP_PAGE) ALIAS WHERE ROW_ID BETWEEN ? AND ?")
                     .pageConsumer(
                             (page, size, parameters) -> {
-                                parameters.add((page - 1) * size);
+                                // ROWNUMBER() counts from 1, so the window is (page - 1) * size + 1 .. page * size:
+                                // starting at (page - 1) * size it also returned the last row of the page before
+                                parameters.add((page - 1) * size + 1);
                                 parameters.add(page * size);
                             }
                     ).build()),

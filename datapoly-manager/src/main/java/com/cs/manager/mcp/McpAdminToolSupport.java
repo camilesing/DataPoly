@@ -4,6 +4,7 @@ package com.cs.manager.mcp;
 
 import cn.hutool.core.exceptions.ExceptionUtil;
 import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Lists;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.Map;
@@ -19,6 +21,7 @@ import java.util.Map;
 /**
  * 管理 MCP 工具的公共支撑：JSON Schema 构建、参数提取与转换、结果包装。
  */
+@Slf4j
 public final class McpAdminToolSupport {
 
     // Agent 传参可能带多余字段,与 Spring Boot 默认一致地忽略未知属性
@@ -122,9 +125,10 @@ public final class McpAdminToolSupport {
         return OBJECT_MAPPER.convertValue(arguments, type);
     }
 
+    /** Agents often send ids as JSON strings ("1"): converted on demand instead of cast. */
     public static Long getLong(Map<String, Object> arguments, String key) {
         Object value = arguments.get(key);
-        return null == value ? null : ((Number) value).longValue();
+        return null == value ? null : convert(value, key, Long.class);
     }
 
     public static String getString(Map<String, Object> arguments, String key) {
@@ -132,9 +136,22 @@ public final class McpAdminToolSupport {
         return null == value ? null : value.toString();
     }
 
+    /** Agents often send flags as JSON strings ("true"): converted on demand instead of cast. */
     public static Boolean getBoolean(Map<String, Object> arguments, String key) {
         Object value = arguments.get(key);
-        return null == value ? null : (Boolean) value;
+        return null == value ? null : convert(value, key, Boolean.class);
+    }
+
+    /**
+     * Jackson coerces where it reasonably can ("1" to 1, "true" to true); what it cannot convert
+     * is a bad argument and reaches the agent as a failed tool result naming the key.
+     */
+    private static <T> T convert(Object value, String key, Class<T> type) {
+        try {
+            return OBJECT_MAPPER.convertValue(value, type);
+        } catch (IllegalArgumentException e) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.invalid.param.value", key);
+        }
     }
 
     public static List<Long> getLongList(Map<String, Object> arguments, String key) {
@@ -161,6 +178,9 @@ public final class McpAdminToolSupport {
                     ? exception.getCode().getCode() + ":" + t.getMessage()
                     : t.getMessage();
         } else {
+            // Not a business failure (NPE, lost connection, a DataAccessException): the agent only
+            // gets one line, so the stack trace has to stay on the server
+            log.warn("Admin MCP tool call failed", t);
             message = null != t.getMessage() ? t.getMessage() : ExceptionUtil.getRootCauseMessage(t);
         }
         return new CallToolResult(Lists.newArrayList(new TextContent("操作异常: " + message)), true);

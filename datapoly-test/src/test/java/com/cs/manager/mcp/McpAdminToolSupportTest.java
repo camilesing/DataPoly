@@ -3,6 +3,8 @@ package com.cs.manager.mcp;
 
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.manager.EnglishMessages;
+import com.cs.manager.WarnLogCapture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -110,6 +112,65 @@ public class McpAdminToolSupportTest {
         assertTrue(textOf(withData).contains("\"id\":42"));
     }
 
+    /** Agents often send numbers and flags as strings; the getters convert instead of casting. */
+    @Test
+    public void typedGettersAcceptStringSpellingsOfNumbersAndFlags() {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("id", "1");
+        arguments.put("manage", "true");
+        arguments.put("alsoId", 3.0);
+
+        assertEquals(Long.valueOf(1), McpAdminToolSupport.getLong(arguments, "id"));
+        assertEquals(Boolean.TRUE, McpAdminToolSupport.getBoolean(arguments, "manage"));
+        assertEquals(Long.valueOf(3), McpAdminToolSupport.getLong(arguments, "alsoId"));
+    }
+
+    @Test
+    public void unconvertibleValueIsAnInvalidArgumentNamingTheKey() {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("id", "abc");
+        arguments.put("manage", "yes");
+
+        EnglishMessages.run(() -> {
+            try {
+                McpAdminToolSupport.getLong(arguments, "id");
+                fail("expected an invalid-argument failure for id");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                assertEquals("Invalid param value: [id]", e.getMessage());
+            }
+            try {
+                McpAdminToolSupport.getBoolean(arguments, "manage");
+                fail("expected an invalid-argument failure for manage");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                assertEquals("Invalid param value: [manage]", e.getMessage());
+            }
+        });
+    }
+
+    /** A business failure is the tool's own answer and stays quiet; anything else leaves a trace. */
+    @Test
+    public void failStaysQuietForBusinessFailuresAndTracesTheRest() {
+        WarnLogCapture captured = WarnLogCapture.attach(McpAdminToolSupport.class);
+        try {
+            CallToolResult quiet = McpAdminToolSupport.fail(
+                    new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, "id not found"));
+            assertTrue(quiet.getIsError());
+            assertTrue("a business failure needs no server-side trace", captured.messages().isEmpty());
+
+            IllegalStateException fault = new IllegalStateException("boom");
+            CallToolResult traced = McpAdminToolSupport.fail(fault);
+            assertTrue(traced.getIsError());
+            assertTrue(textOf(traced).contains("boom"));
+            assertEquals("an unexpected failure is logged once, with its stack trace",
+                    1, captured.withThrowable().size());
+            assertEquals("boom", captured.withThrowable().get(0).getThrowableProxy().getMessage());
+        } finally {
+            captured.detach();
+        }
+    }
+
     @Test
     public void failCarriesErrorCodeAndMessage() {
         CallToolResult result = McpAdminToolSupport.fail(
@@ -117,8 +178,9 @@ public class McpAdminToolSupportTest {
 
         assertTrue(result.getIsError());
         String text = textOf(result);
-        assertTrue(text.contains("3"));
-        assertTrue(text.contains("id not found"));
+        // the agent is told the business code and what went wrong, in the documented shape
+        assertTrue(text, text.startsWith("操作异常: 3:"));
+        assertTrue(text, text.contains("id not found"));
     }
 
     @Test

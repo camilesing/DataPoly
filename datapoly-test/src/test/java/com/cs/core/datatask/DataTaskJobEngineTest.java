@@ -18,14 +18,17 @@ import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.driver.DriverLoadService;
 import com.cs.core.util.DataSourceUtils;
+import com.cs.core.util.DriverJarTestSupport;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ApplicationEvent;
@@ -47,8 +50,22 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class DataTaskJobEngineTest {
+
+    /** Thread the engine names its lease keeper; counted around the class so that no keeper outlives it. */
+    private static final String LEASE_KEEPER_THREAD_NAME = "data-task-lease-keeper";
+    /** Lease window injected into every engine of this class: keeper interval and lease deadline derive from it. */
+    private static final int LEASE_SECONDS = 3;
+    /** Refreshes a blocking delegated statement waits for before it returns. */
+    private static final int EXPECTED_LEASE_REFRESHES = 2;
+
+    private static int keeperThreadsBeforeClass;
+    private static Set<java.nio.file.Path> h2DriverDirsBeforeClass;
+    /** Driver paths whose loaders were registered before this class ran: none this class adds may survive it. */
+    private static Set<String> driverPathsBeforeClass;
 
     // ------------------------------------------------------------------ fakes
 
@@ -162,9 +179,18 @@ public class DataTaskJobEngineTest {
         String successUri;
         String successInfoJson;
         String failureMessage;
-        int heartbeats;
+        /** written by the lease-keeper thread and read by the test thread */
+        volatile int heartbeats;
         /** lease-only renewals of the row pipeline (they leave the row count alone) */
         volatile int leaseRenewals;
+        /** job id, wall-clock time and lease deadline of every heartbeat, in call order */
+        final List<Long> heartbeatIds = Collections.synchronizedList(new ArrayList<Long>());
+        final List<Long> heartbeatAt = Collections.synchronizedList(new ArrayList<Long>());
+        final List<Long> heartbeatDeadlines = Collections.synchronizedList(new ArrayList<Long>());
+        /** the boolean each heartbeat returned to the engine; one that threw records nothing */
+        final List<Boolean> heartbeatResults = Collections.synchronizedList(new ArrayList<Boolean>());
+        /** when set, opened once per heartbeat: tests wait on it instead of sleeping for a fixed time */
+        volatile CountDownLatch heartbeatLatch;
         List<Long> claimPendingResult = Collections.emptyList();
         int reapExpiredResult;
         String reapedMessage;
@@ -173,6 +199,11 @@ public class DataTaskJobEngineTest {
         private int getByIdCalls;
         /** Optional per-call script of Boolean / RuntimeException results for the lease keeper. */
         final java.util.Queue<Object> heartbeatScript = new java.util.ArrayDeque<>();
+        /**
+         * false stands for "the conditional RUNNING update flipped no row": another writer (the
+         * lease reaper) owned the record first. The stored status is then left as the test set it.
+         */
+        boolean finishResult = true;
 
         @Override
         public DataTaskJobEntity getById(Long id) {
@@ -185,15 +216,24 @@ public class DataTaskJobEngineTest {
         @Override
         public boolean heartbeat(Long id, long totalRows, java.sql.Timestamp leaseExpireAt) {
             heartbeats++;
+            heartbeatIds.add(id);
+            heartbeatAt.add(System.currentTimeMillis());
+            heartbeatDeadlines.add(null == leaseExpireAt ? null : leaseExpireAt.getTime());
             current.setTotalRows(totalRows);
+            CountDownLatch latch = heartbeatLatch;
+            if (null != latch) {
+                latch.countDown();
+            }
+            boolean result = true;
             if (!heartbeatScript.isEmpty()) {
                 Object next = heartbeatScript.poll();
                 if (next instanceof RuntimeException) {
                     throw (RuntimeException) next;
                 }
-                return (Boolean) next;
+                result = (Boolean) next;
             }
-            return true;
+            heartbeatResults.add(result);
+            return result;
         }
 
         @Override
@@ -220,28 +260,30 @@ public class DataTaskJobEngineTest {
             this.successRows = totalRows;
             this.successUri = artifactUri;
             this.successInfoJson = artifactInfo;
-            current.setStatus(DataTaskStatus.SUCCESS);
-            return true;
+            if (finishResult) {
+                current.setStatus(DataTaskStatus.SUCCESS);
+            }
+            return finishResult;
         }
 
         @Override
         public boolean finishFailure(Long id, String errorMessage, long totalRows,
                                      java.sql.Timestamp finishTime) {
             this.failureMessage = errorMessage;
-            if (null != current) {
+            if (finishResult && null != current) {
                 current.setStatus(DataTaskStatus.FAILED);
             }
-            return true;
+            return finishResult;
         }
 
         @Override
         public boolean finishCanceled(Long id, String errorMessage, long totalRows,
                                       java.sql.Timestamp finishTime) {
             this.failureMessage = errorMessage;
-            if (null != current) {
+            if (finishResult && null != current) {
                 current.setStatus(DataTaskStatus.CANCELED);
             }
-            return true;
+            return finishResult;
         }
     }
 
@@ -297,6 +339,8 @@ public class DataTaskJobEngineTest {
     private boolean rowPipelineRan;
     private RecordingDataSourceDao dataSourceDao = new RecordingDataSourceDao();
     private List<DataTaskEvent> events = new ArrayList<>();
+    /** Engines built through the helpers of this class: their lease keeper is stopped again in tearDown. */
+    private final List<DataTaskJobEngine> engines = new ArrayList<>();
 
     // ------------------------------------------------------------------ helpers
 
@@ -319,6 +363,37 @@ public class DataTaskJobEngineTest {
                 .build();
         def.setResponseFormat(Collections.emptyMap());
         return def;
+    }
+
+    /** Registers an engine so that tearDown stops the lease keeper it may have started. */
+    private <T extends DataTaskJobEngine> T tracked(T engine) {
+        engines.add(engine);
+        return engine;
+    }
+
+    /**
+     * Blocks until the lease keeper produced what the test waits for. A fixed sleep used to stand in for
+     * this and had to guess the keeper's schedule, which is what made these tests flaky on a busy machine.
+     */
+    private static void awaitOrFail(CountDownLatch latch, String what) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError(what + " (nothing happened for 10 s)");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(what + " (interrupted while waiting)", e);
+        }
+    }
+
+    private static int liveLeaseKeeperThreads() {
+        int live = 0;
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (LEASE_KEEPER_THREAD_NAME.equals(thread.getName()) && thread.isAlive()) {
+                live++;
+            }
+        }
+        return live;
     }
 
     private DataTaskJobEntity jobFor(DataTaskDefEntity def) {
@@ -357,7 +432,9 @@ public class DataTaskJobEngineTest {
         EventCollector collector = new EventCollector();
         DataTaskTestSupport.setField(engineInstance, "eventPublisher", collector);
         events = collector.events;
-        return engineInstance;
+        // explicit, as Spring would inject it: the lease keeper's interval and deadline derive from it
+        DataTaskTestSupport.setField(engineInstance, "leaseSeconds", LEASE_SECONDS);
+        return tracked(engineInstance);
     }
 
     /** Definition authored for server-side delivery: one query, ${} inlined parameters. */
@@ -484,6 +561,136 @@ public class DataTaskJobEngineTest {
         Assert.assertTrue(sink.sessions.isEmpty());
         Assert.assertTrue(String.valueOf(jobDao.failureMessage).contains("boom"));
         Assert.assertNull(jobDao.successUri);
+        Assert.assertEquals(1, events.size());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
+    }
+
+    /**
+     * Regression: abort() is extension code. When it threw, the terminal state and the event were
+     * both skipped — the job stayed RUNNING until the lease reaper rewrote it and the real reason
+     * was lost.
+     */
+    @Test
+    public void sinkAbortFailureStillFinalizesTheRecordAndPublishesTheEvent() throws Exception {
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = jobFor(definition());
+        final int[] aborts = {0};
+        DataTaskSink explodingSink = new DataTaskSink() {
+            @Override
+            public String type() {
+                return "stub";
+            }
+
+            @Override
+            public SinkSession openSession(SinkRequest request) {
+                return new SinkSession() {
+                    @Override
+                    public boolean writeRows(Iterable<List<Object>> batch) {
+                        return true;
+                    }
+
+                    @Override
+                    public SinkOutcome complete() {
+                        return null;
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+
+                    @Override
+                    public void abort(Throwable cause) {
+                        aborts[0]++;
+                        throw new IllegalStateException("abort rejected by the sink");
+                    }
+                };
+            }
+        };
+        cannedRows = 0;
+        DataTaskJobEngine localEngine = engine(jobDao, explodingSink, new ChannelScript() {
+            @Override
+            public void drive(DataTaskJobEngine.ResultChannel channel) throws Exception {
+                // opens the session, so the failure below finds something to abort
+                channel.start(new ArrayList<>(Arrays.asList("raw_a", "raw_b")),
+                        Collections.<ColumnMetadata>emptyList());
+                throw new RuntimeException("boom before any row");
+            }
+        });
+
+        localEngine.run(77L);
+
+        Assert.assertEquals("abort was attempted", 1, aborts[0]);
+        Assert.assertTrue(String.valueOf(jobDao.failureMessage), jobDao.failureMessage.contains("boom"));
+        Assert.assertEquals(DataTaskStatus.FAILED, jobDao.current.getStatus());
+        Assert.assertEquals(1, events.size());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
+        Assert.assertNull(jobDao.successUri);
+    }
+
+    /**
+     * Regression: the boolean of finishSuccess/finishCanceled/finishFailure was dropped. When the
+     * lease reaper had failed the expired job in the meantime, the record said FAILED while the
+     * event announced a SUCCESS (or CANCELED) that was never recorded.
+     */
+    @Test
+    public void eventReportsTheStoredStateWhenAnotherWriterOwnedTheRow() throws Exception {
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = jobFor(definition());
+        jobDao.finishResult = false; // no row still RUNNING to flip
+        cannedRows = 1;
+        DataTaskJobEngine localEngine = engine(jobDao, new StubSink(), new ChannelScript() {
+            @Override
+            public void drive(DataTaskJobEngine.ResultChannel channel) throws Exception {
+                channel.start(new ArrayList<>(Arrays.asList("raw_a", "raw_b")),
+                        Collections.<ColumnMetadata>emptyList());
+                jobDao.current.setStatus(DataTaskStatus.FAILED); // what the reaper wrote meanwhile
+            }
+        });
+
+        localEngine.run(77L);
+
+        Assert.assertEquals(DataTaskStatus.FAILED, jobDao.current.getStatus());
+        Assert.assertEquals(1, events.size());
+        Assert.assertEquals("the event follows the stored state, not the unrecorded SUCCESS",
+                DataTaskStatus.FAILED, events.get(0).getStatus());
+        Assert.assertEquals(1L, events.get(0).getTotalRows());
+    }
+
+    @Test
+    public void canceledEventFollowsTheStoredStateWhenTheRowWasReaped() throws Exception {
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = jobFor(definition());
+        jobDao.finishResult = false;
+        DataTaskJobEngine localEngine = engine(jobDao, new StubSink(), new ChannelScript() {
+            @Override
+            public void drive(DataTaskJobEngine.ResultChannel channel) throws Exception {
+                channel.start(new ArrayList<>(Arrays.asList("raw_a", "raw_b")),
+                        Collections.<ColumnMetadata>emptyList());
+                jobDao.current.setStatus(DataTaskStatus.FAILED); // reaped: no longer RUNNING
+                throw new DataTaskJobEngine.CancelledException();
+            }
+        });
+
+        localEngine.run(77L);
+
+        Assert.assertEquals(1, events.size());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
+        Assert.assertEquals(DataTaskStatus.FAILED, jobDao.current.getStatus());
+    }
+
+    @Test
+    public void eventKeepsTheComputedStateWhenTheRowCannotBeReadBack() throws Exception {
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = jobFor(definition());
+        jobDao.finishResult = false;
+        engine(jobDao, new StubSink(), new ChannelScript() {
+            @Override
+            public void drive(DataTaskJobEngine.ResultChannel channel) {
+                jobDao.current = null; // the row is gone: nothing stored to agree with
+                throw new RuntimeException("boom with the row gone");
+            }
+        }).run(77L);
+
         Assert.assertEquals(1, events.size());
         Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
     }
@@ -700,7 +907,9 @@ public class DataTaskJobEngineTest {
 
         localEngine.run(77L);
 
-        Assert.assertTrue(String.valueOf(jobDao.failureMessage), jobDao.failureMessage.contains("x"));
+        // the record names the parameter that could not be inlined ("parameter [x] holds a ArrayList, ...")
+        Assert.assertTrue(String.valueOf(jobDao.failureMessage),
+                jobDao.failureMessage.contains("parameter [x]"));
         Assert.assertTrue(sink.executed.isEmpty());
         Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
     }
@@ -787,56 +996,68 @@ public class DataTaskJobEngineTest {
         Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
     }
 
+    /**
+     * The export returns once the lease keeper refreshed the lease on its own schedule, however long that
+     * takes. A fixed sleep could not express that: with the lease window never injected (0) the interval
+     * fell back to its 1000 ms floor and the second refresh had to land inside the last 500 ms of the sleep.
+     */
     @Test
     public void delegatedStatementKeepsItsLeaseAliveWhileItBlocks() throws Exception {
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = statementJob(statementDefinition());
+        final CountDownLatch refreshed = new CountDownLatch(EXPECTED_LEASE_REFRESHES);
+        jobDao.heartbeatLatch = refreshed;
         final StubStatementSink sink = new StubStatementSink();
         sink.duringExecution = new Runnable() {
             @Override
             public void run() {
-                try {
-                    Thread.sleep(2500L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitOrFail(refreshed, "the lease keeper did not refresh the lease while the statement blocked");
             }
         };
-        final RecordingJobDao jobDao = new RecordingJobDao();
-        jobDao.current = statementJob(statementDefinition());
 
-        DataTaskJobEngine localEngine = engine(jobDao, sink, mustNotStream());
-
-        localEngine.run(77L);
+        engine(jobDao, sink, mustNotStream()).run(77L);
 
         // without the keeper the lease would expire mid-export and the reaper would fail the job
-        Assert.assertTrue("expected periodic lease refreshes, saw " + jobDao.heartbeats,
-                jobDao.heartbeats >= 2);
+        Assert.assertTrue("expected " + EXPECTED_LEASE_REFRESHES + " periodic lease refreshes, saw "
+                + jobDao.heartbeats + ", record: " + jobDao.failureMessage,
+                jobDao.heartbeats >= EXPECTED_LEASE_REFRESHES);
         Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
+        // and each refresh extends the lease of this job by the configured window
+        for (int i = 0; i < jobDao.heartbeatIds.size(); i++) {
+            Assert.assertEquals(Long.valueOf(77L), jobDao.heartbeatIds.get(i));
+            long window = jobDao.heartbeatDeadlines.get(i) - jobDao.heartbeatAt.get(i);
+            Assert.assertTrue("lease deadline = refresh time + leaseSeconds, but the window was " + window,
+                    window <= LEASE_SECONDS * 1000L && window > LEASE_SECONDS * 1000L - 1000L);
+        }
     }
 
     @Test
     public void leaseKeeperToleratesLostAndBrokenHeartbeats() throws Exception {
-        final StubStatementSink sink = new StubStatementSink();
-        sink.duringExecution = new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Thread.sleep(2600L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        };
         final RecordingJobDao jobDao = new RecordingJobDao();
         jobDao.current = statementJob(statementDefinition());
         jobDao.heartbeatScript.add(Boolean.FALSE); // job row moved on: refresh refused, only logged
         jobDao.heartbeatScript.add(new RuntimeException("db gone")); // dao outage: only logged
+        // one refresh more than there are scripted failures: the keeper has to carry on past both
+        final CountDownLatch refreshed = new CountDownLatch(jobDao.heartbeatScript.size() + 1);
+        jobDao.heartbeatLatch = refreshed;
+        final StubStatementSink sink = new StubStatementSink();
+        sink.duringExecution = new Runnable() {
+            @Override
+            public void run() {
+                awaitOrFail(refreshed, "the lease keeper stopped refreshing after a refused/broken heartbeat");
+            }
+        };
 
         DataTaskJobEngine localEngine = engine(jobDao, sink, mustNotStream());
 
         localEngine.run(77L);
 
-        Assert.assertTrue("the delegated statement must survive refused/broken heartbeats",
-                jobDao.heartbeats >= 2);
+        Assert.assertTrue("the delegated statement must survive refused/broken heartbeats, saw "
+                + jobDao.heartbeats + " refreshes", jobDao.heartbeats >= 3);
+        Assert.assertTrue("both scripted outcomes were played", jobDao.heartbeatScript.isEmpty());
+        Assert.assertEquals("the first refresh was refused", Boolean.FALSE, jobDao.heartbeatResults.get(0));
+        Assert.assertEquals("the refresh after the broken one ran and succeeded",
+                Boolean.TRUE, jobDao.heartbeatResults.get(1));
         Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
         // shutdown is idempotent and safe once the keeper exists
         localEngine.shutdownLeaseKeeper();
@@ -1266,6 +1487,13 @@ public class DataTaskJobEngineTest {
      * environment switches without a container (same pattern as DataSourceUtilsTest); the
      * datasource encryption switch answers "false", so plain-text H2 credentials pass through.
      */
+    @BeforeClass
+    public static void rememberWhatWasRunningBeforeThisClass() throws Exception {
+        keeperThreadsBeforeClass = liveLeaseKeeperThreads();
+        h2DriverDirsBeforeClass = h2DriverTempDirs();
+        driverPathsBeforeClass = DriverJarTestSupport.registeredDriverPaths();
+    }
+
     @Before
     public void installStubEnvironment() throws Exception {
         final Object environment = Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
@@ -1304,6 +1532,12 @@ public class DataTaskJobEngineTest {
 
     @After
     public void tearDownH2AndEnvironment() throws Exception {
+        // every run() starts (or reuses) one single-thread lease keeper per engine; they are daemons,
+        // but without this they stayed alive until the JVM exited
+        for (DataTaskJobEngine engine : engines) {
+            engine.shutdownLeaseKeeper();
+        }
+        engines.clear();
         Field field = SpringUtil.class.getDeclaredField("beanFactory");
         field.setAccessible(true);
         field.set(null, null);
@@ -1316,6 +1550,50 @@ public class DataTaskJobEngineTest {
         }
         openPools.clear();
     }
+
+    /**
+     * Nothing this class started may outlive it: no lease-keeper thread, and no copy of the h2 driver in
+     * the temp directory (one used to be left behind on every build).
+     */
+    @AfterClass
+    public static void nothingOutOfThisClassOutlivesIt() throws Exception {
+        int keeperThreads;
+        try {
+            long deadline = System.currentTimeMillis() + 5000L;
+            // shutdownNow() returns before the keeper thread is actually gone
+            while (liveLeaseKeeperThreads() != keeperThreadsBeforeClass && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L);
+            }
+            keeperThreads = liveLeaseKeeperThreads();
+        } finally {
+            // the cleanup must not depend on the assertions below: a violated invariant must not leave
+            // the directory and the loader behind as well
+            // the copy is held open by the class loader DataSourceUtils caches per driver path: forget
+            // and close that loader first, then the directory can go
+            DriverJarTestSupport.forgetDriverLoadersRegisteredSince(driverPathsBeforeClass);
+            if (null != h2DriverDir) {
+                DriverJarTestSupport.deleteRecursively(Paths.get(h2DriverDir));
+                h2DriverDir = null;
+            }
+        }
+        Assert.assertEquals("every lease keeper a test started must be stopped again",
+                keeperThreadsBeforeClass, keeperThreads);
+        Assert.assertEquals("no driver class loader of this class may outlive it",
+                driverPathsBeforeClass, DriverJarTestSupport.registeredDriverPaths());
+        Assert.assertEquals("the h2 driver copy of this class must not outlive it",
+                h2DriverDirsBeforeClass, h2DriverTempDirs());
+    }
+
+    private static Set<java.nio.file.Path> h2DriverTempDirs() throws Exception {
+        Set<java.nio.file.Path> dirs = new HashSet<>();
+        try (java.util.stream.Stream<java.nio.file.Path> entries =
+                     Files.list(Paths.get(System.getProperty("java.io.tmpdir")))) {
+            entries.filter(path -> path.getFileName().toString().startsWith("dt-h2-driver")).forEach(dirs::add);
+        }
+        return dirs;
+    }
+
+
 
     private DataTaskJobEngine previewEngine(final DataSourceEntity entity) {
         DataTaskJobEngine engineInstance = new DataTaskJobEngine();
@@ -1330,7 +1608,7 @@ public class DataTaskJobEngineTest {
         if (null != entity) {
             previewPoolIds.add(entity.getId());
         }
-        return engineInstance;
+        return tracked(engineInstance);
     }
 
     private DataTaskDefEntity previewDefinition(long datasourceId, String sql) {
@@ -1546,7 +1824,8 @@ public class DataTaskJobEngineTest {
         EventCollector collector = new EventCollector();
         DataTaskTestSupport.setField(engineInstance, "eventPublisher", collector);
         events = collector.events;
-        return engineInstance;
+        DataTaskTestSupport.setField(engineInstance, "leaseSeconds", LEASE_SECONDS);
+        return tracked(engineInstance);
     }
 
     @Test
@@ -1665,7 +1944,7 @@ public class DataTaskJobEngineTest {
         previewPoolIds.add(entity.getId()); // the seam caches its pool in DataSourceUtils
 
         // no loadDataSource override: driver resolution and pooling run the production code path
-        DataTaskJobEngine localEngine = new DataTaskJobEngine();
+        DataTaskJobEngine localEngine = tracked(new DataTaskJobEngine());
         DataTaskTestSupport.setField(localEngine, "dataTaskJobDao", jobDao);
         DataTaskTestSupport.setField(localEngine, "dataSourceDao", new DataSourceDao() {
             @Override
@@ -1980,6 +2259,8 @@ public class DataTaskJobEngineTest {
         // before its first batch — fewer than one batch of rows in total, even — was reaped as
         // "executor lost" while the worker was perfectly healthy
         final java.util.concurrent.atomic.AtomicInteger renewals = new java.util.concurrent.atomic.AtomicInteger();
+        // the statement sits in its first next() until the keeper renewed the lease twice on its own schedule
+        final CountDownLatch renewed = new CountDownLatch(2);
         final ResultSet rows = rowSetProxy(3, new String[]{"c1"},
                 index -> java.sql.Types.VARCHAR, index -> "java.lang.String", index -> "v");
         final boolean[] blocked = {false};
@@ -1987,7 +2268,7 @@ public class DataTaskJobEngineTest {
                 new Class<?>[]{ResultSet.class}, (p, m, a) -> {
                     if ("next".equals(m.getName()) && !blocked[0]) {
                         blocked[0] = true;
-                        Thread.sleep(2600L); // well past two renewal intervals
+                        awaitOrFail(renewed, "the lease keeper did not renew the lease while the statement blocked");
                     }
                     return m.invoke(rows, a);
                 });
@@ -2001,16 +2282,19 @@ public class DataTaskJobEngineTest {
                 .flushIntervalMs(5000L)
                 .fetchSize(55)
                 .timeoutSeconds(30)
-                .leaseRefresher(renewals::incrementAndGet)
+                .leaseRefresher(() -> {
+                    renewals.incrementAndGet();
+                    renewed.countDown();
+                })
                 .leaseIntervalMs(1000L)
                 .build();
         CaptureChannel channel = new CaptureChannel();
 
-        DataTaskJobEngine.StreamResult result = new DataTaskJobEngine().streamQuery(spec, channel);
+        DataTaskJobEngine.StreamResult result = tracked(new DataTaskJobEngine()).streamQuery(spec, channel);
 
         Assert.assertEquals(3L, result.getRows());
         Assert.assertTrue("the lease must be renewed while the statement blocks, saw " + renewals.get(),
-                renewals.get() >= 1);
+                renewals.get() >= 2);
     }
 
     private static Object sqlFailure(String message) {
@@ -2391,7 +2675,8 @@ public class DataTaskJobEngineTest {
     }
 
     @Test
-    public void failureAfterTheRowVanishesIsFailedNotCanceled() {        // a plain failure while the job row is gone: the cancel probe finds nothing, so the
+    public void failureAfterTheRowVanishesIsFailedNotCanceled() {
+        // a plain failure while the job row is gone: the cancel probe finds nothing, so the
         // job must terminate FAILED (the CancelledException arm is not taken)
         final RecordingJobDao jobDao = new RecordingJobDao();
         jobDao.current = jobFor(definition());
@@ -2442,17 +2727,19 @@ public class DataTaskJobEngineTest {
     }
 
     @Test
-    public void hiveFamilyRunsItsExecuteBeforeQueryHook() throws Exception {        List<Integer> fetchSizes = new ArrayList<>();
+    public void hiveFamilyRunsItsExecuteBeforeQueryHook() throws Exception {
+        List<Integer> fetchSizes = new ArrayList<>();
         final List<String> statements = Collections.synchronizedList(new ArrayList<String>());
         ResultSet rs = rowSetProxy(1, new String[]{"c1"},
                 index -> java.sql.Types.VARCHAR,
                 index -> "java.lang.String",
                 index -> "v1");
-        // record the statement the HIVE pre-query hook executes
-        java.util.concurrent.atomic.AtomicBoolean hookRan = new java.util.concurrent.atomic.AtomicBoolean(false);
+        // record the statement the HIVE pre-query hook executes, and where it lands in the JDBC call order
+        final List<String> jdbcOrder = Collections.synchronizedList(new ArrayList<String>());
         Statement preQuery = (Statement) Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
                 new Class<?>[]{Statement.class}, (p, m, a) -> {
                     if ("execute".equals(m.getName())) {
+                        jdbcOrder.add("hook.execute");
                         statements.add(String.valueOf(a[0]));
                         return true;
                     }
@@ -2463,10 +2750,11 @@ public class DataTaskJobEngineTest {
                 new Class<?>[]{Connection.class}, (p, m, a) -> {
                     String name = m.getName();
                     if ("createStatement".equals(name)) {
-                        hookRan.set(true);
+                        jdbcOrder.add("createStatement");
                         return preQuery;
                     }
                     if ("prepareStatement".equals(name)) {
+                        jdbcOrder.add("prepareStatement");
                         return statementProxy(rs, fetchSizes, true);
                     }
                     if ("getAutoCommit".equals(name)) {
@@ -2491,7 +2779,10 @@ public class DataTaskJobEngineTest {
 
         Assert.assertTrue(result.isRowset());
         Assert.assertEquals(1L, result.getRows());
-        Assert.assertTrue("the pre-query hook must run before the statement", hookRan.get());
+        // the hook runs on its own statement, before the query is even prepared
+        Assert.assertEquals("the pre-query hook must run before the statement",
+                Arrays.asList("createStatement", "hook.execute", "prepareStatement"),
+                new ArrayList<>(jdbcOrder));
         Assert.assertEquals("set hive.resultset.use.unique.column.names=false", statements.get(0));
     }
 }

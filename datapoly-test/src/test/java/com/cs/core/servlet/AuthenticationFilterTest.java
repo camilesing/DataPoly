@@ -166,10 +166,15 @@ public class AuthenticationFilterTest {
 
     private static class StubAlarmService extends UnifyAlarmOpsService {
         final List<Map<String, String>> alarms = new CopyOnWriteArrayList<>();
+        /** Records the attempt, then blows up like an unreachable alarm backend / a broken config row. */
+        boolean failOnTrigger;
 
         @Override
         public void triggerAlarm(Map<String, String> dataModel) {
             alarms.add(dataModel);
+            if (failOnTrigger) {
+                throw new IllegalStateException("alarm broker down");
+            }
         }
     }
 
@@ -233,6 +238,7 @@ public class AuthenticationFilterTest {
         DataTaskTestSupport.setField(filter, "unifyAlarmOpsService", alarmService);
 
         responseBody = new StringWriter();
+        responseEncoding.set(null);
         response = (HttpServletResponse) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{HttpServletResponse.class},
                 (p, m, a) -> {
@@ -244,6 +250,9 @@ public class AuthenticationFilterTest {
                         case "setStatus":
                             statusRef[0] = (Integer) a[0];
                             return null;
+                        case "setCharacterEncoding":
+                            responseEncoding.set(String.valueOf(a[0]));
+                            return null;
                         default:
                             return null;
                     }
@@ -251,6 +260,8 @@ public class AuthenticationFilterTest {
     }
 
     private final Integer[] statusRef = new Integer[]{200};
+    /** The charset the filter handed to the response; null when it said nothing. */
+    private final AtomicReference<String> responseEncoding = new AtomicReference<>();
 
     @After
     public void tearDown() {
@@ -261,6 +272,10 @@ public class AuthenticationFilterTest {
         return request(uri, method, headers, new byte[0]);
     }
 
+    /** What the request fake reports as context path / content type; unset unless a test needs them. */
+    private String contextPath = "";
+    private String contentType;
+
     private HttpServletRequest request(String uri, String method, Map<String, String> headers, byte[] body) {
         HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{HttpServletRequest.class},
@@ -268,12 +283,22 @@ public class AuthenticationFilterTest {
                     switch (m.getName()) {
                         case "getRequestURI":
                             return uri;
+                        case "getContextPath":
+                            return contextPath;
                         case "getMethod":
                             return method;
+                        case "getContentType":
+                            return contentType;
                         case "getHeader":
                             return headers.get(String.valueOf(a[0]));
                         case "getRemoteAddr":
                             return "10.0.0.1";
+                        // a container whose body was already drained: only query parameters remain
+                        case "getParameterMap":
+                            return Collections.emptyMap();
+                        case "getParameterValues":
+                        case "getParameter":
+                            return null;
                         case "getInputStream":
                             return servletInputStream(body);
                         default:
@@ -349,6 +374,9 @@ public class AuthenticationFilterTest {
         onlineRecorder.stub("selectOne", entity(true, false, false));
         filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
         assertEquals(1, chainCalls.get());
+        // the JSON answers of the executor are UTF-8 because this filter says so: the servlet behind
+        // only asks for a writer
+        assertEquals("UTF-8", responseEncoding.get());
 
         accessRecorder.awaitInserts(1, 5000);
         AccessRecordEntity record = (AccessRecordEntity) accessRecorder.inserts.get(0)[0];
@@ -736,5 +764,145 @@ public class AuthenticationFilterTest {
         assertEquals(404, statusRef[0].intValue());
         filter.doFilter(request("/api/ping2", "PROPFIND", new HashMap<String, String>()), response, chain());
         assertEquals(1, chainCalls.get());
+    }
+
+    /**
+     * Regression: the servlet mapping {@code /api/*} also matches the bare {@code /api}, where
+     * {@code substring(6)} of "/api" threw StringIndexOutOfBounds — the container answered with
+     * an HTML 500 instead of the "path not exists" JSON.
+     */
+    @Test
+    public void bareApiPathYields404JsonInsteadOfAnException() throws Exception {
+        onlineRecorder.stub("selectOne", (Object) null);
+        filter.doFilter(request("/api", "GET", new HashMap<String, String>()), response, chain());
+        assertEquals(404, statusRef[0].intValue());
+        assertTrue(responseBody.toString(), responseBody.toString().contains("ERROR_PATH_NOT_EXISTS"));
+        assertEquals(0, chainCalls.get());
+
+        responseBody.getBuffer().setLength(0);
+        filter.doFilter(request("/api/", "GET", new HashMap<String, String>()), response, chain());
+        assertEquals("/api/ has no path after the prefix either", 404, statusRef[0].intValue());
+        assertTrue(responseBody.toString(), responseBody.toString().contains("ERROR_PATH_NOT_EXISTS"));
+        assertEquals(0, chainCalls.get());
+    }
+
+    /**
+     * API lookup that — like the database — only knows the {@code ping} API, and records what it was
+     * asked for. The class-wide mapper recorder hands its stubbed row back whatever the path, so on its
+     * own it cannot tell a correctly stripped path from a wrongly cut one.
+     */
+    private final class PingOnlyOnlineDao extends ApiOnlineDao {
+        final List<String> lookups = new ArrayList<>();
+
+        @Override
+        public ApiAssignmentEntity getByUk(HttpMethodEnum method, String path) {
+            lookups.add(method.name() + " " + path);
+            // the row itself still comes from the real mapping over the recorded mapper answer
+            return "ping".equals(path) ? super.getByUk(method, path) : null;
+        }
+    }
+
+    @Test
+    public void contextPathIsStrippedBeforeTheApiPathIsLookedUp() throws Exception {
+        // deployed under a context path, getRequestURI() carries it: the lookup needs the part after it
+        contextPath = "/datapoly";
+        onlineRecorder.stub("selectOne", entity(true, false, false), entity(true, false, false));
+        PingOnlyOnlineDao onlineDao = new PingOnlyOnlineDao();
+        DataTaskTestSupport.setField(onlineDao, "apiOnlineMapper",
+                onlineRecorder.create(com.cs.persistence.mapper.ApiOnlineMapper.class));
+        DataTaskTestSupport.setField(filter, "apiOnlineDao", onlineDao);
+
+        filter.doFilter(request("/datapoly/api/ping", "GET", new HashMap<String, String>()), response, chain());
+        assertEquals("the api behind the context path is found", 1, chainCalls.get());
+
+        // a URI that does not start with the context path is taken as it is
+        filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
+        assertEquals(2, chainCalls.get());
+
+        // the bare prefix behind a context path still ends in the 404 JSON, not in an exception
+        filter.doFilter(request("/datapoly/api", "GET", new HashMap<String, String>()), response, chain());
+        assertEquals(404, statusRef[0].intValue());
+        assertEquals(2, chainCalls.get());
+
+        // what the lookup was asked for, in order: the context path is gone and the /api/ prefix is cut
+        // ("/datapoly/api/ping" looked up as anything but "ping" would not have been found above)
+        assertEquals(Arrays.asList("GET ping", "GET ping", "GET "), onlineDao.lookups);
+    }
+
+    @Test
+    public void customAuthenticatorKeepsFormParametersReadableDownstream() throws Exception {
+        // Regression: the wrapper drained the body for the signature check, so the container
+        // could no longer parse the form body — a required form parameter was answered 400
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        useCustomAuthenticator();
+        contentType = "application/x-www-form-urlencoded";
+        byte[] body = "a=1&b=x%20y&c".getBytes(StandardCharsets.UTF_8);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        AtomicReference<HttpServletRequest> downstream = new AtomicReference<>();
+        FilterChain capturing = (req, resp) -> {
+            chainCalls.incrementAndGet();
+            downstream.set((HttpServletRequest) req);
+        };
+
+        filter.doFilter(request("/api/ping", "POST", headers, body), response, capturing);
+
+        assertEquals(1, chainCalls.get());
+        assertTrue("the body-consuming authenticator puts the cached wrapper downstream",
+                downstream.get() instanceof CachedBodyHttpServletRequest);
+        CachedBodyHttpServletRequest cached = (CachedBodyHttpServletRequest) downstream.get();
+        assertEquals("1", cached.getParameter("a"));
+        assertEquals("x y", cached.getParameter("b"));
+        assertEquals("", cached.getParameter("c"));
+        assertArrayEquals(new String[]{"1"}, cached.getParameterValues("a"));
+        // and the body itself still replays for the servlet
+        assertArrayEquals(body, cached.getInputStream().readAllBytes());
+    }
+
+    @Test
+    public void failingAlarmDispatchIsLoggedInsteadOfVanishing() throws Exception {
+        // Regression: the dispatch runs on the alarm executor, so an exception was swallowed by
+        // the Future with nothing in the log
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AuthenticationFilter.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            onlineRecorder.stub("selectOne", entity(false, false, true));
+            alarmService.failOnTrigger = true;
+
+            filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
+            assertEquals(401, statusRef[0].intValue());
+
+            String logged = awaitAlarmFailureLog(appender);
+            assertNotNull("the alarm failure must reach the log, alarms=" + alarmService.alarms.size(), logged);
+            assertTrue(logged, logged.contains("alarm broker down"));
+            assertEquals(1, alarmService.alarms.size());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private String awaitAlarmFailureLog(
+            ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            // snapshot: the alarm executor thread appends to the same list
+            for (Object item : appender.list.toArray()) {
+                ch.qos.logback.classic.spi.ILoggingEvent event =
+                        (ch.qos.logback.classic.spi.ILoggingEvent) item;
+                if (ch.qos.logback.classic.Level.ERROR.equals(event.getLevel())
+                        && null != event.getFormattedMessage()
+                        && event.getFormattedMessage().contains("Failed to trigger failure alarm")) {
+                    return event.getFormattedMessage();
+                }
+            }
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+        return null;
     }
 }

@@ -1,0 +1,103 @@
+// Use of this source code is governed by a BSD license
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import * as authStorage from '../src/utils/authStorage.js'
+import * as permissions from '../src/utils/permissions.js'
+import { loadViewOptions, httpOf } from './helpers/sfcScript'
+
+const view = loadViewOptions('../../src/views/login/index.vue', {
+  '@/utils/authStorage': authStorage,
+  '@/utils/permissions': permissions
+})
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
+const signedIn = {
+  data: { code: 0, data: { accessToken: 'tok-1', realName: 'Alice', role: 'USER' } }
+}
+
+/**
+ * The login page answering the sign-in itself with `signedIn` and the version request
+ * with `version`: a promise, or an Error to reject with.
+ */
+function loginPage (version) {
+  const http = httpOf(request => {
+    if (request && request.url === '/user/login') {
+      return Promise.resolve(signedIn)
+    }
+    return version instanceof Error ? Promise.reject(version) : Promise.resolve(version)
+  })
+  return {
+    loginForm: { username: 'alice', password: 'secret' },
+    errors: {},
+    loading: false,
+    $http: http,
+    $t: key => key,
+    $message: vi.fn(),
+    $router: { push: vi.fn(() => Promise.resolve()) },
+    showMessageBox: vi.fn(),
+    validateForm: view.methods.validateForm,
+    resetLoading: view.methods.resetLoading
+  }
+}
+
+describe('login page: entering the app does not depend on the version request', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    permissions.__resetForTest()
+  })
+
+  // Regression: the navigation lived inside the “code === 0” branch of /health/version, so a
+  // signed-in user stayed on the login page whenever that request failed or was refused
+  it('navigates to the dashboard although the version request fails', async () => {
+    const page = loginPage(new Error('down'))
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(authStorage.getAuth('token')).toBe('tok-1')
+    expect(authStorage.getAuth('role')).toBe('USER')
+    expect(page.$router.push).toHaveBeenCalledWith({ path: '/dashboard' })
+    expect(page.$message).toHaveBeenCalledWith('login.loginSuccess')
+    // the version stays unset rather than being invented
+    expect(authStorage.getAuth('version')).toBeNull()
+  })
+
+  it('navigates as well when the version is refused with an error code, and shows its message', async () => {
+    const page = loginPage({ data: { code: 403, message: 'no version for you' } })
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(page.$router.push).toHaveBeenCalledWith({ path: '/dashboard' })
+    expect(page.$message).toHaveBeenLastCalledWith('no version for you')
+  })
+
+  it('stores the version for the header when the request succeeds', async () => {
+    const page = loginPage({ data: { code: 0, data: '1.11.0' } })
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(authStorage.getAuth('version')).toBe('1.11.0')
+    expect(page.$router.push).toHaveBeenCalledWith({ path: '/dashboard' })
+  })
+
+  it('a refused sign-in stays on the page and unlocks the button', async () => {
+    const page = loginPage(new Error('down'))
+    page.$http = httpOf(() => Promise.resolve({ data: { code: 500, message: 'bad password' } }))
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(page.loading).toBe(false)
+    expect(page.$router.push).not.toHaveBeenCalled()
+    expect(page.showMessageBox).toHaveBeenLastCalledWith('login.loginError' + 'bad password')
+  })
+
+  // Regression: a rejection that is an object (or nothing at all) was appended as it was
+  it('a sign-in request that fails on the wire reports its message, not `[object Object]`', async () => {
+    const page = loginPage(new Error('down'))
+    page.$http = httpOf(() => Promise.reject(new Error('Network Error')))
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(page.showMessageBox).toHaveBeenLastCalledWith('login.loginError' + 'Network Error')
+
+    page.$http = httpOf(() => Promise.reject({ status: 502 }))
+    view.methods.handleLogin.call(page)
+    await flush()
+    expect(page.showMessageBox).toHaveBeenLastCalledWith('login.loginError' + 'login.connectionFailed')
+    expect(page.loading).toBe(false)
+  })
+})

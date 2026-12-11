@@ -115,10 +115,10 @@ public class ApiSwaggerService {
             String path = urlPrefix + assignment.getPath();
             HttpMethodEnum method = assignment.getMethod();
 
-            PathItem pathItem = new PathItem();
-            pathItem.setSummary(assignment.getName());
-            pathItem.setDescription(
-                    StringUtils.defaultIfBlank(assignment.getDescription(), assignment.getName()));
+            // one PathItem per path: Paths.addPathItem is a put, so a fresh item per assignment made
+            // the method visited last overwrite every other one on the same path
+            Paths paths = Optional.ofNullable(openAPI.getPaths()).orElseGet(Paths::new);
+            PathItem pathItem = Optional.ofNullable(paths.get(path)).orElseGet(PathItem::new);
 
             Operation operation = new Operation();
             operation.setOperationId(String.valueOf(assignment.getId()));
@@ -254,10 +254,19 @@ public class ApiSwaggerService {
                 continue;
             }
 
+            // path-level fields of a reused item belong to the row that really added an operation
+            // here; a row skipped above must not rename another one's path
+            pathItem.setSummary(assignment.getName());
+            pathItem.setDescription(
+                    StringUtils.defaultIfBlank(assignment.getDescription(), assignment.getName()));
+
             // Response
             operation.setResponses(getApiResponses(assignment, openAPI));
-            operation.security(
-                    Collections.singletonList(new SecurityRequirement().addList(AUTHORIZATION)));
+            // a public (open=true) API answers without credentials: no bearer requirement on it
+            if (!Boolean.TRUE.equals(assignment.getOpen())) {
+                operation.security(
+                        Collections.singletonList(new SecurityRequirement().addList(AUTHORIZATION)));
+            }
 
             openAPI.path(path, pathItem);
         }

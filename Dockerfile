@@ -5,13 +5,15 @@
 # 产物与 build.sh / docker-maven-build.sh / build_and_push_image.sh 一致,两条链路并行可用。
 #
 # 用法(在仓库根目录):
-#   docker build -t datapoly:1.9.0 .
-#   docker build -t datapoly:1.9.0 --build-arg MAVEN_ARGS=-Dmaven.test.skip=true .  # CI 跳过测试
+#   docker build -t datapoly:latest .
+#   docker build -t datapoly:latest --build-arg MAVEN_ARGS=-Dmaven.test.skip=true .  # CI 跳过测试
 #
 # 产出为通用镜像(含发行包完整 conf/lib/drivers),K8s 中三服务共用同一镜像,以 args 区分:
 #   manager  → args: ["manager"]  (CMD 默认值)
 #   executor → args: ["executor"]
 #   gateway  → args: ["gateway"]
+# 以 args 切到 executor / gateway 时须同步设置环境变量 DATAPOLY_HEALTH_PORT(8092 / 8091),
+# 否则镜像自带的 HEALTHCHECK 仍探活 8090(见文件末尾;K8s 不使用镜像 HEALTHCHECK,不受影响)。
 # 运行时依赖(DB 连接、MANAGER_HOST/MANAGER_PORT、admin 口令、网关 token 等)仍由部署环境
 # 经环境变量注入,镜像内不打包任何凭据(见 SECURITY.md)。
 #
@@ -76,9 +78,16 @@ USER datapoly
 
 EXPOSE 8090 8091 8092
 
-# 默认启动 manager（8090）；K8s 以 args 切换 executor/gateway 时应同步覆盖探活端口
+# 探活端口跟随实际启动的服务，由环境变量 DATAPOLY_HEALTH_PORT 指定。写法必须是不带中括号的
+# shell 形式 CMD：Docker 把整条命令原样存进镜像（构建期不展开变量），由容器里的 /bin/sh 在
+# 运行期展开 ${VAR:-8090}。不要写成 CMD-SHELL 关键字（本仓库的 Docker 构建器不认，直接构建失败），
+# 也不要把 $ 写成两个连续的 $（在 shell 里那是进程号）。默认 8090，对应 CMD 默认的 manager；切到
+# executor / gateway（以 args 切换）时须同步设为 8092 / 8091，否则探活恒打 8090、容器恒为 unhealthy。
+# HEALTHCHECK 是独立进程，读不到 ENTRYPOINT 的 args，故只能经环境变量关联服务切换参数；
+# K8s 不使用镜像的 HEALTHCHECK，由自身的 liveness / readiness 探针负责。
+ENV DATAPOLY_HEALTH_PORT=8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=10 \
-  CMD curl -fsS http://localhost:8090/actuator/health || exit 1
+  CMD curl -fsS http://localhost:${DATAPOLY_HEALTH_PORT:-8090}/actuator/health || exit 1
 
 ENTRYPOINT ["/datapoly-release/bin/datapolyctl.sh"]
 CMD ["manager"]

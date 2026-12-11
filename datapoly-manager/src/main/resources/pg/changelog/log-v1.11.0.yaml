@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.11.0-assignment-flow-nullable
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: pg/migration/V1_11_0__assignment-flow-nullable.sql

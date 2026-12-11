@@ -23,6 +23,7 @@ import com.cs.persistence.entity.SystemUserEntity;
 import com.cs.persistence.entity.UserPermissionEntity;
 import com.cs.persistence.util.PageUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
@@ -88,10 +89,23 @@ public class SystemUserManageService {
                 .locked(false)
                 .role(UserRole.of(request.getRole()).name())
                 .build();
-        systemUserDao.insert(user);
+        try {
+            systemUserDao.insert(user);
+        } catch (DuplicateKeyException e) {
+            // The lookup above is not atomic with the insert: a concurrent create of the same
+            // username is turned away by the unique index, and answers like the lookup does
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "user.duplicate");
+        }
     }
 
-    public void update(SystemUserUpdateRequest request, String operator) {
+    /**
+     * {@code synchronized} for the "last usable ADMIN" rule: the count and the update below are
+     * two statements, so without serialization two concurrent requests could each see the other
+     * ADMIN as the remaining one and leave the system without any. The manager is deployed as a
+     * single replica (AGENTS.md), where a monitor is enough; multiple replicas would need a
+     * database-level guard.
+     */
+    public synchronized void update(SystemUserUpdateRequest request, String operator) {
         SystemUserEntity target = systemUserDao.getById(request.getId());
         if (target == null) {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, "id=" + request.getId());
@@ -104,6 +118,12 @@ public class SystemUserManageService {
         }
         if (removesUsableAdmin(target, changesRole, changesLocked) && systemUserDao.countUnlockedAdmins() <= 1) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "user.last.admin");
+        }
+        // A body that changes nothing has no column to SET; updateById would then emit a broken
+        // statement, so there is simply nothing to write
+        if (request.getRealName() == null && request.getEmail() == null && request.getAddress() == null
+                && !changesRole && !changesLocked) {
+            return;
         }
 
         SystemUserEntity update = new SystemUserEntity();

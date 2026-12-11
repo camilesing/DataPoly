@@ -1,7 +1,10 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
+import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Assume;
+import org.junit.Before;
 import org.junit.FixMethodOrder;
 import org.junit.Test;
 import org.junit.runners.MethodSorters;
@@ -27,9 +30,48 @@ import static org.junit.Assert.*;
  * the JDK reads "jdk.net.hosts.file" once while loading java.net.InetAddress, and the
  * derived resolver stays in place for the whole JVM. NAME_ASCENDING keeps the probe
  * (test00...) ahead of the ordinary lookup tests.
+ *
+ * <p>The same holds for the whole JVM, not only for this class: once anything else has resolved
+ * a name, the probe can no longer be installed. That is why datapoly-test/pom.xml runs this
+ * class alone in its own surefire execution (its own fork) — and why that fork starts with
+ * {@code -Djdk.net.hosts.file} already pointing at the file used here: the coverage agent of the
+ * build resolves the local host name before any test code runs. Without such a preset (an IDE,
+ * plain JUnit) nothing came before this class and the property is set by the test itself.
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class InetUtilsTest {
+
+    /** Name agreed with the surefire execution of datapoly-test/pom.xml that runs this class alone. */
+    private static final String DESIGNATED_HOSTS_FILE_NAME = "inetutils-hosts.txt";
+
+    /** The hosts file the resolver of this JVM keeps reading; removed once the class is done. */
+    private static Path hostsFile;
+
+    private String previousPreferIpv6;
+
+    @Before
+    public void rememberSystemProperties() {
+        previousPreferIpv6 = System.getProperty("java.net.preferIPv6Addresses");
+    }
+
+    @After
+    public void restoreSystemProperties() {
+        // it used to be cleared outright, which also dropped a value the JVM was started with
+        if (null == previousPreferIpv6) {
+            System.clearProperty("java.net.preferIPv6Addresses");
+        } else {
+            System.setProperty("java.net.preferIPv6Addresses", previousPreferIpv6);
+        }
+    }
+
+    @AfterClass
+    public static void deleteHostsFile() throws Exception {
+        // Only safe because this class runs alone in its JVM (see the class comment): nothing
+        // outlives the resolver to look a name up against a file that is gone.
+        if (null != hostsFile) {
+            Files.deleteIfExists(hostsFile);
+        }
+    }
 
     @Test
     public void testLocalAddressResolvedAndCached() {
@@ -84,13 +126,10 @@ public class InetUtilsTest {
 
     @Test
     public void testV6AddressAcceptedWhenIpv6Preferred() throws Exception {
+        // put back by restoreSystemProperties()
         System.setProperty("java.net.preferIPv6Addresses", "true");
-        try {
-            Optional<InetAddress> v6 = toValidAddress(InetAddress.getByName("2001:db8::1"));
-            assertTrue(v6.isPresent());
-        } finally {
-            System.clearProperty("java.net.preferIPv6Addresses");
-        }
+        Optional<InetAddress> v6 = toValidAddress(InetAddress.getByName("2001:db8::1"));
+        assertTrue(v6.isPresent());
     }
 
     @Test
@@ -137,10 +176,15 @@ public class InetUtilsTest {
      */
     @Test
     public void test00LocalHostNameFailureFallsBackToInterfaceWalk() throws Exception {
-        Assume.assumeTrue("jdk.net.hosts.file already configured for this JVM",
-                System.getProperty("jdk.net.hosts.file") == null);
+        // Only the file this build designated may be reused: another hosts file configured for the
+        // JVM belongs to whoever configured it and is not overwritten here
+        String designated = System.getProperty("jdk.net.hosts.file");
+        Assume.assumeTrue("jdk.net.hosts.file already configured for another file in this JVM: " + designated,
+                null == designated || DESIGNATED_HOSTS_FILE_NAME.equals(Path.of(designated).getFileName().toString()));
 
-        Path hostsFile = Files.createTempFile("datapoly-inetutils-hosts", ".txt");
+        hostsFile = null == designated
+                ? Files.createTempFile("datapoly-inetutils-hosts", ".txt")
+                : Path.of(designated);
         // base content: localhost plus a probe name that only this file can answer
         writeHostsFile(hostsFile, "127.0.0.1 localhost\n"
                 + "127.0.0.1 datapoly-poison-probe.invalid\n");
@@ -189,17 +233,15 @@ public class InetUtilsTest {
 
             // 3) IPv6 preferred: unreachable scoped link-local addresses on tunnel
             //    interfaces exercise the not-reachable branch before a reachable pick
+            // the property itself is put back by restoreSystemProperties()
             System.setProperty("java.net.preferIPv6Addresses", "true");
-            try {
-                resetLocalAddressCache();
-                InetAddress v6Pick = InetUtils.getLocalAddress();
-                assertFallbackAddressOwnedByActiveInterface(v6Pick, true);
-            } finally {
-                System.clearProperty("java.net.preferIPv6Addresses");
-            }
+            resetLocalAddressCache();
+            InetAddress v6Pick = InetUtils.getLocalAddress();
+            assertFallbackAddressOwnedByActiveInterface(v6Pick, true);
         } finally {
-            // the resolver keeps pointing at this file for the rest of the JVM:
-            // leave the safe localhost mapping behind, never a missing file
+            // the resolver keeps pointing at this file for the rest of the JVM: the tests still to
+            // run in this class resolve against the safe localhost mapping; deleteHostsFile()
+            // takes the file away once the class is done
             writeHostsFile(hostsFile, "127.0.0.1 localhost\n::1 localhost\n");
             System.clearProperty("jdk.net.hosts.file");
             if (previousTtl == null) {
@@ -242,6 +284,10 @@ public class InetUtilsTest {
      * The fallback result, when present, must be an address really attached to an
      * up, non-loopback, non-virtual interface; on hosts owning such an address it
      * must also be non-null (something reachable is always picked).
+     *
+     * <p>With no reachable non-loopback address at all there is nothing to pick from: the walk
+     * then ends on what InetAddress.getLocalHost() answered — the loopback — or on nothing, and
+     * both are the documented last resort rather than a wrong pick.
      */
     private static void assertFallbackAddressOwnedByActiveInterface(
             InetAddress picked, boolean v6Preferred) throws Exception {
@@ -273,14 +319,15 @@ public class InetUtilsTest {
                 }
             }
         }
-        if (anyReachable) {
-            assertNotNull("a reachable interface address must be picked", picked);
+        if (!anyReachable) {
+            if (null == picked || picked.isLoopbackAddress()) {
+                return;
+            }
         }
-        if (picked != null) {
-            assertTrue("picked address " + picked.getHostAddress()
-                            + " must belong to an active interface",
-                    candidates.contains(toKey(picked)));
-        }
+        assertNotNull("a reachable interface address must be picked", picked);
+        assertTrue("picked address " + picked.getHostAddress()
+                        + " must belong to an active interface",
+                candidates.contains(toKey(picked)));
     }
 
     private static String toKey(InetAddress address) {

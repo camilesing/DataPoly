@@ -1,6 +1,8 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.service;
 
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.util.CacheUtils;
 import com.cs.persistence.entity.LoginTokenEntity;
 import com.cs.persistence.entity.SystemUserEntity;
@@ -9,7 +11,8 @@ import org.junit.*;
 /**
  * Lifetime and revocation of manager login sessions, exercised against an in-memory stand-in
  * for the token table (no Spring context). The headline case is the restart: the in-memory
- * cache is dropped, the row is not, and the session must keep working.
+ * cache is dropped, the row is not, and the session must keep working. Issuing is refused for a
+ * locked account, whichever way it authenticated.
  */
 public class LoginSessionServiceTest {
 
@@ -35,6 +38,34 @@ public class LoginSessionServiceTest {
         Assert.assertEquals("alice", row.getUsername());
         Assert.assertEquals(TTL_SECONDS, row.getExpireAt() - row.getCreateAt());
         Assert.assertNotNull(loginSessionService.resolve(token));
+    }
+
+    @Test
+    public void lockedAccountIsRefusedASessionAndNothingIsWritten() {
+        // An external account provider authenticates outside DataPoly and calls issue() directly: without
+        // this refusal a locked account still obtained a token and was only stopped on the next request
+        SystemUserEntity locked = user("mallory");
+        locked.setLocked(Boolean.TRUE);
+
+        try {
+            loginSessionService.issue(locked);
+            Assert.fail("a locked account must not be issued a token");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_ACCESS_FORBIDDEN, e.getCode());
+        }
+        Assert.assertEquals("no row may be persisted", 0, loginTokenDao.size());
+        Assert.assertTrue("no cache entry may be written", CacheUtils.getAll().isEmpty());
+    }
+
+    @Test
+    public void explicitlyUnlockedAccountIsIssuedASession() {
+        SystemUserEntity unlocked = user("alice");
+        unlocked.setLocked(Boolean.FALSE);
+
+        String token = loginSessionService.issue(unlocked);
+
+        Assert.assertNotNull(loginTokenDao.row(token));
+        Assert.assertEquals("alice", loginSessionService.resolve(token).getUsername());
     }
 
     @Test

@@ -57,17 +57,97 @@ public class SystemUserManageServiceTest {
         }
     }
 
+    /**
+     * Regression: the name lookup before the insert is not atomic with it. A concurrent create of
+     * the same username is turned away by the unique index, and that used to surface as a 500.
+     */
+    @Test
+    public void createTurnsAConcurrentDuplicateIntoAlreadyExists() {
+        userDao.failInsertWithDuplicate = true;
+        try {
+            service.create(createRequest("racing", "USER"));
+            Assert.fail("expected duplicate rejection");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, e.getCode());
+        }
+    }
+
+    /**
+     * Regression: a body carrying only the id left MyBatis-Plus with no column to SET, and the
+     * database answered a syntax error — a 500 for a harmless request. Nothing to change, nothing written.
+     */
+    @Test
+    public void updateWithNothingToChangeWritesNothing() {
+        userDao.users.put("test", user("test", "USER"));
+        SystemUserUpdateRequest onlyId = new SystemUserUpdateRequest();
+        onlyId.setId(user("test", null).getId());
+
+        service.update(onlyId, "admin");
+
+        Assert.assertTrue(userDao.updated.isEmpty());
+    }
+
+    /** Role and lock state equal to the stored ones are "unchanged" too. */
+    @Test
+    public void updateSendingTheStoredRoleAndLockStateWritesNothing() {
+        userDao.users.put("test", user("test", "USER"));
+
+        service.update(updateRequest("test", "USER", Boolean.FALSE), "admin");
+
+        Assert.assertTrue(userDao.updated.isEmpty());
+    }
+
+    @Test
+    public void updateStillWritesAProfileFieldOnItsOwn() {
+        userDao.users.put("test", user("test", "USER"));
+        SystemUserUpdateRequest request = new SystemUserUpdateRequest();
+        request.setId(user("test", null).getId());
+        request.setEmail("new@example.com");
+
+        service.update(request, "admin");
+
+        Assert.assertEquals(1, userDao.updated.size());
+        Assert.assertEquals("new@example.com",
+                userDao.updated.get(String.valueOf(user("test", null).getId())).getEmail());
+    }
+
+    /**
+     * The "last usable ADMIN" count and the update below it are two statements. Without serialization
+     * two concurrent requests could each see the other ADMIN as the remaining one and leave the system
+     * without any; the single-replica manager serializes them on the service (see the method comment).
+     */
+    @Test
+    public void updateIsSerializedSoTheLastAdminCheckAndTheUpdateAreOneStep() throws Exception {
+        Assert.assertTrue(java.lang.reflect.Modifier.isSynchronized(SystemUserManageService.class
+                .getMethod("update", SystemUserUpdateRequest.class, String.class).getModifiers()));
+    }
+
     @Test
     public void createHashesAFreshSaltPerUser() {
         service.create(createRequest("newcomer", "USER"));
-        SystemUserEntity inserted = userDao.users.get("newcomer");
-        Assert.assertNotNull(inserted);
-        Assert.assertEquals(UserRole.USER.name(), inserted.getRole());
-        Assert.assertEquals(Boolean.FALSE, inserted.getLocked());
-        Assert.assertNotEquals("plain", inserted.getPassword());
-        Assert.assertTrue(inserted.getPassword(), inserted.getPassword().startsWith("$2"));
+        service.create(createRequest("latecomer", "USER"));
+        SystemUserEntity newcomer = userDao.users.get("newcomer");
+        SystemUserEntity latecomer = userDao.users.get("latecomer");
+        Assert.assertNotNull(newcomer);
+        Assert.assertNotNull(latecomer);
+        Assert.assertEquals(UserRole.USER.name(), newcomer.getRole());
+        Assert.assertEquals(Boolean.FALSE, newcomer.getLocked());
+        Assert.assertNotEquals("plain", newcomer.getPassword());
+        Assert.assertTrue(newcomer.getPassword(), newcomer.getPassword().startsWith("$2"));
         // the stored hash verifies against the stored salt
-        Assert.assertEquals(inserted.getPassword(), PasswordUtils.encryptPassword("longenough", inserted.getSalt()));
+        Assert.assertEquals(newcomer.getPassword(), PasswordUtils.encryptPassword("longenough", newcomer.getSalt()));
+        Assert.assertEquals(latecomer.getPassword(), PasswordUtils.encryptPassword("longenough", latecomer.getSalt()));
+        // one salt per user, even for the same password: a shared salt would turn one cracked hash
+        // into every account behind that password
+        Assert.assertNotNull(newcomer.getSalt());
+        Assert.assertNotEquals("every user must get a salt of their own", newcomer.getSalt(), latecomer.getSalt());
+        Assert.assertNotEquals(newcomer.getPassword(), latecomer.getPassword());
+    }
+
+    /** Fails unless {@code call} is refused with exactly the invalid-argument code. */
+    private static void assertInvalidArgument(Runnable call) {
+        CommonException refused = Assert.assertThrows(CommonException.class, call::run);
+        Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, refused.getCode());
     }
 
     @Test
@@ -191,9 +271,11 @@ public class SystemUserManageServiceTest {
     public void permissionSaveRejectsUnknownModuleActionAndDuplicates() {
         userDao.users.put("test", user("test", "USER"));
 
-        Assert.assertThrows(CommonException.class, () -> service.replacePermissions(save("test", item("HACKME", "R"))));
-        Assert.assertThrows(CommonException.class, () -> service.replacePermissions(save("test", item("DATASOURCE", "Z"))));
-        Assert.assertThrows(CommonException.class, () -> service.replacePermissions(save("test",
+        // a wrong module, a wrong action and a doubled module are all the caller's mistake: the
+        // invalid-argument code, never an anonymous server error
+        assertInvalidArgument(() -> service.replacePermissions(save("test", item("HACKME", "R"))));
+        assertInvalidArgument(() -> service.replacePermissions(save("test", item("DATASOURCE", "Z"))));
+        assertInvalidArgument(() -> service.replacePermissions(save("test",
                 item("DATASOURCE", "R"), item("DATASOURCE", "C"))));
         Assert.assertTrue(permissionDao.replaced.isEmpty());
     }
@@ -294,6 +376,7 @@ public class SystemUserManageServiceTest {
         private final Map<String, SystemUserEntity> updated = new LinkedHashMap<>();
         private final Map<String, String> updatedPassword = new LinkedHashMap<>();
         private final Map<String, String> updatedSalt = new LinkedHashMap<>();
+        boolean failInsertWithDuplicate;
 
         @Override
         public SystemUserEntity getById(Long id) {
@@ -312,6 +395,9 @@ public class SystemUserManageServiceTest {
 
         @Override
         public void insert(SystemUserEntity userEntity) {
+            if (failInsertWithDuplicate) {
+                throw new org.springframework.dao.DuplicateKeyException("uk_username");
+            }
             users.put(userEntity.getUsername(), userEntity);
         }
 

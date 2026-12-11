@@ -5,11 +5,13 @@ import com.cs.common.consts.Constants;
 import com.cs.common.dto.ResultEntity;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.core.dto.TopologyNodeResponse;
 import com.cs.core.service.SystemParamService;
 import org.junit.*;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -101,7 +103,39 @@ public class NodeControllerTest {
         Assert.assertTrue(systemParamService.updates.isEmpty());
     }
 
+    /**
+     * The response is a list of nodes; the declared type used to say a single node, so the API
+     * document described one node where the frontend rightly consumes an array.
+     */
+    @Test
+    public void topologyIsDeclaredAsTheListOfNodesItReturns() throws Exception {
+        List<TopologyNodeResponse> nodes = Arrays.asList(
+                TopologyNodeResponse.builder().serviceId("manager").build(),
+                TopologyNodeResponse.builder().serviceId("executor").build());
+        NodeController topologyController = new NodeController();
+        Field nodeService = NodeController.class.getDeclaredField("nodeService");
+        nodeService.setAccessible(true);
+        nodeService.set(topologyController, new com.cs.manager.service.NodeService() {
+            @Override
+            public List<TopologyNodeResponse> getNodesTopology() {
+                return nodes;
+            }
+        });
+
+        ResultEntity<List<TopologyNodeResponse>> response = topologyController.getNodesTopology();
+
+        Assert.assertSame("the list the service built is what the caller gets", nodes, response.getData());
+        // and what the API document will say: ResultEntity<List<TopologyNodeResponse>>
+        java.lang.reflect.ParameterizedType declared = (java.lang.reflect.ParameterizedType) NodeController.class
+                .getMethod("getNodesTopology").getGenericReturnType();
+        Assert.assertEquals(ResultEntity.class, declared.getRawType());
+        java.lang.reflect.ParameterizedType list = (java.lang.reflect.ParameterizedType) declared.getActualTypeArguments()[0];
+        Assert.assertEquals(List.class, list.getRawType());
+        Assert.assertEquals(TopologyNodeResponse.class, list.getActualTypeArguments()[0]);
+    }
+
     private static final class RecordingSystemParamService extends SystemParamService {
+
         private final List<String> updates = new ArrayList<>();
 
         @Override

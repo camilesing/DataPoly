@@ -3,6 +3,7 @@ package com.cs.gateway.filter;
 
 import com.cs.common.consts.Constants;
 import com.cs.core.gateway.FirewallFilterService;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -45,7 +46,7 @@ import static org.junit.Assert.*;
  * hot (rules loaded) and cold (lazy load offloaded to boundedElastic) paths, fail-closed 503
  * when rules are unavailable, the /token/generate per-IP rate limit, and rule refresh error handling.
  * Hand-written reactive fakes stand in for ServerWebExchange/ServerHttpRequest/ServerHttpResponse
- * (spring-test is not on the test classpath).
+ * (spring-test is not on the test classpath); mutate() on them copies, the way the real ones do.
  */
 public class ClientAddressFilterTest {
 
@@ -65,6 +66,12 @@ public class ClientAddressFilterTest {
         });
     }
 
+    @After
+    public void tearDown() {
+        // the dropped-error hook is JVM-global: other test classes must not inherit this silencer
+        Hooks.resetOnErrorDropped();
+    }
+
     /* --------------------------- hot path: rules loaded --------------------------- */
 
     @Test
@@ -76,6 +83,11 @@ public class ClientAddressFilterTest {
         filter.filter(exchange, chain).block(Duration.ofSeconds(5));
 
         assertEquals(1, chain.calls.size());
+        // the header is stamped on a derived exchange: the fakes copy on mutate like the real ones,
+        // so an un-mutated exchange handed downstream would still be without it
+        assertNotSame("the chain must get a mutated exchange, not the incoming one", exchange, chain.calls.get(0));
+        assertNull("the incoming request is never written to",
+                exchange.getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_GATEWAY_IP));
         ServerHttpRequest seen = chain.calls.get(0).getRequest();
         assertNotNull(seen.getHeaders().getFirst(Constants.REQUEST_HEADER_GATEWAY_IP));
         assertNotNull("gateway IP header must be a real address",
@@ -138,6 +150,96 @@ public class ClientAddressFilterTest {
         filter.filter(otherClient, chain).block(Duration.ofSeconds(5));
         assertNull(otherClient.getResponse().getStatusCode());
         assertEquals(4, chain.calls.size());
+    }
+
+    /**
+     * The path the token route really matches: ";" path parameters are dropped within each
+     * segment and one trailing slash is removed.
+     */
+    @Test
+    public void tokenPathIgnoresPathParametersAndOneTrailingSlash() {
+        assertEquals("/token/generate", ClientAddressFilter.tokenPath("/token/generate"));
+        assertEquals("/token/generate", ClientAddressFilter.tokenPath("/token/generate;x=1"));
+        assertEquals("/token/generate", ClientAddressFilter.tokenPath("/token/generate/"));
+        assertEquals("/token/generate", ClientAddressFilter.tokenPath("/token;x/generate"));
+        assertEquals("/token/generate", ClientAddressFilter.tokenPath("/token;a=1/generate;b=2/"));
+        // only the parameters and that one slash go: segments and any further slash stay what they are
+        // (the token route forwards none of the spellings below, so none of them needs the limit)
+        assertEquals("/api/token/generate", ClientAddressFilter.tokenPath("/api/token/generate"));
+        assertEquals("/token/generate/", ClientAddressFilter.tokenPath("/token/generate//"));
+        assertEquals("/token//generate", ClientAddressFilter.tokenPath("/token//generate"));
+        assertEquals("/token/generate/other", ClientAddressFilter.tokenPath("/token/generate/other"));
+        assertEquals("/", ClientAddressFilter.tokenPath("/"));
+    }
+
+    /**
+     * Regression: the token route is a PathPattern, which ignores path parameters and a trailing
+     * slash (and MVC strips the parameters again before the controller runs), so these spellings all
+     * reached the executor — while the rate limit compared the raw path for equality and let every
+     * one of them through.
+     */
+    @Test
+    public void everySpellingThatReachesTheTokenEndpointIsRateLimited() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        inject("tokenRateLimitPerMinute", 2);
+
+        String[] spellings = {"/token/generate", "/token/generate;x=1", "/token/generate/", "/token;x/generate",
+                "/token/generate/;x=1"};
+        int host = 1;
+        int passed = 0;
+        for (String spelling : spellings) {
+            String client = "203.0.113." + host++;
+            for (int i = 0; i < 2; i++) {
+                FakeExchange exchange = exchange("POST", spelling, client);
+                filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+                assertNull(spelling + " within the limit must pass", exchange.getResponse().getStatusCode());
+                passed++;
+            }
+            FakeExchange third = exchange("POST", spelling, client);
+            filter.filter(third, chain).block(Duration.ofSeconds(5));
+            assertEquals(spelling, 429, third.getResponse().getStatusCode().value());
+            assertTrue(third.getResponse().getBody().contains("\"code\":429"));
+        }
+        assertEquals("only the requests within the limit reach the chain", passed, chain.calls.size());
+    }
+
+    /** They are one endpoint: the spellings share a single per-IP window instead of a window each. */
+    @Test
+    public void tokenPathSpellingsShareOneWindowPerClient() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        inject("tokenRateLimitPerMinute", 2);
+        String client = "198.51.100.4";
+
+        for (String spelling : new String[]{"/token/generate", "/token/generate;x=1"}) {
+            FakeExchange exchange = exchange("POST", spelling, client);
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+            assertNull(spelling, exchange.getResponse().getStatusCode());
+        }
+        for (String spelling : new String[]{"/token/generate/", "/token;x/generate", "/token/generate"}) {
+            FakeExchange limited = exchange("POST", spelling, client);
+            filter.filter(limited, chain).block(Duration.ofSeconds(5));
+            assertEquals(spelling, 429, limited.getResponse().getStatusCode().value());
+        }
+        assertEquals(2, chain.calls.size());
+    }
+
+    /** Normalization is for the token path only: parameters on any other path change nothing. */
+    @Test
+    public void pathParametersOnOtherPathsAreNotRateLimited() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        inject("tokenRateLimitPerMinute", 1);
+
+        for (String path : new String[]{"/api/token/generate;x=1", "/api/x;a=1", "/token/other/"}) {
+            for (int i = 0; i < 3; i++) {
+                FakeExchange exchange = exchange("POST", path, "192.0.2.5");
+                filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+                assertNull(path, exchange.getResponse().getStatusCode());
+            }
+        }
+        assertEquals(9, chain.calls.size());
     }
 
     @Test
@@ -417,11 +519,14 @@ public class ClientAddressFilterTest {
         }
     }
 
+    /** Like the real builder: the edits land on a copy and {@link #build()} answers a new request. */
     private static class FakeRequestBuilder implements ServerHttpRequest.Builder {
         private final FakeRequest delegate;
+        private final HttpHeaders headers = new HttpHeaders();
 
         FakeRequestBuilder(FakeRequest delegate) {
             this.delegate = delegate;
+            headers.putAll(delegate.getHeaders());
         }
 
         @Override
@@ -446,13 +551,13 @@ public class ClientAddressFilterTest {
 
         @Override
         public ServerHttpRequest.Builder header(String headerName, String... headerValues) {
-            delegate.getHeaders().put(headerName, new java.util.ArrayList<>(java.util.Arrays.asList(headerValues)));
+            headers.put(headerName, new java.util.ArrayList<>(java.util.Arrays.asList(headerValues)));
             return this;
         }
 
         @Override
         public ServerHttpRequest.Builder headers(Consumer<HttpHeaders> headersConsumer) {
-            headersConsumer.accept(delegate.getHeaders());
+            headersConsumer.accept(headers);
             return this;
         }
 
@@ -468,8 +573,9 @@ public class ClientAddressFilterTest {
 
         @Override
         public ServerHttpRequest build() {
-            // the filter only mutates headers; hand back the same instance holding the new headers
-            return delegate;
+            FakeRequest built = new FakeRequest(delegate.getMethod(), delegate.getURI(), delegate.getRemoteAddress());
+            built.headers.putAll(headers);
+            return built;
         }
     }
 
@@ -676,10 +782,13 @@ public class ClientAddressFilterTest {
 
         @Override
         public ServerWebExchange build() {
-            FakeExchange mutated = new FakeExchange(delegate.request);
-            mutated.request.headers.putAll(null != request ? request.getHeaders()
-                    : delegate.getRequest().getHeaders());
-            return mutated;
+            // like the real builder: a new exchange carrying a new request — never a write
+            // through to the incoming one
+            ServerHttpRequest source = null != request ? request : delegate.getRequest();
+            FakeRequest carried = new FakeRequest(source.getMethod(), source.getURI(),
+                    source.getRemoteAddress());
+            carried.headers.putAll(source.getHeaders());
+            return new FakeExchange(carried);
         }
     }
 }

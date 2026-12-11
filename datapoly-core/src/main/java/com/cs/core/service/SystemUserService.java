@@ -26,6 +26,10 @@ public class SystemUserService {
      */
     private static final String DUMMY_BCRYPT_SALT = "$2a$10$DATAPOLYDUMMY0000000000";
 
+    /** Password length policy shared with the admin console DTO validation (8-64 characters). */
+    private static final int PASSWORD_MIN_LENGTH = 8;
+    private static final int PASSWORD_MAX_LENGTH = 64;
+
     @Resource
     private SystemUserDao systemUserDao;
 
@@ -43,6 +47,11 @@ public class SystemUserService {
         String encryptPassword = PasswordUtils.encryptPassword(password, user.getSalt());
         if (!isEqualsConstantTime(encryptPassword, user.getPassword())) {
             throw new CommonException(ResponseErrorCode.ERROR_USER_PASSWORD_WRONG, "auth.login.failed");
+        }
+        // Judged only after the password matched: checked before it, the lock state would leak to anyone
+        // who merely knows a username, while a wrong password must keep answering the same generic failure
+        if (Boolean.TRUE.equals(user.getLocked())) {
+            throw new CommonException(ResponseErrorCode.ERROR_ACCESS_FORBIDDEN, "auth.token.user.locked");
         }
 
         String token = loginSessionService.issue(user);
@@ -77,6 +86,12 @@ public class SystemUserService {
     }
 
     public void changeOwnPassword(HttpServletRequest request, String oldPassword, String newPassword) {
+        // Same rule as the admin console (SystemUserCreateRequest / SystemUserResetPasswordRequest carry
+        // @Size(min = 8, max = 64)): a self-service change must not be the way around it
+        if (null == newPassword || newPassword.length() < PASSWORD_MIN_LENGTH
+                || newPassword.length() > PASSWORD_MAX_LENGTH) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "user.password.length.invalid");
+        }
         String username = request.getAttribute("username").toString();
         SystemUserEntity systemUserEntity = findByUsername(username);
         if (Objects.isNull(systemUserEntity)) {

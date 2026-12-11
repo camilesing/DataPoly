@@ -43,12 +43,13 @@ beforeAll(() => {
 const MultiSqlEditer = loadComponent('../src/components/codeEditer/multiSqlEditer.vue')
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-// 与 interface/common.vue 的用法一致：<multi-sql-editer :tabSqls="createParam.sqls">
-function mountWith (sqls) {
+// 与 interface/common.vue 的用法一致：<multi-sql-editer :tabSqls="createParam.sqls"
+// :editorHeightNum="editorHeightNum">
+function mountWith (sqls, height) {
   const Parent = Vue.extend({
-    data: () => ({ sqls }),
+    data: () => ({ sqls, height: height || 300 }),
     render (h) {
-      return h(MultiSqlEditer, { ref: 'editor', props: { tabSqls: this.sqls } })
+      return h(MultiSqlEditer, { ref: 'editor', props: { tabSqls: this.sqls, editorHeightNum: this.height } })
     }
   })
   const parent = new Parent().$mount()
@@ -111,6 +112,72 @@ describe('multiSqlEditer 的编辑器登记表（保存时提交的内容）', (
     await tick()
     await tick()
     expect(mounted.editor.queryContent()).toEqual(['select a', ''])
+    mounted.parent.$destroy()
+  })
+})
+
+// What the page actually sees: the height style of every editor's wrapper
+const heights = editor => [...editor.cmMapper.values()].map(cm => cm.getWrapperElement().style.height)
+
+describe('multiSqlEditer 的编辑器高度（editorHeightNum）', () => {
+  // Regression: every editor was created with a hard-coded 300px, and a change of the setting
+  // reached the active tab's editor only
+  it('新窗口按页面选择的高度创建', async () => {
+    const mounted = mountWith(['select 1', 'select 2'], 420)
+    await tick()
+    await tick()
+    expect(heights(mounted.editor)).toEqual(['420px', '420px'])
+    mounted.parent.$destroy()
+  })
+
+  it('改动高度时所有窗口一起变，不只是当前标签页', async () => {
+    const mounted = mountWith(['select 1', 'select 2', 'select 3'])
+    await tick()
+    await tick()
+    mounted.parent.height = 460
+    await tick()
+    expect(heights(mounted.editor)).toEqual(['460px', '460px', '460px'])
+    mounted.parent.$destroy()
+  })
+
+  it('改过高度之后新开的窗口用的也是新高度', async () => {
+    const mounted = mountWith(['select 1'])
+    await tick()
+    await tick()
+    mounted.parent.height = 460
+    await tick()
+    mounted.editor.addTab()
+    await tick()
+    await tick()
+    expect(heights(mounted.editor)).toEqual(['460px', '460px'])
+    mounted.parent.$destroy()
+  })
+})
+
+describe('multiSqlEditer 的 CodeMirror 选项确实生效', () => {
+  // Regression: styleActiveLine and matchBrackets were set without ever loading the addons
+  // that implement them, so both options were silently ignored
+  // jsdom lays no lines out, so both are read from the document model, not from the DOM
+  it('styleActiveLine：当前行被加上高亮类', async () => {
+    const mounted = mountWith(['select 1'])
+    await tick()
+    await tick()
+    const cm = mounted.editor.cmMapper.get('1')
+    expect(cm.getOption('styleActiveLine')).toBe(true)
+    expect(cm.getLineHandle(0).wrapClass).toBe('CodeMirror-activeline')
+    mounted.parent.$destroy()
+  })
+
+  it('matchBrackets：光标旁的一对括号都被标记', async () => {
+    const mounted = mountWith(['count(*)'])
+    await tick()
+    await tick()
+    const cm = mounted.editor.cmMapper.get('1')
+    expect(cm.getOption('matchBrackets')).toBe(true)
+    // right after the closing bracket
+    cm.setCursor({ line: 0, ch: 7 })
+    const marks = cm.findMarksAt({ line: 0, ch: 7 }).concat(cm.findMarksAt({ line: 0, ch: 5 }))
+    expect(marks.map(mark => mark.className)).toEqual(['CodeMirror-matchingbracket', 'CodeMirror-matchingbracket'])
     mounted.parent.$destroy()
   })
 })

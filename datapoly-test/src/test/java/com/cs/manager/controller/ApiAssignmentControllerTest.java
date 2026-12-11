@@ -9,8 +9,10 @@ import com.cs.core.dto.*;
 import com.cs.core.service.ApiAssignmentService;
 import com.cs.core.service.ExportImportService;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.constraints.NotEmpty;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -36,6 +38,23 @@ public class ApiAssignmentControllerTest {
         controller = new ApiAssignmentController();
         com.cs.core.datatask.DataTaskTestSupport.setField(controller, "apiAssignmentService", assignmentService);
         com.cs.core.datatask.DataTaskTestSupport.setField(controller, "exportImportService", exportImportService);
+    }
+
+    /**
+     * The export body's {@code @NotEmpty} must really run, and the class-level {@code @Validated} is what
+     * guarantees that here: it puts the controller behind the method-validation proxy, which enforces the
+     * parameter constraints (an empty list of ids is refused as an invalid argument before the service is
+     * called). Spring MVC's built-in method validation is the other enforcement path, the one for a controller
+     * WITHOUT the annotation — with the annotation present it is switched off — so the annotation is kept on
+     * purpose rather than relying on the built-in validation to trigger.
+     */
+    @Test
+    public void theControllerIsValidatedSoItsParameterConstraintsRun() throws Exception {
+        assertNotNull(ApiAssignmentController.class.getAnnotation(Validated.class));
+        java.lang.reflect.Parameter body = ApiAssignmentController.class
+                .getMethod("exportAssignments", List.class, HttpServletResponse.class).getParameters()[0];
+        assertNotNull("the export ids must carry the constraint that makes an empty list a 400",
+                body.getAnnotation(NotEmpty.class));
     }
 
     private static HttpServletResponse response() {

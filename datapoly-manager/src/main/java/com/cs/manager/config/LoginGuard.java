@@ -12,6 +12,7 @@ import java.text.Normalizer;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Login endpoint protection: fixed-window rate limiting per username+IP plus consecutive-failure lockout.
@@ -26,6 +27,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class LoginGuard {
 
     private static final long WINDOW_MILLIS = 60 * 1000L;
+
+    /**
+     * Callers choose their own username and the log patterns print {@code %msg} unescaped, so a name
+     * with CR/LF in it could forge extra log lines. This is the longest value that still reaches the log.
+     */
+    private static final int LOG_VALUE_MAX_LENGTH = 64;
+
+    private static final Pattern LINE_BREAK = Pattern.compile("[\\r\\n]");
 
     @Value("${datapoly.manager.login.rate-limit-per-minute:10}")
     int rateLimitPerMinute = 10;
@@ -62,7 +71,7 @@ public class LoginGuard {
             return w;
         });
         if (window.incrementAndGet() > rateLimitPerMinute) {
-            log.warn("Login rate limited, key:{}", key);
+            log.warn("Login rate limited, key:{}", logKey(username, remoteAddr));
             throw new CommonException(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, "token.rate.limited");
         }
     }
@@ -77,7 +86,7 @@ public class LoginGuard {
             if (state.getFails() >= failLockThreshold) {
                 state.lockUntil(now + failLockSeconds * 1000L);
                 state.resetFails();
-                log.warn("Login locked for [{}] seconds, key:{}", failLockSeconds, key);
+                log.warn("Login locked for [{}] seconds, key:{}", failLockSeconds, logKey(username, remoteAddr));
             }
             return state;
         });
@@ -85,6 +94,26 @@ public class LoginGuard {
 
     public void recordSuccess(String username, String remoteAddr) {
         failStates.remove(buildKey(username, remoteAddr));
+    }
+
+    /** The lockout key built from log-safe parts: what the log shows cannot break the line. */
+    private String logKey(String username, String remoteAddr) {
+        return buildKey(logSafe(username), logSafe(remoteAddr));
+    }
+
+    /**
+     * Log-safe form of a caller-supplied value: line breaks removed, the rest cut to
+     * {@value #LOG_VALUE_MAX_LENGTH} characters. {@code null} stays {@code null}.
+     *
+     * <p>Public because every login-failure log site applies it — the guard's own two and the one
+     * in {@code AuthenticationController}, which sits in another package.
+     */
+    public static String logSafe(String value) {
+        if (null == value) {
+            return null;
+        }
+        String cleaned = LINE_BREAK.matcher(value).replaceAll("");
+        return cleaned.length() > LOG_VALUE_MAX_LENGTH ? cleaned.substring(0, LOG_VALUE_MAX_LENGTH) : cleaned;
     }
 
     private String buildKey(String username, String remoteAddr) {

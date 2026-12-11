@@ -9,6 +9,6 @@ import org.apache.ibatis.annotations.*;
 
 public interface UnifyAlarmMapper extends BaseMapper<UnifyAlarmEntity> {
 
-    @Update("update DATAPOLY_UNIFY_ALARM set status = #{status}　where id = #{id}")
+    @Update("update DATAPOLY_UNIFY_ALARM set status = #{status} where id = #{id}")
     void updateStatus(@Param("id") Long id, @Param("status") OnOffEnum status);
 }

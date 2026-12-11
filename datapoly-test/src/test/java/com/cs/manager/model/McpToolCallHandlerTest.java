@@ -6,10 +6,13 @@ import com.cs.common.consts.Constants;
 import com.cs.common.dto.ItemParam;
 import com.cs.common.dto.BaseParam;
 import com.cs.common.dto.ResultEntity;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.enums.ParamLocationEnum;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.core.exec.ApiExecuteService;
 import com.cs.core.service.SystemParamService;
+import com.cs.manager.WarnLogCapture;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -320,6 +323,58 @@ public class McpToolCallHandlerTest {
 
         assertTrue(result.getIsError());
         assertTrue(textOf(result).contains("NullPointerException"));
+    }
+
+    /**
+     * A business failure is the API's own answer and stays quiet on the server; anything else
+     * (NPE, lost connection, a DataAccessException) is still returned as a failed tool result,
+     * never thrown, and is logged once with its stack trace.
+     */
+    @Test
+    public void unexpectedFailuresAreReturnedAndTracedWhileBusinessOnesStayQuiet() throws Exception {
+        FakeApiExecuteService executeService = installBeans(new FakeSystemParamService());
+        McpToolCallHandler handler = handlerFor("t", "d", configWithParams(null));
+        WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
+        try {
+            executeService.failure = new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_ONLINE, "offline");
+            CallToolResult business = handler.executeTool(null, new HashMap<>());
+            assertTrue(business.getIsError());
+            assertTrue("a business failure needs no server-side trace", captured.messages().isEmpty());
+
+            executeService.failure = new IllegalStateException("connection reset");
+            CallToolResult unexpected = handler.executeTool(null, new HashMap<>());
+            assertTrue(unexpected.getIsError());
+            assertTrue(textOf(unexpected).contains("connection reset"));
+            assertEquals("logged once", 1, captured.withThrowable().size());
+            assertEquals("connection reset",
+                    captured.withThrowable().get(0).getThrowableProxy().getMessage());
+        } finally {
+            captured.detach();
+        }
+    }
+
+    /**
+     * Regression: argument preparation ran outside the guarded block, so a stored default value
+     * that does not convert to its parameter type escaped as a raw NumberFormatException (an HTTP
+     * 500 on the MCP transport) instead of a failed tool result.
+     */
+    @Test
+    public void aDefaultValueThatDoesNotConvertIsAFailedToolCall() throws Exception {
+        FakeApiExecuteService executeService = installBeans(new FakeSystemParamService());
+        McpToolCallHandler handler = handlerFor("t", "d", configWithParams(
+                Collections.singletonList(param("userId", ParamTypeEnum.LONG, false, "not-a-number"))));
+        WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
+        try {
+            CallToolResult result = handler.executeTool(null, new HashMap<>());
+
+            assertTrue(result.getIsError());
+            assertTrue(textOf(result), textOf(result).contains("not-a-number"));
+            assertNull("the API must not run on half-prepared arguments", executeService.capturedConfig);
+            assertEquals("the fault is left on the server with its stack trace", 1,
+                    captured.withThrowable().size());
+        } finally {
+            captured.detach();
+        }
     }
 
     @Test

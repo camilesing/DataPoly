@@ -85,9 +85,11 @@ public class ProductTypeEnumTest {
         assertTrue(ProductTypeEnum.OCEANBASE.isMultiDialect());
         assertFalse(ProductTypeEnum.MARIADB.isMultiDialect());
 
-        assertEquals(ProductTypeEnum.MYSQL.getSample(), ProductTypeEnum.MYSQL.getSample());
+        // literal expectations on purpose: the same accessor on both sides of an assertion cannot fail
+        assertEquals("jdbc:mysql://172.17.2.10:3306/mysql?useUnicode=true&characterEncoding=utf-8&useSSL=false&zeroDateTimeBehavior=convertToNull&serverTimezone=Asia/Shanghai&tinyInt1isBit=false&rewriteBatchedStatements=true&useCompression=true",
+                ProductTypeEnum.MYSQL.getSample());
         assertEquals("/* ping */ SELECT 1", ProductTypeEnum.MYSQL.getSql());
-        assertEquals(ProductTypeEnum.MYSQL.getTestSql(), ProductTypeEnum.MYSQL.getSql());
+        assertEquals("/* ping */ SELECT 1", ProductTypeEnum.MYSQL.getTestSql());
     }
 
     @Test
@@ -268,7 +270,7 @@ public class ProductTypeEnumTest {
         assertPageConsumer(ProductTypeEnum.MARIADB, 3, 5, 5, 10);
         assertPageConsumer(ProductTypeEnum.ORACLE, 3, 10, 30, 20);       // <= page*size, > (page-1)*size
         assertPageConsumer(ProductTypeEnum.SQLSERVER, 4, 10, 30);          // only the offset
-        assertPageConsumer(ProductTypeEnum.DB2, 2, 10, 10, 20);           // BETWEEN (page-1)*size AND page*size
+        assertPageConsumer(ProductTypeEnum.DB2, 2, 10, 11, 20);          // BETWEEN (page-1)*size+1 AND page*size: ROWNUMBER() counts from 1
         assertPageConsumer(ProductTypeEnum.SYBASE, 2, 10, 10, 20);
         assertPageConsumer(ProductTypeEnum.TDENGINE, 2, 4, 4, 4);
         // MaxCompute pagination is a deliberate no-op

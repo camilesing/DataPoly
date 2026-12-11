@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { logout } from '../src/utils/logout.js'
 import { setupHttpInterceptors } from '../src/assets/http.js'
+import { can, matrixSnapshot, __resetForTest, __installForTest } from '../src/utils/permissions.js'
 
 // 与 axios 一致：请求拦截器在调用之后的微任务里才执行，此时 logout 已经返回
 function axiosLikeHttp (requestInterceptor, respond) {
@@ -33,6 +34,7 @@ function flush () {
 describe('logout', () => {
   beforeEach(() => {
     localStorage.clear()
+    __resetForTest()
   })
 
   it('登出请求带 Bearer token：本地 token 已清，拦截器之后执行也读不到它', async () => {
@@ -87,6 +89,23 @@ describe('logout', () => {
 
     expect(localStorage.getItem('locale')).toBe('zh-CN')
     expect(localStorage.getItem('token')).toBeNull()
+    await flush()
+  })
+
+  it('登出时连同权限矩阵一起清掉：同标签页换账号时不沿用上一位用户的按钮显隐', async () => {
+    // Regression: the matrix is module state that outlives the login state, so the next
+    // account saw the previous one’s write buttons until its own matrix arrived
+    localStorage.setItem('token', 'abc123')
+    localStorage.setItem('role', 'USER')
+    __installForTest({ DATASOURCE: ['R', 'C', 'U', 'D'] })
+    expect(can('DATASOURCE', 'C')).toBe(true)
+
+    const { http } = axiosLikeHttp(realRequestInterceptor())
+    logout(http, { push: vi.fn(() => Promise.resolve()) })
+
+    expect(matrixSnapshot()).toEqual({ ready: false, matrix: {}, admin: false })
+    expect(can('DATASOURCE', 'C')).toBe(false)
+    expect(can('DATASOURCE', 'R')).toBe(true)
     await flush()
   })
 })

@@ -13,6 +13,8 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.*;
 
 /**
@@ -52,6 +54,41 @@ public class SqlExecutorServiceTest {
 
     private static ApiContextEntity sql(String text) {
         return new ApiContextEntity(text);
+    }
+
+    private static final String SET_AUTO_COMMIT = "setAutoCommit";
+    private static final String COMMIT = "commit";
+    private static final String ROLLBACK = "rollback";
+
+    /**
+     * Pool double whose connections count every transaction call made on them. The engine decides per product
+     * whether a connection may be put into a transaction at all, and that decision is invisible in a plain
+     * "the query worked" assertion: a skipped and an executed commit both leave a SELECT working.
+     */
+    private HikariDataSource transactionCountingPool(final Map<String, Integer> transactionCalls) {
+        return new HikariDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                final Connection real = dataSource.getConnection();
+                return (Connection) Proxy.newProxyInstance(SqlExecutorServiceTest.class.getClassLoader(),
+                        new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                            String name = method.getName();
+                            if (SET_AUTO_COMMIT.equals(name) || COMMIT.equals(name) || ROLLBACK.equals(name)) {
+                                transactionCalls.merge(name, 1, Integer::sum);
+                            }
+                            try {
+                                return method.invoke(real, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+        };
+    }
+
+    /** Engine over the counting pool; every call is recorded into {@code transactionCalls}. */
+    private SqlExecutorService countingEngine(ProductTypeEnum productType, Map<String, Integer> transactionCalls) {
+        return new SqlExecutorService(transactionCountingPool(transactionCalls), productType);
     }
 
     private int count() throws SQLException {
@@ -154,12 +191,67 @@ public class SqlExecutorServiceTest {
 
     @Test
     public void nonTransactionalProductTypeSkipsCommitRollback() {
-        // ODPS declares offTransactional(): no setAutoCommit(false)/commit/rollback around the statements
-        SqlExecutorService odpsEngine = new SqlExecutorService(dataSource, ProductTypeEnum.ODPS);
+        // ODPS declares offTransactional(): neither the happy path nor the failure path may put its
+        // connection into a transaction. The H2 pool behind the probe does support transactions, so
+        // only the product type can keep these calls from happening.
+        Map<String, Integer> transactionCalls = new HashMap<>();
+        SqlExecutorService odpsEngine = countingEngine(ProductTypeEnum.ODPS, transactionCalls);
+
         List<Object> results = odpsEngine.execute(
                 Collections.singletonList(sql("SELECT name FROM t_user WHERE id = 1")),
                 Collections.emptyMap(), NamingStrategyEnum.NONE, true);
         Assert.assertEquals("alice", ((Map<?, ?>) ((List<?>) results.get(0)).get(0)).get("name"));
+        Assert.assertEquals("no transaction call around a successful statement",
+                Collections.emptyMap(), transactionCalls);
+
+        try {
+            odpsEngine.execute(Collections.singletonList(sql("SELECT * FROM table_that_does_not_exist")),
+                    Collections.emptyMap(), NamingStrategyEnum.NONE, true);
+            Assert.fail("the failing statement must still fail");
+        } catch (RuntimeException expected) {
+            // failure surfaced; the rollback of the transactional path must not have been attempted
+        }
+        Assert.assertEquals("no transaction call around a failing statement either",
+                Collections.emptyMap(), transactionCalls);
+    }
+
+    @Test
+    public void transactionalProductTypeCommitsAndRollsBack() {
+        // control group for the test above: the same probe does see the transaction calls on a
+        // transactional product type, so the empty map there is not an artefact of the probe
+        Map<String, Integer> transactionCalls = new HashMap<>();
+        SqlExecutorService mysqlEngine = countingEngine(ProductTypeEnum.MYSQL, transactionCalls);
+
+        mysqlEngine.execute(Collections.singletonList(sql("SELECT name FROM t_user WHERE id = 1")),
+                Collections.emptyMap(), NamingStrategyEnum.NONE, true);
+        Map<String, Integer> committed = new HashMap<>();
+        committed.put(SET_AUTO_COMMIT, 1);
+        committed.put(COMMIT, 1);
+        Assert.assertEquals("setAutoCommit(false) before, commit after", committed, transactionCalls);
+
+        transactionCalls.clear();
+        try {
+            mysqlEngine.execute(Arrays.asList(
+                            sql("INSERT INTO t_user(name, age) VALUES ('ghost', 1)"),
+                            sql("SELECT * FROM table_that_does_not_exist")),
+                    Collections.emptyMap(), NamingStrategyEnum.NONE, true);
+            Assert.fail("second statement must fail");
+        } catch (RuntimeException expected) {
+            // failure path
+        }
+        Map<String, Integer> rolledBack = new HashMap<>();
+        rolledBack.put(SET_AUTO_COMMIT, 1);
+        rolledBack.put(ROLLBACK, 1);
+        Assert.assertEquals("setAutoCommit(false) before, rollback instead of commit", rolledBack, transactionCalls);
+        Assert.assertEquals("the rolled-back insert left no row", 3, countedRows());
+    }
+
+    private int countedRows() {
+        try {
+            return count();
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Test

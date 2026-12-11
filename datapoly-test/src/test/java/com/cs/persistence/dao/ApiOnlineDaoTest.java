@@ -1,6 +1,8 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
@@ -153,6 +155,15 @@ public class ApiOnlineDaoTest {
 
         recorder.stub("selectList", Collections.singletonList(onlineEntity(3L, "{\"name\":\"c\"}")));
         assertEquals(1, dao.searchAll(null, null, Boolean.TRUE, "c").size());
+
+        // open is an equality and the text a like on the name column, both bound as values
+        AbstractWrapper<?, ?, ?> search = (AbstractWrapper<?, ?, ?>) recorder.calls.get("selectList").get(1)[0];
+        assertTrue(search.getSqlSegment(), search.getSqlSegment().contains("open ="));
+        assertTrue(search.getSqlSegment(), search.getSqlSegment().contains("name LIKE"));
+        List<Object> bound = new ArrayList<>(search.getParamNameValuePairs().values());
+        assertTrue(bound.toString(), bound.contains(Boolean.TRUE));
+        assertTrue(bound.toString(), bound.contains("%c%"));
+        assertEquals(2, bound.size());
     }
 
     @Test
@@ -184,6 +195,24 @@ public class ApiOnlineDaoTest {
         assertFalse(dao.existsGroupById(2L));
         assertTrue(dao.existsModuleById(1L));
         assertFalse(dao.existsModuleById(2L));
+
+        // each existence check asks for rows of its own foreign key: the count alone would not
+        // notice one of them counting by the wrong column
+        assertCountsRowsOf(0, "datasource_id", 1L);
+        assertCountsRowsOf(2, "group_id", 1L);
+        assertCountsRowsOf(4, "module_id", 1L);
+    }
+
+    /**
+     * The count probe of the mapper call number {@code round} asks for rows with {@code id} in
+     * {@code column} — and binds nothing else.
+     */
+    private void assertCountsRowsOf(int round, String column, Long id) {
+        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls.get("selectCount").get(round)[0];
+        // rendering the segment is also what binds the parameters the probe reads back
+        assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains(column + " ="));
+        assertEquals("exactly the foreign key is bound", Collections.singletonList(id),
+                new ArrayList<>(probe.getParamNameValuePairs().values()));
     }
 
     @Test

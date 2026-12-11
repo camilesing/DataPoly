@@ -28,6 +28,11 @@ class InMemoryLoginTokenDao extends LoginTokenDao {
         return rows.get(accessToken);
     }
 
+    /** How many rows are persisted. */
+    int size() {
+        return rows.size();
+    }
+
     @Override
     public LoginTokenEntity findByToken(String accessToken) {
         lookups++;

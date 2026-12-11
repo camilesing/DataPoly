@@ -51,7 +51,6 @@ export PGDB_PORT=$(get_config_value "PGDB_PORT" "${APP_CONF_PATH}/config.ini")
 export PGDB_NAME=$(get_config_value "PGDB_NAME" "${APP_CONF_PATH}/config.ini")
 export PGDB_USERNAME=$(get_config_value "PGDB_USERNAME" "${APP_CONF_PATH}/config.ini")
 export PGDB_PASSWORD=$(get_config_value "PGDB_PASSWORD" "${APP_CONF_PATH}/config.ini")
-export JSON_TIMEZONE=$(get_config_value "JSON_TIMEZONE" "${APP_CONF_PATH}/config.ini")
 export DATAPOLY_MANAGER_URL=$(get_config_value "DATAPOLY_MANAGER_URL" "${APP_CONF_PATH}/config.ini")
 export DATAPOLY_GATEWAY_URL=$(get_config_value "DATAPOLY_GATEWAY_URL" "${APP_CONF_PATH}/config.ini")
 
@@ -75,6 +74,10 @@ export_if_set "DATAPOLY_FEISHU_ENABLED"
 export_if_set "DATAPOLY_FEISHU_APP_ID"
 export_if_set "DATAPOLY_FEISHU_APP_SECRET"
 export_if_set "DATAPOLY_FEISHU_REDIRECT_URI"
+
+# JSON 序列化时区：config.ini 没有该键（或留空）时不导出，后端回落 Asia/Shanghai 缺省。
+# 不能无条件导出——空串会被 JacksonUtils 交给 TimeZone.getTimeZone("")，静默解析成 GMT、时间少 8 小时
+export_if_set "JSON_TIMEZONE"
 
 # JVM参数可以在这里设置
 # 堆 4G、年轻代/老年代 1:3：长驻对象（Hazelcast token/API 响应缓存、Eureka、Spring 框架
@@ -159,7 +162,9 @@ case $operator in
     ;;
 
   (status)
-    serverCount=`ps -ef |grep "$APP_MAIN_CLASS" | grep -v "grep" | wc -l`
+    # 与 start / stop 同一口径，同时匹配本发行版的 APP_HOME 路径：同机多套发行版的主类名相同，
+    # 只按主类名匹配会把别的发行版的进程算进来而误报 RUNNING
+    serverCount=`ps -ef | grep java | grep "$APP_HOME" | grep "$APP_MAIN_CLASS" | grep -v "grep" | wc -l`
     state="STOP"
     #  font color - red
     state="[ \033[1;31m $state \033[0m ]"

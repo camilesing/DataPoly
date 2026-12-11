@@ -12,7 +12,7 @@ const portfinder = require('portfinder')
 const HOST = process.env.HOST
 const PORT = process.env.PORT && Number(process.env.PORT)
 
-// webpack-dev-server 5 takes the proxy as an array; keep the classic object form
+// webpack-dev-server 6 takes the proxy as an array; keep the classic object form
 // ({ '/api': { target, ... } } or { '/api': 'http://host' }) in config/index.js
 function toProxyList (proxyTable) {
   return Object.keys(proxyTable).map(context => {

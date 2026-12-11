@@ -51,9 +51,15 @@ public class PoolConfigHandlerTest {
     @Test
     public void testGetNullableResultDefaultsAndParses() throws Exception {
         PoolConfigHandler handler = new PoolConfigHandler();
-        assertEquals(PoolConfig.DEFAULT.getMaximumPoolSize(),
-                handler.getNullableResult(resultSet(null), "col").getMaximumPoolSize());
-        assertEquals(PoolConfig.DEFAULT.getMaximumPoolSize(),
+        // literals on purpose: the defaults used to be expected by asking PoolConfig.DEFAULT — the
+        // very object under test — so whatever it said passed
+        PoolConfig byDefault = handler.getNullableResult(resultSet(null), "col");
+        assertEquals(Integer.valueOf(10), byDefault.getMaximumPoolSize());
+        assertEquals(Integer.valueOf(10), byDefault.getMinimumIdle());
+        assertEquals(Long.valueOf(3600000L), byDefault.getMaxLifetime());
+        assertEquals(Long.valueOf(60000L), byDefault.getConnectionTimeout());
+        assertEquals(Integer.valueOf(60000), byDefault.getIdleTimeout());
+        assertEquals(Integer.valueOf(10),
                 handler.getNullableResult(resultSet(""), 1).getMaximumPoolSize());
         PoolConfig parsed = handler.getNullableResult(
                 resultSet("{\"maximumPoolSize\":9,\"minimumIdle\":4}"), "col");

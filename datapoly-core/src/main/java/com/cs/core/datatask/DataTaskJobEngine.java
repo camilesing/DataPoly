@@ -332,10 +332,8 @@ public class DataTaskJobEngine {
                     artifactInfo.put("deliveredRows", delivered);
                 }
             }
-            terminal = DataTaskStatus.SUCCESS;
-
-            dataTaskJobDao.finishSuccess(jobId, delivered, artifactUri,
-                    JsonUtils.toJsonString(artifactInfo), now());
+            terminal = agreedTerminal(jobId, DataTaskStatus.SUCCESS, dataTaskJobDao.finishSuccess(jobId,
+                    delivered, artifactUri, JsonUtils.toJsonString(artifactInfo), now()));
         } catch (Throwable t) {
             if (!(t instanceof CancelledException)) {
                 log.error("Data task job {} failed", jobId, t);
@@ -346,17 +344,22 @@ public class DataTaskJobEngine {
                 open = channel.session();
             }
             if (null != open) {
-                open.abort(t);
+                try {
+                    open.abort(t);
+                } catch (Throwable abortFailure) {
+                    // abort is best-effort cleanup written by an extension: letting it escape would
+                    // skip the terminal state below, leaving the job RUNNING until the lease reaper
+                    // rewrites it and dropping the real reason
+                    log.warn("Data task job {} sink abort failed: {}", jobId, abortFailure.getMessage(), abortFailure);
+                }
             }
             boolean cancelled = t instanceof CancelledException || isRunningAndCancelled(jobId);
             terminal = cancelled ? DataTaskStatus.CANCELED : DataTaskStatus.FAILED;
             failureMessage = null == t.getMessage() ? t.getClass().getSimpleName() : t.getMessage();
             // the record must reach the same terminal state as the event published below it
-            if (cancelled) {
-                dataTaskJobDao.finishCanceled(jobId, truncate(failureMessage), delivered, now());
-            } else {
-                dataTaskJobDao.finishFailure(jobId, truncate(failureMessage), delivered, now());
-            }
+            terminal = agreedTerminal(jobId, terminal, cancelled
+                    ? dataTaskJobDao.finishCanceled(jobId, truncate(failureMessage), delivered, now())
+                    : dataTaskJobDao.finishFailure(jobId, truncate(failureMessage), delivered, now()));
             artifactUri = null;
         }
         publish(new DataTaskEvent(jobId, job.getDefId(), job.getDefName(), terminal,
@@ -849,6 +852,27 @@ public class DataTaskJobEngine {
             return configured;
         }
         return maxRowsDefault;
+    }
+
+    /**
+     * The record and the event must tell the same story. finish* only flip a RUNNING row; when it
+     * returns false somebody else reached the row first (the lease reaper failing an expired
+     * job), and the event then carries the state actually stored instead of the one this worker
+     * computed but never recorded. A row that is gone or still not final leaves the computed value.
+     */
+    private DataTaskStatus agreedTerminal(Long jobId, DataTaskStatus computed, boolean recorded) {
+        if (recorded) {
+            return computed;
+        }
+        DataTaskJobEntity current;
+        try {
+            current = dataTaskJobDao.getById(jobId);
+        } catch (Exception e) {
+            log.warn("Data task job {} final state could not be read back: {}", jobId, e.getMessage(), e);
+            return computed;
+        }
+        return null != current && null != current.getStatus() && current.getStatus().isFinal()
+                ? current.getStatus() : computed;
     }
 
     private void publish(DataTaskEvent event) {

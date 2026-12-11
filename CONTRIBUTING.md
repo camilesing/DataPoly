@@ -62,8 +62,9 @@ MySQL 8, PostgreSQL 14) for end-to-end smoke tests:
 docker compose -f .devcontainer/docker-compose.yml up -d
 ```
 
-See `AGENTS.md` (section "构建与测试") for how the three nodes
-(manager / executor / gateway) are started inside the container.
+See `docs/en/build-deploy.md` (section "2. Installation & Deployment", step 4 "Start the
+services") for the order in which the three nodes (manager / executor / gateway)
+are started and the commands that start them.
 
 ## Pull request guidelines
 

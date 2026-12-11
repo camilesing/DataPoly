@@ -25,6 +25,10 @@ public class JarFileClassLoader extends URLClassLoader {
         }
         List<String> dirs = new ArrayList<>();
         for (String path : paths) {
+            if (null == path) {
+                // one null entry is no path at all; without this it only failed later, as a bare NPE
+                throw new IllegalArgumentException("jar file path is empty.");
+            }
             dirs.add(path);
             collectDirs(path, dirs);
         }

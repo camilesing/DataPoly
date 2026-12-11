@@ -18,6 +18,11 @@ export function getAuth (key) {
 
 export function setAuth (key, value) {
   window.localStorage.setItem(key, value)
+  // The browser's own `storage` event only reaches *other* tabs, so the tab that writes sees
+  // nothing: announce the change here as well. A component that reads login state on mount can
+  // then pick up a value that lands after it — the version number is fetched after login has
+  // already navigated into the app (views/login/index.vue) and the header displays it.
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }))
 }
 
 export function clearAuth () {

@@ -2,6 +2,8 @@
 package com.cs.core.datatask;
 
 import com.cs.common.dto.ItemParam;
+import com.cs.common.dto.PageResult;
+import com.cs.common.dto.PageResult.Pagination;
 import com.cs.common.enums.DataTaskStatus;
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.exception.CommonException;
@@ -185,10 +187,31 @@ public class DataTaskService {
         return toJobView(job);
     }
 
-    public java.util.List<DataTaskJobView> jobViews(DataTaskJobSearchRequest request) {
-        return dataTaskJobDao.search(request.getDefId(), request.getStatus()).stream()
+    /**
+     * Paged job records; the page window and the total are both resolved in the database. Page
+     * defaults follow {@link PageUtils#getPage(java.util.function.Supplier, Integer, Integer)}:
+     * page <= 0 reads as 1, a missing or non-positive size as {@link PageUtils#MAX_PAGE_SIZE}, and
+     * a larger size is capped there.
+     */
+    public PageResult<DataTaskJobView> jobViews(DataTaskJobSearchRequest request) {
+        int page = null == request.getPage() || request.getPage() <= 0 ? 1 : request.getPage();
+        int size = null == request.getSize() || request.getSize() <= 0
+                ? PageUtils.MAX_PAGE_SIZE : Math.min(request.getSize(), PageUtils.MAX_PAGE_SIZE);
+        // long arithmetic: (page - 1) * size overflows int from page 2,147,484 on
+        long offset = (long) (page - 1) * size;
+        Long defId = request.getDefId();
+        DataTaskStatus status = request.getStatus();
+
+        PageResult<DataTaskJobView> result = new PageResult<>();
+        result.setData(dataTaskJobDao.search(defId, status, offset, size).stream()
                 .map(this::toJobView)
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
+        Pagination pagination = new Pagination();
+        pagination.setPage(page);
+        pagination.setSize(size);
+        pagination.setTotal((int) Math.min(Integer.MAX_VALUE, dataTaskJobDao.count(defId, status)));
+        result.setPagination(pagination);
+        return result;
     }
 
     // --------------------------------------------------------------------- internal

@@ -74,7 +74,8 @@
       </div>
 
       <el-dialog :title="$t('mcp.view')"
-                 :visible.sync="ShowTokenDialog">
+                 :visible.sync="ShowTokenDialog"
+                 @close="clearToken">
         <el-form size="mini">
           <el-form-item :label="$t('mcp.mcpToken')"
                         label-width="100px"
@@ -198,6 +199,7 @@ export default {
       currentPageSize: 10,
       totalItemCount: 0,
       loadRequestId: 0,
+      tokenRequestId: 0,
       searchText: '',
       ShowTokenDialog: false,
       clientTokenValue: '',
@@ -255,11 +257,17 @@ export default {
       });
     },
     loadManagerAddress: function (token) {
+      // belongs to the token read that raised it: once the box is closed, or another token is
+      // being looked at, the addresses that arrive later (they carry the token) stay out
+      const requestId = this.tokenRequestId;
       this.$http({
         method: "GET",
         url: "/datapoly/manager/api/v1/mcp/client/endpoint"
       }).then(
         res => {
+          if (requestId !== this.tokenRequestId) {
+            return;
+          }
           this.serverSseUrlAddress = '';
           this.serverStreamUrlAddress = '';
           if (0 === res.data.code) {
@@ -274,6 +282,16 @@ export default {
       );
     },
     handleClose (done) {
+    },
+    // The token must not outlive the box: closed, it stayed in the component's state — and so
+    // did the two addresses, which carry it
+    clearToken: function () {
+      this.clientTokenValue = '';
+      this.serverSseUrlAddress = '';
+      this.serverStreamUrlAddress = '';
+      // closing the box also retires the reads still on their way (the token, and the two
+      // addresses that carry it): a late answer must neither write them back nor reopen the box
+      this.tokenRequestId++;
     },
     handleDelete: function (index, row) {
       this.$confirm(
@@ -328,10 +346,15 @@ export default {
       });
     },
     handleShowToken: function (index, row) {
+      const requestId = ++this.tokenRequestId;
       this.$http({
         method: "GET",
         url: "/datapoly/manager/api/v1/mcp/client/token/" + row.id
       }).then(res => {
+        // closed in the meantime, or another token asked for: this read is out of date
+        if (requestId !== this.tokenRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.loadManagerAddress(res.data.data);
           this.clientTokenValue = res.data.data;
@@ -340,7 +363,9 @@ export default {
           alert(this.$t('mcp.loadFailed') + res.data.message);
         }
       }).catch(() => {
-        alert(this.$t('mcp.loadFailed'));
+        if (requestId === this.tokenRequestId) {
+          alert(this.$t('mcp.loadFailed'));
+        }
       });
     },
     handleCopyTokenText: function () {

@@ -7,11 +7,13 @@ import com.cs.core.exec.annotation.*;
 import com.cs.core.exec.annotation.Module;
 import com.cs.core.executor.AlarmHttpRequestFactory;
 import lombok.NoArgsConstructor;
-import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.*;
 import org.springframework.util.*;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriUtils;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -159,18 +161,19 @@ public class HttpModule implements VarModuleInterface {
 
     @Comment("comment.http.execute")
     public ResponseEntity<?> execute() {
-        // Local target url: keep the configured url pristine so repeated execute() calls
-        // do not stack the query string onto itself
-        String targetUrl = this.url;
+        // Local target: keep the configured url pristine so repeated execute() calls
+        // do not stack the query string onto itself. The url's own template variables are expanded
+        // first (as before); the parameters are then appended percent-encoded, so a value holding
+        // '&', '=', a space or braces neither injects extra parameters nor trips the URI template
+        // expansion.
+        URI target = template.getUriTemplateHandler().expand(this.url, variables);
         if (!this.params.isEmpty()) {
             String queryString = this.params.entrySet().stream()
-                    .map(it -> it.getValue().stream()
-                            .map(value -> it.getKey() + "=" + value)
-                            .collect(Collectors.joining("&"))
-                    ).collect(Collectors.joining("&"));
-            if (StringUtils.isNotBlank(queryString)) {
-                targetUrl += (targetUrl.contains("?") ? "&" : "?") + queryString;
-            }
+                    .flatMap(entry -> entry.getValue().stream()
+                            .map(value -> encodeQueryParam(String.valueOf(entry.getKey())) + "="
+                                    + encodeQueryParam(String.valueOf(value))))
+                    .collect(Collectors.joining("&"));
+            target = appendQuery(target, queryString);
         }
         HttpEntity<Object> requestEntity;
         if (!this.data.isEmpty()) {
@@ -180,6 +183,27 @@ public class HttpModule implements VarModuleInterface {
         } else {
             requestEntity = new HttpEntity<>(null, this.httpHeaders);
         }
-        return template.exchange(targetUrl, this.method, requestEntity, responseType, variables);
+        // a URI argument skips the second template expansion over the encoded parameters
+        return template.exchange(target, this.method, requestEntity, responseType);
+    }
+
+    /**
+     * Appends an already encoded query string to an expanded URI. Deliberately done on the URI
+     * text and not through {@code UriComponentsBuilder.fromUri}: the builder takes the host from
+     * {@code URI.getHost()}, which is null for names such as {@code my_service}, and would
+     * silently drop the authority of a url that worked before.
+     */
+    static URI appendQuery(URI uri, String queryString) {
+        String text = uri.toASCIIString();
+        int fragment = text.indexOf('#');
+        String base = fragment < 0 ? text : text.substring(0, fragment);
+        String tail = fragment < 0 ? "" : text.substring(fragment);
+        return URI.create(base + (null == uri.getRawQuery() ? "?" : "&") + queryString + tail);
+    }
+
+    private static String encodeQueryParam(String value) {
+        // Spring leaves '+' alone as a reserved sub-delim, but servers decode it as a space in a
+        // query string: spell it out so the value arrives verbatim
+        return UriUtils.encodeQueryParam(value, StandardCharsets.UTF_8).replace("+", "%2B");
     }
 }
