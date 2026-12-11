@@ -87,6 +87,36 @@ record verbatim — `artifactUri` is whatever the frontend needs to consume the 
 key, ...); `artifactInfo` is a merged JSON of engine-side statistics (`sinkType`, `deliveredRows`, `truncated`,
 `updateCount`, ...) plus sink-defined fields.
 
+**Parameter enums (optional)**: an export definition may mark top-level scalar/array parameters as enum
+(`params[].isEnum`). The server stores the candidate values in `DATAPOLY_DATA_TASK_PARAM_ENUM` and returns them as
+`enumValues` from `GET {V1}/data-task/detail/{id}` — the run/preview dialog of the frontend pages renders a dropdown
+for them (the host UI ships no data-task pages; a frontend extension provides them); execution still goes through the
+same `DataTaskParamBinder`, so the enum only changes where the value comes from, not the type rules. The enum config
+is the JSON in `DATAPOLY_DATA_TASK_DEF.enum_config` (the `enumConfig` field of the save endpoint). Two key shapes are
+accepted today (an unknown key fails the save):
+
+- `distinct_sql_<param>`: the value SQL for that parameter — one SELECT statement, no `#{}`/`${}` placeholders
+  and no semicolon;
+- `refresh_cron`: a scheduled refresh expression. Seconds must be the literal `0` and minutes a single fixed
+  number (at most hourly); macros such as `@daily` are allowed. Second- or minute-granularity expressions
+  (`*/5`, `0/5`, lists, ranges) are rejected on save.
+
+Without a `distinct_sql_*` override the built-in SQL provider takes the table after the **first** `FROM` of the
+definition SQL and the parameter name as the column, rendering
+`SELECT DISTINCT <param> FROM <table> LIMIT 32`; for MaxCompute (ODPS) it appends
+`WHERE dt = (SELECT MAX(dt) FROM <table>)` (write an override when the table has no `dt` or the table cannot be
+parsed). `POST {V1}/data-task/enum/refresh` (administrator only) fetches once; the same "datasource + schema/table
+written in the SQL" is allowed once per minute (429 otherwise). On an existing definition a successful refresh is
+stored immediately; on the create page the values are shown first and stored with the save (`enumValues`: `null` =
+leave untouched, `{}` = clear). `refresh_cron` is evaluated by the manager's once-a-minute tick and the actual reads
+run one at a time on a **single-threaded** executor (120-second per-statement timeout); a failing parameter only logs
+a WARN and keeps its old values.
+
+Acquisition is a replaceable SPI: `com.cs.common.datatask.DataTaskEnumValueProvider` (Spring Bean or
+`META-INF/services`, same discovery as `DataTaskSink`). The built-in `JdbcDataTaskEnumValueProvider` has
+`type() == "sql"` and only executes SQL; a future remote-metadata provider that `supports(request)` is preferred,
+with storage, throttling, scheduling and the UI unchanged.
+
 ## 4. End-to-end walkthrough (curl)
 
 Examples assume the gateway at `http://localhost:8091` (docker-compose default):

@@ -58,39 +58,45 @@
                      size="mini"
                      icon="el-icon-search"
                      @click="handleSearch">{{ $t('common.search') }}</el-button>
-          <el-switch v-model="apiDocStatus"
-                     active-color="#13ce66"
-                     inactive-color="#ff4949"
-                     :active-value=true
-                     :inactive-value=false
-                     :active-text="$t('interface.docOn')"
-                     :inactive-text="$t('interface.docOff')"
-                     @change="hanldeSwitchApiDoc()">
-          </el-switch>
         </div>
         <div class="right-button-group">
-          <el-button type="warning"
-                     size="mini"
-                     :disabled="isSelected"
-                     plain
-                     icon="el-icon-download"
-                     @click="handleBatchExport">{{ $t('interface.export') }}</el-button>
-          <el-upload :action="uploadAssignmentPath"
-                     accept="application/json"
-                     :http-request="handleFileUpload"
-                     :multiple="false"
-                     :show-file-list="false"
-                     :auto-upload="true">
+          <!-- Toolbar actions that do not need a button of their own live in this menu; only
+               新建接口 stays outside. The menu is appended to body (el-dropdown's default),
+               so the switch inside it is not affected by the card's overflow. -->
+          <el-dropdown trigger="click"
+                       placement="bottom-end"
+                       @command="handleToolbarCommand">
             <el-button type="warning"
                        size="mini"
                        plain
-                       icon="el-icon-upload2">{{ $t('interface.import') }}</el-button>
-          </el-upload>
-          <el-button type="warning"
-                     size="mini"
-                     :disabled="apiDocStatus==false"
-                     icon="el-icon-document-add"
-                     @click="openOnlineApiDoc">{{ $t('interface.onlineDoc') }}</el-button>
+                       icon="el-icon-more">{{ $t('interface.more') }}</el-button>
+            <el-dropdown-menu slot="dropdown">
+              <el-dropdown-item class="doc-switch-item">
+                <span class="doc-switch-label"
+                      @click.stop="handleApiDocToggle">{{ $t('interface.docSwitch') }}</span>
+                <span class="doc-switch-control">
+                  <span class="doc-switch-state">{{ apiDocStatus ? $t('interface.docOn') : $t('interface.docOff') }}</span>
+                  <el-switch v-model="apiDocStatus"
+                             active-color="#13ce66"
+                             inactive-color="#ff4949"
+                             :active-value=true
+                             :inactive-value=false
+                             @click.native.stop
+                             @change="hanldeSwitchApiDoc()">
+                  </el-switch>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="export"
+                                icon="el-icon-download"
+                                :disabled="isSelected"
+                                divided>{{ $t('interface.export') }}</el-dropdown-item>
+              <el-dropdown-item command="import"
+                                icon="el-icon-upload2">{{ $t('interface.import') }}</el-dropdown-item>
+              <el-dropdown-item command="onlineDoc"
+                                icon="el-icon-document-add"
+                                :disabled="apiDocStatus==false">{{ $t('interface.onlineDoc') }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </el-dropdown>
           <el-button v-if="$can('API','C')" type="primary"
                      size="mini"
                      icon="el-icon-document-add"
@@ -173,20 +179,16 @@
                          min-width="180"></el-table-column>
         <!-- Width comes from utils/operationColumn (measured from the buttons, never from
              the room the table happens to have); see that mixin for why min-width is wrong
-             here. The buttons themselves are untouched. -->
+             here. Only the primary lifecycle action (快速上线/下线) and 编辑 stay on the row —
+             上线, 发版, 历史版本 and 删除 live in the 更多 menu — so the column is about 240px
+             instead of the ~500px six text buttons need, and the path column keeps its room. -->
         <el-table-column :label="$t('common.operation')"
                          fixed="right"
                          :width="operationColumnWidth">
           <template slot-scope="scope">
-            <el-button-group>
+            <el-button-group class="interface-row-actions">
               <el-button v-if="$can('API','U') && scope.row.status===false" size="small"
                          type="primary"
-                         icon="el-icon-timer"
-                         @click="handleOnline(scope.$index, scope.row)"
-                         round>{{ $t('interface.goOnline') }}</el-button>
-              <el-button v-if="$can('API','U') && scope.row.status===false" size="small"
-                         type="primary"
-                         plain
                          icon="el-icon-s-promotion"
                          @click="handleQuickOnline(scope.$index, scope.row)"
                          round>{{ $t('interface.quickOnline') }}</el-button>
@@ -200,22 +202,30 @@
                          icon="el-icon-edit"
                          @click="handleUpdate(scope.$index, scope.row)"
                          round>{{ $t('common.edit') }}</el-button>
-              <el-button v-if="$can('API','U')" size="small"
-                         type="success"
-                         icon="el-icon-position"
-                         @click="handlePublish(scope.$index, scope.row)"
-                         round>{{ $t('interface.publish') }}</el-button>
-              <el-button size="small"
-                         type="primary"
-                         plain
-                         icon="el-icon-time"
-                         @click="handleShowHistoryVersion(scope.$index, scope.row)"
-                         round>{{ $t('interface.historyVersion') }}</el-button>
-              <el-button v-if="$can('API','D') && scope.row.status===false" size="small"
-                         type="danger"
-                         icon="el-icon-delete"
-                         @click="handleDelete(scope.$index, scope.row)"
-                         round>{{ $t('common.delete') }}</el-button>
+              <!-- The menu is appended to body (el-dropdown's default), so it escapes the
+                   fixed column's overflow clipping. Its items keep the $can gates the row
+                   buttons used to carry. -->
+              <el-dropdown trigger="click"
+                           placement="bottom-end"
+                           @command="command => handleMoreCommand(command, scope.row)">
+                <el-button size="small"
+                           icon="el-icon-more"
+                           round>{{ $t('interface.more') }}</el-button>
+                <el-dropdown-menu slot="dropdown">
+                  <el-dropdown-item v-if="$can('API','U') && scope.row.status===false"
+                                    command="online"
+                                    icon="el-icon-timer">{{ $t('interface.goOnline') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="$can('API','U')"
+                                    command="publish"
+                                    icon="el-icon-position">{{ $t('interface.publish') }}</el-dropdown-item>
+                  <el-dropdown-item command="history"
+                                    icon="el-icon-time">{{ $t('interface.historyVersion') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="$can('API','D') && scope.row.status===false"
+                                    command="delete"
+                                    icon="el-icon-delete"
+                                    divided>{{ $t('common.delete') }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </el-dropdown>
             </el-button-group>
           </template>
         </el-table-column>
@@ -366,6 +376,13 @@
       </div>
     </el-dialog>
 
+    <!-- The 更多 menu cannot host el-upload, so the import action opens this file picker itself. -->
+    <input ref="importInput"
+           type="file"
+           accept="application/json"
+           style="display:none"
+           @change="handleImportFileChange">
+
   </div>
 </template>
 
@@ -402,7 +419,6 @@ export default {
       selectedOpenApiDocType: "swagger",
       isSelected: true,
       idsSelected: [],
-      uploadAssignmentPath: process.env.API_ROOT + '/datapoly/manager/api/v1/assignment/import',
     };
   },
   methods: {
@@ -513,6 +529,27 @@ export default {
           }
         }
       });
+    },
+    /**
+     * The switch lives in the 更多 menu together with a label; clicking the label toggles it
+     * too (a change made by v-model does not fire the switch's own @change).
+     */
+    handleApiDocToggle: function () {
+      this.apiDocStatus = !this.apiDocStatus;
+      this.hanldeSwitchApiDoc();
+    },
+    /**
+     * Toolbar 更多 menu — export, import and the online doc entry. Row actions keep their
+     * own menu in handleMoreCommand.
+     */
+    handleToolbarCommand: function (command) {
+      if (command === 'export') {
+        this.handleBatchExport();
+      } else if (command === 'import') {
+        this.triggerImport();
+      } else if (command === 'onlineDoc') {
+        this.openOnlineApiDoc();
+      }
     },
     boolFormatOpen (row) {
       if (row.open === true) {
@@ -674,6 +711,23 @@ export default {
       // back to the draft, so the content is shown by that one renderer instead of a second copy here
       this.historyDialogVisible = false;
       this.$router.push({ path: '/interface/detail', query: { id: this.selectRowId, commitId: row.commitId } });
+    },
+    /**
+     * Row actions that do not earn a button of their own — the table's 操作 column only
+     * shows the primary lifecycle action (快速上线/下线), 编辑 and the 更多 menu; 上线, 发版,
+     * 历史版本 and 删除 are its items. The handlers ignore the row index, so 0 is passed
+     * like the other callers do.
+     */
+    handleMoreCommand: function (command, row) {
+      if (command === 'online') {
+        this.handleOnline(0, row);
+      } else if (command === 'publish') {
+        this.handlePublish(0, row);
+      } else if (command === 'history') {
+        this.handleShowHistoryVersion(0, row);
+      } else if (command === 'delete') {
+        this.handleDelete(0, row);
+      }
     },
     formatVersionOnline: function (row) {
       if (row.online === true) {
@@ -845,6 +899,17 @@ export default {
         window.navigator.msSaveBlob(blob, fileName);
       }
     },
+    triggerImport: function () {
+      this.$refs.importInput.click();
+    },
+    handleImportFileChange: function (event) {
+      const file = event.target.files && event.target.files[0];
+      // reset first: picking the same file twice in a row must fire change again
+      event.target.value = '';
+      if (file) {
+        this.handleFileUpload({ file: file });
+      }
+    },
     handleFileUpload: function (options) {
       const formData = new FormData();
       formData.append("file", options.file);
@@ -955,5 +1020,22 @@ export default {
   flex-shrink: 0;
   margin-left: 10px;
   gap: 5px;
+}
+
+/* The doc switch row in the 更多 menu: Element's item is a 36px line box, so lay the
+   label and the switch out as a flex row instead of inline text. */
+.doc-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.doc-switch-label {
+  margin-right: 16px;
+}
+
+.doc-switch-state {
+  margin-right: 8px;
+  color: #909399;
 }
 </style>
