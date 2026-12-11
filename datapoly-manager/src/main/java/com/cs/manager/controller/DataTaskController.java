@@ -7,10 +7,12 @@ import com.cs.common.consts.PermissionModule;
 import com.cs.manager.security.RequirePermission;
 import com.cs.common.dto.PageResult;
 import com.cs.common.dto.ResultEntity;
+import com.cs.core.datatask.DataTaskEnumConfig;
 import com.cs.core.datatask.DataTaskService;
 import com.cs.core.datatask.DataTaskSinkRegistry;
 import com.cs.core.dto.*;
 import com.cs.core.service.ApiAssignmentService;
+import com.cs.manager.service.PermissionService;
 import com.cs.persistence.util.PageUtils;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,6 +41,8 @@ public class DataTaskController {
     private ApiAssignmentService apiAssignmentService;
     @Resource
     private DataTaskSinkRegistry sinkRegistry;
+    @Resource
+    private PermissionService permissionService;
 
     @Operation(summary = "已注册的投递类型（sinkType 取值来源）")
     @RequirePermission(module = PermissionModule.DATA_TASK, action = PermissionAction.R)
@@ -60,6 +64,7 @@ public class DataTaskController {
     @RequirePermission(module = PermissionModule.DATA_TASK, action = PermissionAction.C)
     @PostMapping(value = "/create", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity create(@RequestBody DataTaskSaveRequest request) {
+        requireAdminToCarryEnum(request);
         return ResultEntity.success(dataTaskService.create(request));
     }
 
@@ -67,8 +72,23 @@ public class DataTaskController {
     @RequirePermission(module = PermissionModule.DATA_TASK, action = PermissionAction.U)
     @PostMapping(value = "/update", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity update(@RequestBody DataTaskSaveRequest request) {
+        requireAdminToCarryEnum(request);
         dataTaskService.update(request);
         return ResultEntity.success();
+    }
+
+    /**
+     * Enum content makes the manager read the business datasource — through the admin-only
+     * refresh endpoint and, via {@code refresh_cron}, on the manager's own schedule — and the
+     * values come back through {@code detail}. Saving it is therefore an ADMIN-only act, like
+     * the refresh itself: the DATA_TASK C/U cells only cover definitions whose statements run
+     * through the X-gated preview/submit, otherwise a USER holding C or U could have statements
+     * executed against business datasources and read the results with R.
+     */
+    private void requireAdminToCarryEnum(DataTaskSaveRequest request) {
+        if (DataTaskEnumConfig.carriesEnumContent(request.getParams(), request.getEnumConfig())) {
+            permissionService.checkAdminCurrent();
+        }
     }
 
     @Operation(summary = "查看数据任务")

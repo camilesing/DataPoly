@@ -106,6 +106,12 @@ public class DataTaskEnumService {
         ItemParam param = requireEnumParam(request.getParams(), request.getParamName());
         DataTaskEnumConfig config = DataTaskEnumConfig.parse(request.getEnumConfig());
         config.validateAgainst(request.getParams());
+        // refused before anything reaches the source: an unknown definition must not cost a
+        // source query, nor hold the caller's one-per-minute window
+        if (null != request.getDefId() && null == dataTaskDefDao.getById(request.getDefId())) {
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
+                    "datatask.def.not.found", request.getDefId());
+        }
         DataTaskEnumFetchRequest fetchRequest = buildRequest(
                 datasource, request.getSqlText(), param, config);
         DataTaskEnumValueProvider provider = providerRegistry.resolve(fetchRequest);
@@ -114,10 +120,6 @@ public class DataTaskEnumService {
         DataTaskEnumFetchResult result = provider.fetch(fetchRequest);
         List<String> values = limit(result.getValues());
         if (null != request.getDefId()) {
-            if (null == dataTaskDefDao.getById(request.getDefId())) {
-                throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
-                        "datatask.def.not.found", request.getDefId());
-            }
             dataTaskParamEnumDao.replaceByParam(request.getDefId(), param.getName(), values);
         }
         return DataTaskEnumRefreshResponse.builder()
@@ -257,7 +259,9 @@ public class DataTaskEnumService {
         }
         Set<String> distinct = new LinkedHashSet<>();
         for (String value : values) {
-            if (null != value && distinct.size() < MAX_VALUES) {
+            // blanks are dropped the way the DAO drops them, so a preview never lists a value
+            // the stored dictionary would not contain
+            if (StringUtils.isNotBlank(value) && distinct.size() < MAX_VALUES) {
                 distinct.add(value);
             }
         }

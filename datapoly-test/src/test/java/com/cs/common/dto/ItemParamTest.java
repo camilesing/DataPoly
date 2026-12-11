@@ -86,4 +86,25 @@ public class ItemParamTest {
             assertTrue(expected.getMessage().contains("child parameter"));
         }
     }
+
+    @Test
+    public void testIsEnumStaysOutOfTheJsonWhileNull() {
+        // interface parameters share this class: their stored params JSON, version snapshots and
+        // export files must not gain an "isEnum": null entry (JsonUtils is the serializer the
+        // params column goes through)
+        String plain = com.cs.persistence.util.JsonUtils.toJsonString(param("p", ParamTypeEnum.STRING));
+        assertFalse(plain, plain.contains("isEnum"));
+
+        ItemParam marked = param("dt", ParamTypeEnum.STRING);
+        marked.setIsEnum(Boolean.TRUE);
+        ItemParam roundTrip = com.cs.persistence.util.JsonUtils.toBeanList(
+                com.cs.persistence.util.JsonUtils.toJsonString(Collections.singletonList(marked)),
+                ItemParam.class).get(0);
+        assertEquals(Boolean.TRUE, roundTrip.getIsEnum());
+
+        // an explicit null still reads back as null
+        ItemParam explicit = com.cs.persistence.util.JsonUtils.toBeanObject(
+                "{\"name\":\"p\",\"isEnum\":null}", ItemParam.class);
+        assertNull(explicit.getIsEnum());
+    }
 }

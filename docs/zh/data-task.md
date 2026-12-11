@@ -85,6 +85,8 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
 `distinct_sql_*` 覆盖）。`POST {V1}/data-task/enum/refresh`（仅管理员）执行一次取值：同一「数据源 + SQL 中写出的
 schema/table」每分钟只允许一次（超限返回 429）；编辑已有配置时刷新成功即落库，新建页先展示、随保存落库
 （`enumValues`：`null` = 不修改，空对象 = 清空）。
+带枚举内容的保存（`isEnum` 参数，或非空的 `enumConfig`）同样仅限管理员，非管理员得到 403：否则持有 C/U 的
+USER 可以借定时刷新让 manager 代为执行业务库查询，再从 `detail` 读回结果。
 `refresh_cron` 由 manager 每分钟的 tick 判定到期，实际取值在**单线程池**里逐条执行（单条 SQL 超时默认 120 秒），
 某个参数失败只记 WARN 并保留旧值。
 

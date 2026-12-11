@@ -7,7 +7,6 @@ import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.scheduling.support.CronExpression;
 
@@ -23,7 +22,6 @@ import java.util.*;
  * legal single SELECT) are delegated to {@link com.cs.common.datatask.DataTaskEnumValueProvider#validate};
  * this class only owns the shape shared by every provider.</p>
  */
-@Slf4j
 public final class DataTaskEnumConfig {
 
     public static final String REFRESH_CRON_KEY = "refresh_cron";
@@ -154,6 +152,36 @@ public final class DataTaskEnumConfig {
                         "datatask.enum.param.not.declared", paramName);
             }
         }
+    }
+
+    /**
+     * Whether a definition carries enum content: a parameter marked {@code isEnum}, or a
+     * configuration holding a {@code refresh_cron} or at least one {@code distinct_sql_<param>}.
+     * Such a definition makes the manager read the business datasource (the refresh endpoint,
+     * or its own schedule through {@code refresh_cron}), so this is what decides whether saving
+     * it is an administrator-only act. A blank document carries nothing; a malformed one counts
+     * as content, so a broken configuration never slips past that check (the administrator then
+     * gets the parse error from the save validation).
+     */
+    public static boolean carriesEnumContent(List<ItemParam> params, String json) {
+        if (StringUtils.isNotBlank(json)) {
+            try {
+                DataTaskEnumConfig config = parse(json);
+                if (null != config.refreshCron || !config.distinctSql.isEmpty()) {
+                    return true;
+                }
+            } catch (CommonException e) {
+                return true;
+            }
+        }
+        if (null != params) {
+            for (ItemParam param : params) {
+                if (null != param && Boolean.TRUE.equals(param.getIsEnum())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The configured override for one parameter, or null when the default SQL should be used. */

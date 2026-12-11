@@ -137,6 +137,45 @@ public class DataTaskEnumServiceTest {
         Assert.assertFalse(enumDao.store.get(12L).containsKey("bad"));
     }
 
+    @Test
+    public void refreshOfAnUnknownDefinitionIsRefusedBeforeTheSourceIsRead() {
+        provider.values.put("city", Collections.singletonList("上海"));
+
+        try {
+            service.refresh(request(99L, "city"));
+            Assert.fail("expected the unknown definition to be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, e.getCode());
+            Assert.assertTrue(e.getMessage().contains("datatask.def.not.found"));
+        }
+        // no statement reached the source, and the caller's one-per-minute window is intact
+        Assert.assertEquals(0, provider.fetchCount);
+
+        defDao.store.put(99L, DataTaskDefEntity.builder().id(99L).name("task").build());
+        DataTaskEnumRefreshResponse response = service.refresh(request(99L, "city"));
+        Assert.assertEquals(Collections.singletonList("上海"), response.getValues());
+        Assert.assertEquals(1, provider.fetchCount);
+    }
+
+    @Test
+    public void blankValuesAreDroppedFromPreviewAndStorage() {
+        defDao.store.put(13L, DataTaskDefEntity.builder().id(13L).name("task").build());
+        // DISTINCT can answer with an empty string; the dictionary never stores one, so the
+        // preview must not list it either
+        provider.values.put("city", Arrays.asList("", " ", null, "上海", "上海"));
+
+        DataTaskEnumRefreshResponse response = service.refresh(request(13L, "city"));
+
+        Assert.assertEquals(Collections.singletonList("上海"), response.getValues());
+        Assert.assertEquals(Collections.singletonList("上海"), enumDao.store.get(13L).get("city"));
+
+        // values echoed back by the edit form on save take the same road
+        Map<String, List<String>> echoed = new LinkedHashMap<>();
+        echoed.put("city", Arrays.asList("北京", ""));
+        service.replaceValues(14L, echoed, Collections.singletonList(param("city", true)));
+        Assert.assertEquals(Collections.singletonList("北京"), enumDao.store.get(14L).get("city"));
+    }
+
     private DataTaskEnumRefreshRequest request(Long defId, String paramName) {
         DataTaskEnumRefreshRequest request = new DataTaskEnumRefreshRequest();
         request.setDefId(defId);

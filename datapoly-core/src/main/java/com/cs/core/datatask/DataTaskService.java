@@ -82,6 +82,8 @@ public class DataTaskService {
         warnUnregisteredSink(entity.getSinkType());
     }
 
+    // the definition and its enum values go together, like they are written together on save
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         DataTaskDefEntity exists = dataTaskDefDao.getById(id);
         if (null == exists) {

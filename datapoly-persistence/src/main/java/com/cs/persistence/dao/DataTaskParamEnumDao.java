@@ -6,6 +6,7 @@ import com.cs.persistence.entity.DataTaskParamEnumEntity;
 import com.cs.persistence.mapper.DataTaskParamEnumMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.Resource;
 import java.util.*;
@@ -13,7 +14,11 @@ import java.util.*;
 /**
  * Stored candidate values of enum-typed export parameters. Writes are always whole-parameter
  * replacements (fetch first, then swap), so a failed refresh keeps the previous values and no
- * unique index is needed; duplicates are removed here instead.
+ * unique index is needed; duplicates are removed here instead. Each replacement is its own
+ * transaction (joining the caller's when there is one): the manual refresh and the scheduled
+ * one reach these methods with no transaction around them, and the table carries no unique
+ * index, so a failure between the delete and its inserts — or a save interleaving with a
+ * refresh — would leave a parameter with partial or doubled values.
  */
 @Repository
 public class DataTaskParamEnumDao {
@@ -66,6 +71,7 @@ public class DataTaskParamEnumDao {
      * Whole-definition replacement: the map is the desired end state. A null map means "do not
      * touch" (an older caller that knows nothing about enums); an empty map clears everything.
      */
+    @Transactional(rollbackFor = Exception.class)
     public void replaceByDefId(Long defId, Map<String, List<String>> values) {
         if (null == defId || null == values) {
             return;
@@ -77,6 +83,7 @@ public class DataTaskParamEnumDao {
     }
 
     /** Replacement of one parameter, used by a manual/scheduled refresh of that parameter. */
+    @Transactional(rollbackFor = Exception.class)
     public void replaceByParam(Long defId, String paramName, List<String> values) {
         if (null == defId || StringUtils.isBlank(paramName) || null == values) {
             return;

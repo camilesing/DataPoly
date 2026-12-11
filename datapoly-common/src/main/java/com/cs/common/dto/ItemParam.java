@@ -4,6 +4,7 @@ package com.cs.common.dto;
 
 import com.cs.common.enums.*;
 import com.cs.common.exception.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import org.apache.commons.lang3.StringUtils;
@@ -23,7 +24,10 @@ public class ItemParam extends BaseParam {
      * Export definitions only: the parameter's value may be picked from a stored enum
      * dictionary (see the data-task enum config). Interface parameters leave it null, and
      * child parameters are never enum — only a top-level scalar/array parameter can be.
+     * Left out of the JSON while null, so interface parameters, their version snapshots and
+     * export files keep the shape they had before export enums existed.
      */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(description = "是否导出枚举参数（仅数据任务/导出配置使用）")
     private Boolean isEnum;
 

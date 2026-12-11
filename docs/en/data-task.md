@@ -108,7 +108,10 @@ definition SQL and the parameter name as the column, rendering
 parsed). `POST {V1}/data-task/enum/refresh` (administrator only) fetches once; the same "datasource + schema/table
 written in the SQL" is allowed once per minute (429 otherwise). On an existing definition a successful refresh is
 stored immediately; on the create page the values are shown first and stored with the save (`enumValues`: `null` =
-leave untouched, `{}` = clear). `refresh_cron` is evaluated by the manager's once-a-minute tick and the actual reads
+leave untouched, `{}` = clear). Saving enum content (an `isEnum` parameter, or a non-empty `enumConfig`) is
+administrator-only as well (403 otherwise): holding only C or U, a USER could otherwise have statements run against
+business datasources by the scheduled refresh and read the results back from `detail`. `refresh_cron` is evaluated by
+the manager's once-a-minute tick and the actual reads
 run one at a time on a **single-threaded** executor (120-second per-statement timeout); a failing parameter only logs
 a WARN and keeps its old values.
 

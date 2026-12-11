@@ -84,6 +84,28 @@ public class DataTaskEnumConfigTest {
         }, "datatask.enum.param.object");
     }
 
+    @Test
+    public void carriesEnumContentFlagsWhatMakesTheManagerReadASource() {
+        // nothing that would read a datasource: no flag, a blank or an empty configuration
+        Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(null, null));
+        Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(Collections.emptyList(), "  "));
+        ItemParam plain = param("city", ParamTypeEnum.STRING, false);
+        // an edit form may echo an empty object for a definition without enums
+        Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(
+                Collections.singletonList(plain), "{}"));
+        Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(Collections.singletonList(plain),
+                "{\"refresh_cron\":null}"));
+
+        // a flagged parameter, a schedule or an override each make the manager read the source
+        Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(
+                Collections.singletonList(param("city", ParamTypeEnum.STRING, true)), null));
+        Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null, "{\"refresh_cron\":\"@daily\"}"));
+        Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null,
+                "{\"distinct_sql_city\":\"SELECT DISTINCT city FROM t\"}"));
+        // a malformed document counts as content, so it is no way around the admin check
+        Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null, "{\"refresh_cron\":"));
+    }
+
     private static ItemParam param(String name, ParamTypeEnum type, boolean isEnum) {
         ItemParam param = new ItemParam();
         param.setName(name);
