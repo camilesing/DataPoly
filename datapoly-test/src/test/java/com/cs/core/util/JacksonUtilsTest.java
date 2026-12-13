@@ -374,9 +374,15 @@ public class JacksonUtilsTest {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("amount", new BigDecimal("3.141592653589"));
 
-        // no explicit scale: default 6 (floor)
+        // an explicit scale floors to it
+        formats.put(DataTypeFormatEnum.BIG_DECIMAL, "6");
         assertEquals(6, new java.math.BigDecimal(
                 JacksonUtils.toJsonStr(payload, formats).replaceAll("[^0-9.]", "")).scale());
+
+        // no scale configured: the database precision is kept (it used to be floored to 6 silently)
+        formats.remove(DataTypeFormatEnum.BIG_DECIMAL);
+        assertEquals("3.141592653589",
+                JacksonUtils.toJsonStr(payload, formats).replaceAll("[^0-9.]", ""));
     }
 
     /** A bean whose getter explodes: Jackson's JsonProcessingException must be wrapped. */

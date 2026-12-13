@@ -868,9 +868,6 @@ public class ApiAssignmentService {
                         v -> null == v.getValue() ? "" : v.getValue(), (a, b) -> a));
     }
 
-    /** The scale NumberValueSerializer falls back to when the configured value does not parse, blank included. */
-    private static final int DECIMAL_SCALE_DEFAULT = 6;
-
     /**
      * Largest scale magnitude accepted for BIG_DECIMAL. {@code BigDecimal.setScale} materializes a number
      * that carries exactly that many digits (a positive scale) or a power of ten of that size (a negative one)
@@ -912,10 +909,11 @@ public class ApiAssignmentService {
                         DateTimeFormatter.ofPattern(pattern);
                         break;
                     case BIG_DECIMAL:
-                        // NumberValueSerializer hands NumberUtils.toInt(value, 6) to BigDecimal.setScale: text
-                        // that does not parse is the default scale and a negative scale is legal there (it
-                        // rounds away digits), so neither is refused — only a scale that would run away
-                        int scale = NumberUtils.toInt(value, DECIMAL_SCALE_DEFAULT);
+                        // NumberValueSerializer hands the parsed integer to BigDecimal.setScale: text that does
+                        // not parse applies no scale at all (the database precision is kept) and a negative
+                        // scale is legal there (it rounds away digits), so neither is refused — only a scale
+                        // that would run away
+                        int scale = NumberUtils.toInt(value, 0);
                         if (Math.abs((long) scale) > MAX_ABS_DECIMAL_SCALE) {
                             throw new NumberFormatException("scale out of range: " + scale);
                         }

@@ -1548,15 +1548,16 @@ public class ApiAssignmentServiceTest {
 
     /** The empty format is what the editor submits for "default": the serializer reads a blank as no format. */
     @Test
-    public void anEmptyStoredFormatSerializesWithTheDefault() {
+    public void anEmptyStoredFormatKeepsTheDatabasePrecision() {
         Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
         formats.put(DataTypeFormatEnum.BIG_DECIMAL, "");
 
         String json = com.cs.core.util.JacksonUtils.toJsonStr(
                 Collections.singletonMap("n", new java.math.BigDecimal("3.14159265")), formats);
 
-        // the default scale of NumberValueSerializer is 6, rounding down ("3.14159265" -> 3.141592)
-        assertTrue(json, json.contains("\"n\":3.141592"));
+        // an empty stored value configures nothing: the database precision is kept (it used to be
+        // floored to the built-in scale of 6, "3.14159265" -> 3.141592)
+        assertTrue(json, json.contains("\"n\":3.14159265"));
     }
 
     /** The decimal scale is bounded on both sides, just outside the last values the serializer handles fine. */

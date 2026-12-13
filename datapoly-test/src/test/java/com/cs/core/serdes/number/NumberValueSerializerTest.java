@@ -49,11 +49,29 @@ public class NumberValueSerializerTest {
     }
 
     @Test
-    public void invalidScaleStringFallsBackToDefaultSix() throws IOException {
-        // "abc" is not a number and neither is null: NumberUtils.toInt default applies
-        assertEquals("{\"v\":3.141592}", serialized(new NumberValueSerializer("abc"),
-                new BigDecimal("3.141592653589")));
-        assertEquals("{\"v\":3.141592}", serialized(new NumberValueSerializer(null),
+    public void unconfiguredScaleKeepsTheDatabasePrecision() throws IOException {
+        // "abc", "", " " and null configure nothing: no scale is applied, so a high-precision amount is
+        // no longer silently floored to six decimals (the number of decimals now follows the data)
+        for (String unconfigured : new String[]{"abc", "", "  ", null, "6.0"}) {
+            NumberValueSerializer serializer = new NumberValueSerializer(unconfigured);
+            assertEquals("scale string [" + unconfigured + "]", NumberValueSerializer.NO_SCALE,
+                    NumberValueSerializer.parseScale(unconfigured));
+            assertEquals("{\"v\":3.141592653589}", serialized(serializer,
+                    new BigDecimal("3.141592653589")));
+        }
+        // a trailing-zero scale is part of the value and is kept too
+        assertEquals("{\"v\":1.500}", serialized(new NumberValueSerializer(null), new BigDecimal("1.500")));
+    }
+
+    @Test
+    public void anExplicitScaleStillFloors() throws IOException {
+        // Integer.MIN_VALUE is the sentinel and can never be a configured scale (the save-time bound is ±1000)
+        assertEquals(0, NumberValueSerializer.parseScale("0"));
+        assertEquals(-2, NumberValueSerializer.parseScale("-2"));
+        assertEquals("{\"v\":1234}", serialized(new NumberValueSerializer("0"), new BigDecimal("1234.9")));
+        assertEquals("{\"v\":-1235}", serialized(new NumberValueSerializer("0"), new BigDecimal("-1234.9")));
+        // an explicit 6 is what the old default did
+        assertEquals("{\"v\":3.141592}", serialized(new NumberValueSerializer("6"),
                 new BigDecimal("3.141592653589")));
     }
 
