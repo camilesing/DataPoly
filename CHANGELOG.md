@@ -8,6 +8,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Known limitations and operational conventions are documented in
   `AGENTS.md`.
 
+## [Unreleased]
+
+### Added
+
+- Real meta-store integration contract (`MetaStoreMySqlTest` / `MetaStorePostgresTest`, Testcontainers: MySQL 8.0 and PostgreSQL 14): every Liquibase changelog is applied on both engines, every hand-written mapper statement is executed on them, and the behavior the two engines must share is pinned (update_time, full-replacement updates, the bounded access-record sweep, the version-create retry). The contract is skipped as a whole when no Docker daemon answers; CI has Docker and runs it.
+- Regression tests for what was only faked before: the real security filter chain (permit list, `/error`, headers, CORS, the `@RequirePermission`/`@RequireAdmin` advisor), the gateway source check against forged forwarding headers, the data-task engine (cancel of a blocked statement, resource recovery, preview guard, terminal events, lease statements on real databases), the enum value provider, malformed JSON bodies, an HTTP data source answering an empty list, the firewall fail-closed cases, the method-level 403 mapping, the apidoc switch cache, `I18nUtils` placeholders and the Jedis pool returning its connection.
+- Management UI: a router guard sends an unauthenticated deep link to `/login?redirect=…` and returns there after login, and a 401 clears the local login state. Going offline and the edit page's quick-online ask for confirmation. Dropdowns page through the data (50 rows per page) instead of asking for everything. Management MCP tokens can be created and recognized on the token page (administrators only). The permission dialog shows the effective matrix and tells default grants from explicit ones. The login failure box is no longer swallowed by the popup gate.
+- `GET {V1}/user/permission/effective?username=` answers the effective matrix of an account for that dialog.
+- CI gains a front-end job (Node 24: `npm ci`, vitest, production build) next to the Maven job.
+
+### Changed
+
+Upgrade notes:
+
+- CORS is off by default (`DATAPOLY_CORS_ALLOWED_ORIGINS` is empty): a cross-origin browser integration, including a local `npm run dev` that talks to the manager directly, must configure its origins on the manager and on the gateway.
+- Security headers are at their Spring Security defaults (`X-Frame-Options: DENY`, nosniff, no-store, HSTS on HTTPS): the built-in UI can no longer be framed and its static assets are re-fetched on every page load.
+- The update of an interface or a data-task definition is a full replacement: `description`, `cache_key_expr`, `sink_config` and `enum_config` are written on every update, null included, so a caller must send the whole row.
+- A BigDecimal in an API response keeps the database precision unless the API configures a scale; the number of decimals now follows the data.
+- `apiPageSize` is capped at 1000, the bound the console lists already had.
+- Data-task preview is read-only: a definition that is not a single `SELECT`/`WITH` is refused at preview instead of being executed and committed. A definition may no longer declare an OBJECT + array parameter. Two enum value providers supporting one request is an error instead of a silent first-wins.
+- Cancelling a data task also cancels a statement blocked in `execute()`/`next()` (the lease task checks the cancel flag), and a reaped job publishes its FAILED event like any other terminal state.
+- Datasource credentials that cannot be encrypted are no longer stored in plaintext: the save is refused.
+- The Redis cache stores values with Java serialization, so numbers and times keep their types exactly as on Hazelcast; entries written by the previous version are cache misses. The pool's `max-wait` defaults to 2 seconds instead of waiting forever, and `connect-timeout` follows `timeout` when it is not set.
+- The metadata-store JDBC URL drops `allowMultiQueries`; `useSSL` and `serverTimezone` follow `MYSQLDB_USE_SSL` / `MYSQLDB_SERVER_TIMEZONE` (defaults unchanged).
+- The actuator moves to a dedicated management port (manager 18090 / gateway 18091 / executor 18092, overridable with `DATAPOLY_MANAGEMENT_PORT`) and exposes `metrics`, so the topology page shows CPU, memory and disk again; `/actuator/**` is gone from the service ports and probes must target the management port.
+- The launchers honour `JAVA_OPTS` as a full replacement of the built-in 4G heap flags; the gateway access log is written asynchronously; dead configuration is removed (the gateway `/dashboard/**` route, `datapoly.datasource.encrypt`, `datapoly.cache.*`, the manager's `spring.mvc.static-path-pattern`).
+- The root `Dockerfile` builds the host extension inside the image when `datapoly-extension/` is in the build context.
+- Template expressions read a property only by a literal name (`x.name`, `x['name']`, `x[0]`); `x[someVar]` is refused at save time as a security restriction.
+- MCP tools can be created and modified by administrators only.
+- Lockout keys (login, token generation) use the client address a trusted gateway or proxy passes through (`X-DATAPOLY-Client-IP`), so one client behind the gateway can no longer be locked out by anyone who knows its id. Access control still judges the peer address alone.
+- On PostgreSQL, `update_time` is refreshed by a trigger (V1_11_0) the way MySQL's `ON UPDATE CURRENT_TIMESTAMP` does.
+- Inlined `#{}` values use portable quote doubling on every engine; MaxCompute keeps its backslash escaping.
+- The access-record sweep deletes in bounded batches (`access.log.clean.batch-size`, default 5000).
+- Failure alarms are throttled per API path: one webhook per 60-second window.
+- The deprecated SSE transport answers 401 on a bad token and re-validates the token on every message of a session; a tool failure returns a generic message.
+- A multipart upload sent to an API whose authentication scheme must read the body is refused with 400 instead of reaching the API without its parts.
+- `views/service/interface.vue` and `views/interface/swagger.vue` are marked deprecated (they were never routed).
+
+### Fixed
+
+- `/error/…` sub-paths were behind the login gate: the `/error**` pattern only covered siblings inside the same segment.
+- The interface address on the edit page no longer falls back to `http://127.0.0.1:8081/api/` when the gateway address is unknown; the page says the gateway is not configured.
+- Viewing a version snapshot from the drawer keeps `commitId` on the route, so a refresh stays on the snapshot; switching the live version updates it.
+- The alarm page no longer hands the webhook URL with its credential to ordinary users: non-administrators see the address with the query string cut, and saving that masked value keeps the stored address.
+- A public hostname resolving to loopback, an intranet or a cloud metadata address is refused when the alarm webhook connects.
+- Deleting the last row of the last page steps back one page on every list page.
+- A data API answered HTTP 500 for a JSON body that does not parse; it is refused with 400 (`ERROR_INVALID_ARGUMENT`) and nothing is executed.
+- A data API over an HTTP-type data source answered HTTP 500 when the response carried no rows (an `IndexOutOfBoundsException` in the unwrap); it answers 200 with an empty result.
+- An engine answering a single `null` (a script whose last statement has no value) answered HTTP 500 (a `NullPointerException`); it answers an empty result.
+- A failing command on a pooled Redis connection is no longer hidden behind a failing return of that connection: the command's failure propagates and the cleanup's is kept as a suppressed exception.
 ## [1.10.0] - 2026-11-22
 
 ### Added

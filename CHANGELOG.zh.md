@@ -7,6 +7,56 @@
 
 - 已知限制与运维约定见 `AGENTS.md`。
 
+## [未发布]
+
+### 新增
+
+- 真实元库集成契约（`MetaStoreMySqlTest` / `MetaStorePostgresTest`，Testcontainers 起 MySQL 8.0 与 PostgreSQL 14）：两个引擎上跑全部 Liquibase 变更、把每条 mapper 注解 SQL 各执行一遍，并钉住两边必须一致的行为（update_time、整行替换更新、分批清理访问记录、建版本重试）。探测不到 Docker 时整体跳过，CI 有 Docker 所以会跑。
+- 为此前只有 fake 的路径补回归测试：真实安全过滤链（豁免清单、`/error`、响应头、CORS、`@RequirePermission/@RequireAdmin` advisor）、网关来源过滤对伪造转发头的拒绝、数据任务引擎（阻塞语句的取消、资源回收、预览守卫、终态事件、真实库上的租约语句）、枚举取值 provider、畸形 JSON 请求体、HTTP 数据源空列表、防火墙 fail-closed、方法级 403 映射、接口文档开关缓存、`I18nUtils` 占位符、Jedis 连接归还。
+- 管理端：路由守卫把未登录的深链先送到 `/login?redirect=…`、登录后回跳，401 时清除本地登录态；下线与编辑页「快速上线」增加二次确认；下拉列表改为每页 50 条循环翻页，不再一次请求全量；管理 MCP 令牌可在令牌页创建与识别（仅管理员）；权限对话框展示有效矩阵并区分默认与自定义授权；登录失败提示不再被弹窗去重闸门吞掉。
+- `GET {V1}/user/permission/effective?username=`：返回某账号的有效权限矩阵，供权限对话框使用。
+- CI 增加与 Maven job 并行的前端 job（Node 24：`npm ci`、vitest、生产构建）。
+
+### 变更
+
+升级须知：
+
+- CORS 缺省关闭（`DATAPOLY_CORS_ALLOWED_ORIGINS` 为空）：跨域的浏览器集成（包括本机 `npm run dev` 直连 manager）必须在 manager 与 gateway 上配置来源。
+- 安全响应头回到 Spring Security 默认（`X-Frame-Options: DENY`、nosniff、no-store、HTTPS 下 HSTS）：内置 UI 不能再被 iframe 嵌入，静态资源每次页面加载都会重新拉取。
+- 接口与数据任务定义的更新改为整行替换：`description`、`cache_key_expr`、`sink_config`、`enum_config` 每次更新都会写入（含 null），调用方必须回传完整行。
+- 接口响应里的 BigDecimal 在未配置数值格式时保留数据库原精度，小数位数随数据变化。
+- `apiPageSize` 上限 1000，与管理端列表一致。
+- 数据任务预览只读：不是单条 `SELECT`/`WITH` 的定义在预览时被拒绝，不再被真实执行并提交；定义不再允许「OBJECT + 数组」参数；两个枚举取值 provider 同时命中直接报错，不再静默取先注册者。
+- 取消数据任务时，阻塞在 `execute()`/`next()` 的语句也会被取消（续租任务检查取消标记）；被回收的作业与其它终态一样发布 FAILED 事件。
+- 数据源凭据加密失败不再落明文，直接拒绝保存。
+- Redis 缓存的值改用 Java 序列化存取，数值与时间类型与 Hazelcast 后端一致；旧版本写入的条目按未命中处理。连接池 `max-wait` 缺省 2 秒（不再无限等待），`connect-timeout` 未配置时跟随 `timeout`。
+- 元库 JDBC URL 移除 `allowMultiQueries`；`useSSL` 与 `serverTimezone` 改由环境变量 `MYSQLDB_USE_SSL`、`MYSQLDB_SERVER_TIMEZONE` 决定（缺省不变）。
+- actuator 迁到独立管理端口（manager 18090 / gateway 18091 / executor 18092，`DATAPOLY_MANAGEMENT_PORT` 可覆盖）并加开 `metrics`，拓扑页重新能显示 CPU/内存/磁盘；服务端口上不再有 `/actuator/**`，容器与 K8s 探针须改打管理端口。
+- 启动器支持 `JAVA_OPTS` 整体替换内置的 4G 堆参数（留空维持原样）；gateway 访问日志改为异步写盘；删除无效配置（gateway 的 `/dashboard/**` 路由、`datapoly.datasource.encrypt`、`datapoly.cache.*`，manager 的 `spring.mvc.static-path-pattern`）。
+- 根 `Dockerfile` 在构建上下文带 `datapoly-extension/` 时于镜像内构建宿主扩展。
+- 模板表达式只能按字面量名读取属性（`x.name`、`x['name']`、`x[0]`），`x[someVar]` 在保存时以安全限制拒绝。
+- MCP 工具的新增/修改仅管理员可做。
+- 登录与令牌的失败锁定键改用可信网关/反向代理透传的客户端地址（`X-DATAPOLY-Client-IP`），网关之后的客户端不会再被任何知道其 ID 的人锁死；访问控制仍只看对端地址。
+- PostgreSQL 的 `update_time` 由触发器（V1_11_0）刷新，与 MySQL 的 `ON UPDATE CURRENT_TIMESTAMP` 同义。
+- `#{}` 内联字面量在除 MaxCompute 外的引擎上改用通用的单引号翻倍。
+- 访问记录清理改为分批删除（`access.log.clean.batch-size`，缺省 5000）。
+- 失败告警按接口路径节流：60 秒窗口内每个路径只发一条。
+- 已弃用的 SSE 传输在令牌错误时回 401，并对会话内每条消息重新校验令牌；工具执行失败只返回通用错误文案。
+- 认证算法需要读取请求体的接口收到 multipart 上传时直接 400，不再让接口拿到缺失 parts 的请求。
+- `views/service/interface.vue` 与 `views/interface/swagger.vue` 标记为废弃（它们从未挂路由）。
+
+### 修复
+
+- `/error/…` 子路径此前被登录闸门拦住（`/error**` 只覆盖同一段内的兄弟路径）。
+- 编辑页的接口地址在网关地址未知时不再回退到 `http://127.0.0.1:8081/api/`，改为提示网关地址未配置。
+- 抽屉里查看版本快照会把 `commitId` 写进路由，刷新后仍停在快照；「切换线上版本」成功后同步更新它。
+- 告警页不再把带凭据的 Webhook 地址交给普通用户：非管理员只看到去掉查询串的地址，回写脱敏值时沿用已存地址。
+- 告警 Webhook 的主机名解析到回环/内网/云 metadata 地址时，在建立连接时被拒绝。
+- 所有列表页删除末页最后一条后都会回退一页。
+- 数据接口收到无法解析的 JSON 请求体时此前回 500，现在以 400（`ERROR_INVALID_ARGUMENT`）拒绝且不执行任何内容。
+- HTTP 类型数据源的响应不含任何行时此前回 500（解包时的 `IndexOutOfBoundsException`），现在回 200 与空结果。
+- 执行引擎只返回一个 `null`（脚本最后一条语句没有返回值）时此前回 500（`NullPointerException`），现在回空结果。
+- Redis 连接上的命令失败时不再被「归还连接失败」掩盖：命令的异常向外传播，归还失败的异常作为 suppressed 保留。
 ## [1.10.0] - 2026-11-22
 
 ### 新增

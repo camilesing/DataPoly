@@ -42,6 +42,7 @@ type User { id: Long  name: String  age: Int  birthday: Date }
   names win over the built-ins.
 - Output type field names must match the SQL column labels (after the naming strategy); the selected field set
   prunes the output automatically.
+- `apiPageSize` is capped at 1000 (a larger value is served as 1000; `total` is unaffected), the same bound as the console lists.
 - Pagination follows the `apiPageNum`/`apiPageSize` convention: put them in `variables` (declaring them in the
   query document is not required).
 - The response is the GraphQL-spec `{data, errors}`: field-level SQL failures land in `errors` instead of failing
@@ -370,9 +371,15 @@ is an enforced control rather than a display label:
 - **Decision semantics** (the manager's `PermissionService` is the single judge; rows live in
   `DATAPOLY_USER_PERMISSION`): a module **without a row falls back to read-only**; a **row is
   exact** (no R in the row revokes even the read); C/U/D/X always need an explicit grant. Changes
-  take effect on the next request.
-- **Hard rules outside the matrix**: user & permission management and secret plaintexts (appSecret,
-  MCP token) are Admin-only, so a granted USER can never elevate themselves.
+  take effect on the next request. On save, a module **absent from the request goes back to the
+  default**, while an item **present with an empty `actions` list is an explicit "nothing at all, read
+  included"**. The console dialog shows the **effective matrix**
+  (`GET {V1}/user/permission/effective?username=`: the actions that really apply per module, marked
+  as default or customized): unticking everything and saving revokes the module entirely, switching it
+  back to "default" restores read-only.
+- **Hard rules outside the matrix**: user & permission management, secret plaintexts (appSecret,
+  MCP token) and creating/modifying MCP tools are Admin-only, so a granted USER can never elevate
+  themselves. The alarm page hides the query string of the webhook address from non-admins.
 - **User management** (Admin-only page): create accounts, change roles, lock/unlock, reset
   passwords (revokes every session of the account) and edit the matrix. Guards: you cannot change
   your own role/lock state, and the system must keep at least one usable (unlocked) ADMIN.
