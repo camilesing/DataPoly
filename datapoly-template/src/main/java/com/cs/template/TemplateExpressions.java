@@ -2,6 +2,7 @@
 package com.cs.template;
 
 import org.apache.ibatis.builder.BuilderException;
+import org.apache.ibatis.ognl.ASTChain;
 import org.apache.ibatis.ognl.ASTConst;
 import org.apache.ibatis.ognl.ASTCtor;
 import org.apache.ibatis.ognl.ASTEval;
@@ -17,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * What a template expression may say. {@code test}, {@code bind value}, {@code foreach collection} and a
@@ -26,11 +28,12 @@ import java.util.Set;
  *
  * <p>The verdict is taken on OGNL's own syntax tree, i.e. by the very parser MyBatis evaluates with:
  * property paths, literals, operators and methods on the request's own values are untouched. What is
- * matched is a name as it is written: a constant property name ({@code x.class} and {@code x['class']}
- * alike) and a method name, which OGNL keeps as a parse-time constant. A property name assembled at
- * runtime ({@code x['cla' + 'ss']}) is no constant and is outside this static check; it would only
- * matter for a value that already is a Class or a class loader, and every construct that produces one
- * is rejected here.
+ * matched is a name as it is written: a property name ({@code x.class} and {@code x['class']} alike)
+ * and a method name, which OGNL keeps as a parse-time constant. A property name that is only computed
+ * when the template runs ({@code x['cla' + 'ss']}, {@code x[someVar]}) cannot be matched here, so it is
+ * not matched — it is rejected: a property is read through a literal or not at all. That costs
+ * {@code map[key]} with a variable key, deliberately: the alternative is a blacklist that a runtime
+ * name simply walks around.
  */
 final class TemplateExpressions {
 
@@ -49,6 +52,12 @@ final class TemplateExpressions {
      */
     private static final Set<String> REFLECTION_PROPERTIES = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList("class", "classLoader", "protectionDomain", "contextClassLoader")));
+
+    /**
+     * {@link #REFLECTION_PROPERTIES} as a rejection names them, in a fixed order. Spelled from the set
+     * and not by hand, so the message cannot list members the code no longer blocks — or omit ones it does.
+     */
+    private static final String FORBIDDEN_MEMBERS = String.join(", ", new TreeSet<>(REFLECTION_PROPERTIES));
 
     private TemplateExpressions() {
         throw new IllegalStateException("Utility class");
@@ -89,8 +98,8 @@ final class TemplateExpressions {
         if (node instanceof ASTMethod && REFLECTION_METHODS.contains(((ASTMethod) node).getMethodName())) {
             return "the reflective method " + ((ASTMethod) node).getMethodName() + "()";
         }
-        if (node instanceof ASTProperty && leadsToReflection((ASTProperty) node)) {
-            return "the reflective property " + node.jjtGetChild(0) + "";
+        if (node instanceof ASTProperty) {
+            return propertyVerdict((ASTProperty) node);
         }
         for (int i = 0; i < node.jjtGetNumChildren(); i++) {
             String verdict = verdict(node.jjtGetChild(i));
@@ -101,11 +110,41 @@ final class TemplateExpressions {
         return null;
     }
 
-    private static boolean leadsToReflection(ASTProperty property) {
+    /**
+     * The verdict on one property access, or null when it is allowed. The name must be readable here, at
+     * parse time, to be checked against the member blacklist: {@code x.class} and {@code x['class']} are,
+     * and a literal index is ({@code x[0]} — a number cannot name a member). Anything else in brackets
+     * ({@code x[someVar]}, {@code x['cla' + 'ss']}, {@code x[map.key]}, {@code x[-1]}) is computed when
+     * the template runs, so it is rejected whatever it would compute.
+     */
+    private static String propertyVerdict(ASTProperty property) {
         if (property.jjtGetNumChildren() == 0) {
-            return false;
+            return null;
         }
         Node name = property.jjtGetChild(0);
-        return name instanceof ASTConst && REFLECTION_PROPERTIES.contains(String.valueOf(((ASTConst) name).getValue()));
+        String access = written(property);
+        if (!(name instanceof ASTConst)) {
+            return "a property name that is not a literal (rejected for security reasons: " + access
+                    + " is computed when the template runs and could then name one of the forbidden members "
+                    + FORBIDDEN_MEMBERS + ", which hand out a Class or a class loader"
+                    + "; write the key as a literal, name['key'] or name.key)";
+        }
+        if (REFLECTION_PROPERTIES.contains(String.valueOf(((ASTConst) name).getValue()))) {
+            return "the reflective property " + name + " (rejected for security reasons: " + access
+                    + " names one of the forbidden members " + FORBIDDEN_MEMBERS
+                    + ", which hand out a Class or a class loader)";
+        }
+        return null;
+    }
+
+    /**
+     * The access as OGNL prints it — {@code name["class"]} for the author's {@code name['class']} — on the
+     * path it sits on, because {@code name["classLoader"]} and {@code other["classLoader"]} differ in
+     * exactly that context. OGNL keeps no source positions, so this rendering is the closest to what the
+     * author wrote; the full expression follows it in the message anyway.
+     */
+    private static String written(ASTProperty property) {
+        return String.valueOf(property.jjtGetParent() instanceof ASTChain
+                ? property.jjtGetParent() : property.jjtGetChild(0));
     }
 }

@@ -116,6 +116,101 @@ public class TemplateExpressionPolicyTest {
                 .contains("the reflective property \"protectionDomain\""));
     }
 
+    /** The members the property restriction protects; a rejection must name every one of them. */
+    private static final List<String> FORBIDDEN_MEMBERS =
+            Arrays.asList("class", "classLoader", "protectionDomain", "contextClassLoader");
+
+    /** The rejection says that it is a security verdict, quotes the access it is about, and names the blacklist. */
+    private static void assertSecurityRejection(String template, String... quotedAccess) {
+        String message = rejectionMessage(template);
+        assertTrue(message, message.contains("rejected for security reasons"));
+        for (String access : quotedAccess) {
+            assertTrue("the message must quote the access '" + access + "': " + message, message.contains(access));
+        }
+        for (String member : FORBIDDEN_MEMBERS) {
+            assertTrue("the message must name the forbidden member '" + member + "': " + message,
+                    message.contains(member));
+        }
+    }
+
+    @Test
+    public void propertyNamesComputedAtRuntimeAreRejected() {
+        // A blacklist can only check a name it can read. These are computed when the template runs, so
+        // they could be "class" at that point — rejected whatever they would compute.
+        assertRejectedAtSave("<if test=\"name['cla' + 'ss'] != null\">select 1</if>");
+        assertRejectedAtSave("<if test=\"name[class] != null\">select 1</if>");
+        assertRejectedAtSave("<if test=\"name[someVar] != null\">select 1</if>");
+        assertRejectedAtSave("<if test=\"name[map.key] != null\">select 1</if>");
+        assertRejectedAtSave("<if test=\"name[name.size() - 1] != null\">select 1</if>");
+        // a negated number is an expression too (OGNL parses it as a negation), not a literal
+        assertRejectedAtSave("<if test=\"name[-1] != null\">select 1</if>");
+        // the same rule wherever an expression can sit
+        assertRejectedAtSave("<bind name='q' value=\"name[someVar]\"/> select #{q}");
+        assertRejectedAtSave("<foreach collection=\"rows[idx]\" item='r'>#{r}</foreach>");
+        assertRejectedAtSave("select ${row[col]}");
+    }
+
+    @Test
+    public void propertyRejectionsReadAsSecurityErrors() {
+        // what the verdict is, what it points at, and what it protects
+        assertSecurityRejection("<if test=\"name['cla' + 'ss'] != null\">select 1</if>",
+                "name[(\"cla\" + \"ss\")]");
+        assertSecurityRejection("<if test=\"name[someVar] != null\">select 1</if>", "name[someVar]");
+        // the constant name gets the same kind of message
+        assertSecurityRejection("<if test=\"name['class'] != null\">select 1</if>", "name[\"class\"]");
+        assertSecurityRejection("<if test=\"name.classLoader != null\">select 1</if>", "name.classLoader");
+    }
+
+    @Test
+    public void literalPropertyNamesStillWork() {
+        // what is left of bracket access: a literal key, checked against the blacklist like a dotted name
+        String template = "select * from t <where>"
+                + "<if test=\"row['name'] != null and row.name != ''\">and a = #{row.name}</if>"
+                + "<if test=\"ids[0] == 1\">and b = #{ids[0]}</if>"
+                + "<if test=\"user.name != null\">and c = #{user.name}</if>"
+                + "</where>";
+        Map<String, Object> row = new HashMap<>();
+        row.put("name", "abc");
+        Map<String, Object> user = new HashMap<>();
+        user.put("name", "u");
+        Map<String, Object> params = new HashMap<>();
+        params.put("row", row);
+        params.put("ids", Arrays.asList(1L, 2L));
+        params.put("user", user);
+
+        SqlMeta meta = new XmlSqlTemplate(template).process(params);
+        assertTrue(meta.getSql(), meta.getSql().contains("a = ?"));
+        assertTrue(meta.getSql(), meta.getSql().contains("b = ?"));
+        assertTrue(meta.getSql(), meta.getSql().contains("c = ?"));
+        assertEquals(Arrays.asList("abc", 1L, "u"), meta.getParameter());
+    }
+
+    @Test
+    public void sqlPlaceholdersAreNotSubjectToThePropertyRule() {
+        // the rule is about OGNL expressions. #{} is bound by name, and ${} is checked only as one
+        String template = "select * from t where id = #{id} and n = #{ids[0]} and m = #{rows[0].id}"
+                + " and c = #{row.col} order by ${order}, ${row['dir']}";
+        XmlSqlTemplate xml = new XmlSqlTemplate(template);
+        assertTrue(xml.getParameterNames().keySet()
+                .containsAll(Arrays.asList("id", "ids", "rows", "row", "order")));
+
+        Map<String, Object> row = new HashMap<>();
+        row.put("col", "x");
+        row.put("dir", "desc");
+        Map<String, Object> line = new HashMap<>();
+        line.put("id", 7);
+        Map<String, Object> params = new HashMap<>();
+        params.put("id", 1);
+        params.put("ids", Arrays.asList(10, 20));
+        params.put("rows", Collections.singletonList(line));
+        params.put("row", row);
+        params.put("order", "id");
+
+        SqlMeta meta = xml.process(params);
+        assertTrue(meta.getSql(), meta.getSql().endsWith("order by id, desc"));
+        assertEquals(Arrays.asList(1, 10, 7, "x"), meta.getParameter());
+    }
+
     @Test
     public void evalIsRejected() {
         assertRejectedAtSave("<bind name='q' value=\"('1' + '+1')(#this)\"/> select #{q}");
