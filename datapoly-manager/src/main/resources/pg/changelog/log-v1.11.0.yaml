@@ -7,3 +7,14 @@ databaseChangeLog:
         - sqlFile:
             encoding: UTF-8
             path: pg/migration/V1_11_0__assignment-flow-nullable.sql
+  - changeSet:
+      id: 1.11.0-update-time-trigger
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: pg/migration/V1_11_0__update-time-trigger.sql
+            # one PL/pgSQL function body (dollar-quoted, semicolons inside) plus the triggers: sent whole,
+            # the PostgreSQL driver runs the statements in one simple-query message
+            splitStatements: false

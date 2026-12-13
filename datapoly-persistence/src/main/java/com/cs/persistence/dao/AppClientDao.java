@@ -86,8 +86,9 @@ public class AppClientDao {
     }
 
     public void updateTokenByAppKey(String appKey, String token) {
-        // update_time is touched here on purpose: MySQL refreshes it by itself (ON UPDATE CURRENT_TIMESTAMP),
-        // the PostgreSQL schema never does, and the ONLY_ONCE issuance check reads it
+        // update_time is touched here on purpose, from the application clock: MySQL refreshes it by itself
+        // (ON UPDATE CURRENT_TIMESTAMP) and PostgreSQL since V1_11_0 through a trigger that keeps an explicitly
+        // assigned value; the ONLY_ONCE issuance check reads it, so it must not depend on either
         appClientMapper.update(null,
                 Wrappers.<AppClientEntity>lambdaUpdate()
                         .eq(AppClientEntity::getAppKey, appKey)
