@@ -7,6 +7,8 @@ import cn.hutool.crypto.SecureUtil;
 import cn.hutool.crypto.symmetric.AES;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.enums.ProductTypeEnum;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.model.*;
 import com.cs.persistence.entity.*;
 import com.zaxxer.hikari.HikariDataSource;
@@ -207,6 +209,13 @@ public final class DataSourceUtils {
         return toolAES;
     }
 
+    /**
+     * Encrypts the credentials before they are stored. A crypto failure is deliberately NOT tolerated
+     * here: swallowing it stored the plaintext username/password while the page answered "saved"
+     * (only an error log hinted at it). The save is refused instead — a broken key configuration is
+     * a condition to fix, not a state to persist. Unlike {@link #decrypt}, which must keep tolerating
+     * failures because rows written in plaintext before the switch was turned on still exist.
+     */
     public static void encrypt(DataSourceEntity dataSourceEntity) {
         if (isUseDataSourceUserPassEncrypt()) {
             try {
@@ -215,8 +224,11 @@ public final class DataSourceUtils {
                 dataSourceEntity.setUsername(encryptUsername);
                 dataSourceEntity.setPassword(encryptPassword);
             } catch (Exception e) {
-                // Ignore the exception; tolerates upgrade artifacts
-                log.error("Encrypt used by AES error: {}", e.getMessage(), e);
+                // The cause stays in the log (it names the key problem, never the key); the caller gets a
+                // generic message, and the entity is left exactly as it came in — nothing is stored
+                log.error("Refusing to encrypt the credentials of datasource [{}]: AES encryption failed",
+                        dataSourceEntity.getName(), e);
+                throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "datasource.encrypt.failed");
             }
         }
     }

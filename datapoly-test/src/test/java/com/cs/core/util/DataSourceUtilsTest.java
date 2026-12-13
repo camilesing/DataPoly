@@ -735,9 +735,10 @@ public class DataSourceUtilsTest {
     }
 
     @Test
-    public void testEncryptSwallowsCryptoErrors() {
-        // a configured key of invalid length makes the AES tool blow up: encrypt/decrypt
-        // must tolerate it (upgrade artifacts) and leave the credentials untouched
+    public void testEncryptRefusesTheSaveOnACryptoError() {
+        // a configured key of invalid length makes the AES tool blow up. Swallowing that stored the
+        // plaintext credentials while the page answered "saved": the save is refused instead. Decrypt
+        // keeps tolerating it (rows written before the switch was turned on are plaintext)
         SPRING_PROPERTIES.put("datapoly.datasource.aes-key", "too-short-key");
         try {
             setToolAES(null);
@@ -747,7 +748,13 @@ public class DataSourceUtilsTest {
         try {
             DataSourceEntity e = entity(21, ProductTypeEnum.MYSQL, "plain-secret");
             e.setUsername("plain-user");
-            DataSourceUtils.encrypt(e);
+            try {
+                DataSourceUtils.encrypt(e);
+                fail("a broken key must not let plaintext credentials through to the database");
+            } catch (com.cs.common.exception.CommonException refused) {
+                assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INTERNAL_ERROR, refused.getCode());
+            }
+            // the entity is left exactly as it came in: nothing encrypted, nothing half-written
             assertEquals("plain-user", e.getUsername());
             assertEquals("plain-secret", e.getPassword());
             DataSourceUtils.decrypt(e);
