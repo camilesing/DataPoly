@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# 发行包启动器（start|stop|status <module>），配置读 conf/config.ini 并导出为环境变量。
+# JVM 参数：环境变量 JAVA_OPTS 非空时整体替换内置的缺省堆参数，未设置或为空即内置缺省，规则见下方「JVM参数」处。
+
 USAGE="Usage: datapolyctl.sh (start|stop|status) <manager|executor|gateway> "
 # if no args specified, show usage
 if [ $# -le 1 ]; then
@@ -79,11 +82,24 @@ export_if_set "DATAPOLY_FEISHU_REDIRECT_URI"
 # 不能无条件导出——空串会被 JacksonUtils 交给 TimeZone.getTimeZone("")，静默解析成 GMT、时间少 8 小时
 export_if_set "JSON_TIMEZONE"
 
-# JVM参数可以在这里设置
+# JVM参数可以在这里设置（下方为内置缺省）
 # 堆 4G、年轻代/老年代 1:3：长驻对象（Hazelcast token/API 响应缓存、Eureka、Spring 框架
 # 对象）占堆内大头，老年代空间优先；年轻代 1G 足以容纳数据任务流式批次与 ≤200 行的
 # 调试/预览结果集（线上观测：16 分钟仅 7 次 minor GC，老年代却 30 秒内 5→25 次 major GC）。
-JVMFLAGS="-server -Xms4096m -Xmx4096m -Xmn1024m -XX:+DisableExplicitGC -Djava.awt.headless=true -Dfile.encoding=UTF-8 "
+#
+# 环境变量 JAVA_OPTS 非空时【整体替换】上面的内置缺省，而不是追加——只需记一条规则：
+#   小内存主机： JAVA_OPTS="-Xmx512m"                      （内置的 4G 堆在小机器上起不来）
+#   大内存主机： JAVA_OPTS="-Xmx16g -XX:+UseZGC -Djava.awt.headless=true -Dfile.encoding=UTF-8"
+#   不设置或为空串：行为与从前完全一致（内置缺省）。
+# 因为是整体替换，内置缺省里的非内存参数（-XX:+DisableExplicitGC、-Dfile.encoding=UTF-8 等）需要时请在
+# JAVA_OPTS 里自己带上。取值不要加外层引号：$JVMFLAGS 不加引号展开、按空白分词后逐个传给 java（整体加引号
+# 会被当成一个参数）。分词只是按空白切分，sh 不会二次解析变量里的引号——写进去的引号会原样传给 java，所以
+# 单个参数自身不能含空格（本启动器刻意不用 eval：那等于把 JAVA_OPTS 当 shell 代码执行）。
+if [ -n "${JAVA_OPTS:-}" ]; then
+  JVMFLAGS="$JAVA_OPTS"
+else
+  JVMFLAGS="-server -Xms4096m -Xmx4096m -Xmn1024m -XX:+DisableExplicitGC -Djava.awt.headless=true -Dfile.encoding=UTF-8 "
+fi
 
 if [ "$JAVA_HOME" != "" ]; then
   JAVA="$JAVA_HOME/bin/java"
@@ -121,7 +137,11 @@ case $operator in
        echo "$res program  [${module}] is already running"
        exit 1
     fi
+    # set -f：JVMFLAGS（可能来自 JAVA_OPTS）按空白分词但不做路径名展开——cwd 是 APP_HOME，
+    # 值里若含 * ? 等通配符（如 -Dpattern=a*b）而恰好匹配到文件，参数会被悄悄改写
+    set -f
     nohup "$JAVA" -cp "$CLASSPATH" $JVMFLAGS "$APP_MAIN_CLASS" >>"${APP_RUN_LOG}" 2>&1 &
+    set +f
     echo $! > "${APP_PID_FILE}"
     ;;
 

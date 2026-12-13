@@ -212,6 +212,20 @@ public class ServiceYamlContractTest {
     }
 
     @Test
+    public void composeForwardsTheCorsWhitelistAndJavaOpts() throws IOException {
+        Map<?, ?> services = map(yamlMap(COMPOSE).get("services"));
+        for (String service : Arrays.asList("manager", "gateway")) {
+            Map<?, ?> environment = map(map(services.get(service)).get("environment"));
+            assertEquals(service + " CORS (empty = disabled)", "${DATAPOLY_CORS_ALLOWED_ORIGINS:-}",
+                    String.valueOf(environment.get("DATAPOLY_CORS_ALLOWED_ORIGINS")));
+        }
+        for (String service : Arrays.asList("manager", "executor", "gateway")) {
+            Map<?, ?> environment = map(map(services.get(service)).get("environment"));
+            assertEquals(service + " JAVA_OPTS", "${JAVA_OPTS:-}", String.valueOf(environment.get("JAVA_OPTS")));
+        }
+    }
+
+    @Test
     public void imageHealthchecksTargetTheManagementPortAndItIsNotExposed() throws IOException {
         Map<String, String> expected = new LinkedHashMap<>();
         expected.put("build-docker/datapoly/Dockerfile-manager", "18090");
@@ -231,6 +245,41 @@ public class ServiceYamlContractTest {
                     assertFalse(entry.getKey() + " exposes the management port: " + line, line.contains("1809"));
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // JAVA_OPTS
+    // ------------------------------------------------------------------
+
+    @Test
+    public void launchersTreatJavaOptsAsAReplacementAndNeverQuoteItAsAWhole() throws IOException {
+        String[][] shell = {
+                {"datapoly-dist/src/main/assembly/bin/datapolyctl.sh", "-XX:+DisableExplicitGC -Djava.awt.headless"},
+                {"build-docker/datapoly/datapoly-release/bin/datapolyctl.sh",
+                        "-XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -Djava.awt.headless"}};
+        for (String[] script : shell) {
+            String text = ConfigFiles.read(script[0]);
+            // unset or empty keeps the built-in flags; anything else replaces them
+            assertTrue(script[0], text.contains("if [ -n \"${JAVA_OPTS:-}\" ]; then\n  JVMFLAGS=\"$JAVA_OPTS\"\nelse\n"
+                    + "  JVMFLAGS=\"-server -Xms4096m -Xmx4096m -Xmn1024m " + script[1]));
+            // quoted as a whole, every flag would arrive as one single argument: the java command
+            // lines must keep the bare, unquoted expansion
+            List<String> invocations = new ArrayList<>();
+            for (String line : text.split("\n")) {
+                if (line.contains("-cp \"$CLASSPATH\"")) {
+                    invocations.add(line);
+                    assertTrue(script[0] + ": " + line, line.contains(" $JVMFLAGS \"$APP_MAIN_CLASS\""));
+                }
+            }
+            assertEquals(script[0] + " must start the JVM exactly once", 1, invocations.size());
+        }
+        for (String module : Arrays.asList("manager", "executor", "gateway")) {
+            String text = ConfigFiles.read("datapoly-dist/src/main/assembly/bin/" + module + "_startup.cmd");
+            assertTrue(module, text.contains("if not defined JAVA_OPTS set \"JAVA_OPTS=-server -Xms4096m -Xmx4096m -Xmn1024m "));
+            assertFalse(module, text.contains("\"%JAVA_OPTS%\""));
+            // the suggested debugger port shares the JVM with the management port: it must not be one of them
+            assertFalse(module + " suggests 1809x as debugger port", text.contains("address=1809"));
         }
     }
 

@@ -94,3 +94,17 @@ docker compose -f docker-compose.yml -f docker-compose.macos.yaml up -d
 `export COMPOSE_FILE=docker-compose.yml:docker-compose.macos.yaml`，之后命令照常简写。
 显式 `-f`（或设置了 `COMPOSE_FILE`）后，compose 不再自动加载本机私有的 `docker-compose.override.yaml`，
 仍需要它时作为第三个 `-f` 追加即可。
+
+## 六、JVM 参数（可选）
+
+镜像内置的 JVM 参数固定 4G 堆（`-Xms4096m -Xmx4096m -Xmn1024m …`）。环境变量 `JAVA_OPTS` **非空时整体替换**
+这组内置参数（不是追加），留空即用内置缺省。compose 把 `install/.env` 里的 `JAVA_OPTS` 原样注入三个应用容器
+（三个服务共用同一组参数），例如小内存主机：
+
+```
+JAVA_OPTS=-server -Xms512m -Xmx512m -XX:+UseZGC -Djava.awt.headless=true -Dfile.encoding=UTF-8
+```
+
+替换语义下内存相关的参数要自己写全；需要某个服务单独取值时写进覆盖文件（如 `docker-compose.override.yaml`）
+对应服务的 `environment.JAVA_OPTS`。值不加外层引号，启动器按空白分词后逐个传给 `java`；引号不会被二次解析
+（写进去会原样传给 `java`），所以**单个参数自身不能含空格**。改后 `docker compose up -d` 重建容器才生效。

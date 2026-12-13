@@ -163,6 +163,11 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 > (`timezone = 'Asia/Shanghai'` on PostgreSQL), aligned with the JDBC `serverTimezone=Asia/Shanghai` (the default; change it
 > through the environment variable `MYSQLDB_SERVER_TIMEZONE`) as Beijing time.
 
+> **Credentials do not go into config.ini (Linux).** `bin/datapolyctl.sh` exports only the whitelisted keys (ports,
+> addresses, `DB_TYPE`, ...); credentials such as `DATAPOLY_ADMIN_PASSWORD`, `DATAPOLY_GATEWAY_TOKEN`,
+> `DATAPOLY_REDIS_PASSWORD` and `DATAPOLY_DS_AES_KEY` must be injected by the shell that starts the service
+> (`export`, or `env DATAPOLY_ADMIN_PASSWORD=... sh bin/datapolyctl.sh start manager`) — values written into config.ini are not read.
+> The Windows `*_startup.cmd` scripts read config.ini in full, so the two platforms differ here.
 
 - Step 2: Modify the `datapoly-release-x.x.x/conf/config.ini` configuration file
 
@@ -291,3 +296,34 @@ Login username: ```admin```  Login password: ```DataPoly@123456```
 
 > These are factory demo credentials. Change the admin password after first login, and see
 > [SECURITY.md](../../SECURITY.md) before exposing the service to a network.
+
+## 4. JVM options (JAVA_OPTS)
+
+The release launchers (`bin/datapolyctl.sh`, `bin/*_startup.cmd`) and the container launcher ship a default set of JVM
+options: a 4G heap with a 1G young generation (`-server -Xms4096m -Xmx4096m -Xmn1024m …`). The environment variable
+`JAVA_OPTS` adjusts it to the machine; it has one rule only:
+
+> **When `JAVA_OPTS` is non-empty it REPLACES the built-in default options entirely (it is not appended); when it is unset
+> or empty the behavior is exactly what it used to be.**
+
+```
+# small host (the default 4G heap does not fit)
+JAVA_OPTS="-Xmx512m" sh bin/datapolyctl.sh start manager
+
+# large host (export it first, or put it into Environment= of a systemd unit)
+export JAVA_OPTS="-Xmx16g -XX:+UseZGC -Djava.awt.headless=true -Dfile.encoding=UTF-8"
+sh bin/datapolyctl.sh start manager
+```
+
+- Because it is a replacement, bring the non-memory options of the built-in default (`-XX:+DisableExplicitGC`,
+  `-Dfile.encoding=UTF-8`, …) along in `JAVA_OPTS` when you need them; to change only the heap sizes, copy the default line
+  and edit the numbers.
+- Do not wrap the value in quotes: the launcher splits it on whitespace and passes the pieces to `java` one by one. Quotes are
+  not parsed a second time, so **a single option must not contain spaces**.
+- Windows: `set JAVA_OPTS=...` in the same command window before starting the `.cmd`, or put it into `conf/config.ini` (the
+  `*_startup.cmd` scripts turn every config.ini key into an environment variable).
+- compose: put it into `install/.env` (e.g. `JAVA_OPTS=-Xmx2g`); the three application containers share it. To give one service
+  its own value, set `environment.JAVA_OPTS` of that service in an override file.
+- `JAVA_OPTS` is an environment variable of each service process: on one host where the three services share one shell
+  environment, it applies to all of them.
+

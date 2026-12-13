@@ -122,6 +122,8 @@ services:
       # 留空则该路径报错要求配置；role-arn 是 MaxCompute 承担的 RAM 角色，项目已一键授权时可留空
       ODPS_OSS_ENDPOINT: ${ODPS_OSS_ENDPOINT:-}
       ODPS_ROLE_ARN: ${ODPS_ROLE_ARN:-}
+      # JVM 参数（堆等）覆盖：非空时整体替换镜像内的缺省堆参数，留空用缺省；写法见 docs/zh/build-deploy.md
+      JAVA_OPTS: ${JAVA_OPTS:-}
     depends_on:
       mysqldb:
         condition: service_healthy

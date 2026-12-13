@@ -145,6 +145,10 @@ sh build-docker/build_and_push_image.sh
 > `timezone = 'Asia/Shanghai'`），与 JDBC 接口 `serverTimezone=Asia/Shanghai`（缺省值，改它用环境变量
 > `MYSQLDB_SERVER_TIMEZONE`）对齐为北京时间。
 
+> **凭据不进 config.ini（Linux）**：`bin/datapolyctl.sh` 只导出白名单内的键（端口、地址、`DB_TYPE` 等）；`DATAPOLY_ADMIN_PASSWORD`、
+> `DATAPOLY_GATEWAY_TOKEN`、`DATAPOLY_REDIS_PASSWORD`、`DATAPOLY_DS_AES_KEY` 这类凭据必须由启动它的 shell 环境注入
+> （`export` 或 `env DATAPOLY_ADMIN_PASSWORD=... sh bin/datapolyctl.sh start manager`），写进 config.ini 不会被读取。
+> Windows 的 `*_startup.cmd` 则把 config.ini 全量读入，两个平台在这一点上行为不同。
 
 - 步骤2：修改datapoly-release-x.x.x/conf/config.ini配置文件
 
@@ -268,3 +272,29 @@ datapoly:
 登陆账号：```admin```  登陆密码：```DataPoly@123456```
 
 > 以上为出厂演示口令，首次登录后请立即修改admin密码；对外部署前请务必阅读 [SECURITY.md](../../SECURITY.md)。
+
+## 4、JVM 参数（JAVA_OPTS）
+
+发行包启动器（`bin/datapolyctl.sh`、`bin/*_startup.cmd`）与容器启动器内置了一组 JVM 缺省参数：4G 堆、年轻代 1G
+（`-server -Xms4096m -Xmx4096m -Xmn1024m …`）。环境变量 `JAVA_OPTS` 用来按机器规格调整它，语义只有一条：
+
+> **`JAVA_OPTS` 非空时，整体替换内置缺省参数（不是追加）；未设置或为空串时，行为与从前完全一致。**
+
+```
+# 小内存主机（缺省的 4G 堆起不来）
+JAVA_OPTS="-Xmx512m" sh bin/datapolyctl.sh start manager
+
+# 大内存主机（ksh/bash：先 export，或写进 systemd 单元的 Environment=）
+export JAVA_OPTS="-Xmx16g -XX:+UseZGC -Djava.awt.headless=true -Dfile.encoding=UTF-8"
+sh bin/datapolyctl.sh start manager
+```
+
+- 因为是整体替换，内置缺省里的非内存参数（`-XX:+DisableExplicitGC`、`-Dfile.encoding=UTF-8` 等）需要时请在 `JAVA_OPTS` 里
+  自己带上；只要调堆大小时，等价写法是把缺省那串抄一遍再改数字。
+- 值不加外层引号：启动器按空白分词后逐个传给 `java`。引号不会被二次解析，所以**单个参数自身不能含空格**。
+- Windows：在启动 `.cmd` 前的同一个命令行窗口里 `set JAVA_OPTS=...`，或写进 `conf/config.ini`（`manager_startup.cmd` 等
+  会把 config.ini 的每个键读成环境变量）。
+- compose：写进 `install/.env`（如 `JAVA_OPTS=-Xmx2g`），三个应用容器共用同一组参数；某个服务要单独取值时写进覆盖文件
+  对应服务的 `environment.JAVA_OPTS`。
+- `JAVA_OPTS` 是每个服务进程各自的环境变量：同一台机器上三个服务共用一份 shell 环境时会一起生效。
+
