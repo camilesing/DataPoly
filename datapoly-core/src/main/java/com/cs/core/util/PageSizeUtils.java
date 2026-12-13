@@ -7,6 +7,7 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.persistence.util.PageUtils;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -34,6 +35,12 @@ public class PageSizeUtils {
         return page;
     }
 
+    /**
+     * The requested page size, clamped to {@link PageUtils#MAX_PAGE_SIZE} — the same bound the
+     * management console's lists are held to. A caller could otherwise ask for two billion rows per
+     * page and turn every paged API into a full-table pull; the bound is silent on purpose (the
+     * caller gets a full last page, {@code total} is unaffected).
+     */
     public static int getSizeFromParams(Map<String, Object> params) {
         int size = (null == params.get(Constants.PARAM_PAGE_SIZE))
                 ? 10
@@ -41,7 +48,7 @@ public class PageSizeUtils {
         if (size <= 0) {
             size = 10;
         }
-        return size;
+        return Math.min(size, PageUtils.MAX_PAGE_SIZE);
     }
 
     /**
@@ -49,9 +56,9 @@ public class PageSizeUtils {
      * int, and the row-number dialects (Oracle, DB2, Sybase) also the upper bound {@code page * size},
      * so an oversized page/size (apiPageSize=2000000000 with page=2) wrapped around to a negative OFFSET
      * or bound and surfaced as a driver SQL error or an empty page. Both products must fit an int; the
-     * first one alone never trips for page=2, the second one is what does. An upper bound on the page
-     * size itself is a product decision and is deliberately not made here — any size on page 1 passes.
-     * Call it right before a page consumer runs.
+     * first one alone never trips for page=2, the second one is what does. {@link #getSizeFromParams}
+     * already bounds the size; this stays for the page number and for a consumer that builds its own
+     * size. Call it right before a page consumer runs.
      */
     public static void checkPageOffset(int page, int size) {
         if ((long) (page - 1) * size > Integer.MAX_VALUE || (long) page * size > Integer.MAX_VALUE) {

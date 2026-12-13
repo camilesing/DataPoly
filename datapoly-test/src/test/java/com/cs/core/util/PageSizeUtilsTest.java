@@ -89,4 +89,21 @@ public class PageSizeUtilsTest {
         Assert.assertEquals(1, PageSizeUtils.getPageFromParams(params));
         Assert.assertEquals(10, PageSizeUtils.getSizeFromParams(params));
     }
+
+    /**
+     * A caller-chosen page size is capped at the management console's own limit: two billion rows per
+     * page used to pass and turned every paged API into a full-table pull.
+     */
+    @Test
+    public void requestedPageSizeIsCappedAtTheConsoleLimit() {
+        Assert.assertEquals(com.cs.persistence.util.PageUtils.MAX_PAGE_SIZE, PageSizeUtils.getSizeFromParams(
+                Collections.singletonMap(Constants.PARAM_PAGE_SIZE, "2000000000")));
+        Assert.assertEquals(com.cs.persistence.util.PageUtils.MAX_PAGE_SIZE, PageSizeUtils.getSizeFromParams(
+                Collections.singletonMap(Constants.PARAM_PAGE_SIZE, String.valueOf(com.cs.persistence.util.PageUtils.MAX_PAGE_SIZE + 1))));
+        Assert.assertEquals(com.cs.persistence.util.PageUtils.MAX_PAGE_SIZE, PageSizeUtils.getSizeFromParams(
+                Collections.singletonMap(Constants.PARAM_PAGE_SIZE, String.valueOf(com.cs.persistence.util.PageUtils.MAX_PAGE_SIZE))));
+        // sizes below the limit are the caller's choice
+        Assert.assertEquals(1, PageSizeUtils.getSizeFromParams(Collections.singletonMap(Constants.PARAM_PAGE_SIZE, "1")));
+        Assert.assertEquals(500, PageSizeUtils.getSizeFromParams(Collections.singletonMap(Constants.PARAM_PAGE_SIZE, "500")));
+    }
 }
