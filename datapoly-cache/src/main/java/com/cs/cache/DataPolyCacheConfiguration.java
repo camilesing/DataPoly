@@ -67,7 +67,9 @@ public class DataPolyCacheConfiguration {
             }
 
             // connect-timeout is the budget for establishing the TCP connection, timeout the one for a read;
-            // both used to get the single 'timeout' value, so connect-timeout was never applied
+            // both used to get the single 'timeout' value, so connect-timeout was never applied. An unset
+            // connect-timeout follows timeout (RedisProperties.getConnectTimeout()): a deployment that had
+            // raised only timeout keeps the connect budget it tuned, instead of falling back to one second
             int connectionTimeout = (int) properties.getConnectTimeout().toMillis();
             int soTimeout = (int) properties.getTimeout().toMillis();
             Set<String> sentinels = Optional.ofNullable(properties.getSentinel())

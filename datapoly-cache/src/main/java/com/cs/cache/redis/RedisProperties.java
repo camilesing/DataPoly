@@ -18,7 +18,11 @@ public class RedisProperties {
         private int maxIdle = 8;
         private int minIdle = 0;
         private int maxActive = 8;
-        private Duration maxWait = Duration.ofMillis(-1L);
+        /**
+         * How long a borrow waits for a free connection. It used to be -1, i.e. forever: with the pool
+         * exhausted or Redis slow, a request then waited indefinitely instead of failing.
+         */
+        private Duration maxWait = Duration.ofMillis(2000L);
         private Duration timeBetweenEvictionRuns;
     }
 
@@ -36,9 +40,25 @@ public class RedisProperties {
     private String username;
     private String password;
     private boolean ssl = false;
+    /** The budget for one read on an established connection. */
     private Duration timeout = Duration.ofSeconds(1);
-    private Duration connectTimeout = Duration.ofSeconds(1);
+
+    /**
+     * Null means the key was not configured; see {@link #getConnectTimeout()} for what that implies.
+     */
+    private Duration connectTimeout;
     private String clientName = "datapoly";
     private Pool pool = new Pool();
     private Sentinel sentinel = new Sentinel();
+
+    /**
+     * The budget for establishing a connection. Unset, it follows {@code timeout}: an operator who raised
+     * {@code timeout} (say to 5s for a slow network) tuned that value, and keeps the connect budget that
+     * went with it. The key used to carry a one-second default of its own — harmless while nothing read
+     * it, but once it was applied such a deployment was left with a 1s connect budget and a pool that
+     * could not initialise at startup. Configured explicitly, {@code connect-timeout} wins.
+     */
+    public Duration getConnectTimeout() {
+        return null == connectTimeout ? timeout : connectTimeout;
+    }
 }

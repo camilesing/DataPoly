@@ -5,6 +5,11 @@ import com.cs.cache.redis.JedisClient;
 import com.cs.cache.redis.RedisProperties;
 import com.cs.cache.redis.RedisTestSupport;
 import org.junit.Test;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import redis.clients.jedis.JedisClientConfig;
 import redis.clients.jedis.JedisFactory;
 import redis.clients.jedis.JedisPool;
@@ -23,6 +28,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -50,9 +57,8 @@ public class RedisCacheConfigTest {
     @Test
     public void jedisPoolUsesStandaloneBranchWithDefaults() throws Exception {
         DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+        // defaults: timeBetweenEvictionRuns null, maxWait 2000ms, host 127.0.0.1, port 6379
         RedisProperties properties = new RedisProperties();
-        // defaults: timeBetweenEvictionRuns null, maxWait -1ms, host 127.0.0.1, port 6379
-        properties.getPool().setMaxWait(null);
 
         Pool<Jedis> pool = config.jedisPool(properties);
         try {
@@ -62,11 +68,13 @@ public class RedisCacheConfigTest {
             assertEquals(8, pool.getMaxTotal());
             assertEquals(8, pool.getMaxIdle());
             assertEquals(0, pool.getMinIdle());
-            assertEquals(-1L, pool.getMaxWaitMillis());
+            // 2s: a borrow used to wait forever (-1) for a connection the pool could not hand out
+            assertEquals(2000L, pool.getMaxWaitMillis());
             // nothing configured: the eviction interval stays what the library ships
             assertEquals(new JedisPoolConfig().getTimeBetweenEvictionRunsMillis(),
                     pool.getTimeBetweenEvictionRunsMillis());
-            // both timeouts default to one second, and the connection is not TLS
+            // neither key configured: one second to connect and one second to read (connect-timeout
+            // follows timeout when it is not set), and the connection is not TLS
             JedisClientConfig clientConfig = clientConfig(pool);
             assertEquals(1000, clientConfig.getConnectionTimeoutMillis());
             assertEquals(1000, clientConfig.getSocketTimeoutMillis());
@@ -77,7 +85,7 @@ public class RedisCacheConfigTest {
     }
 
     @Test
-    public void jedisPoolAppliesPoolSettingsAndTheReadTimeout() throws Exception {
+    public void jedisPoolAppliesPoolSettingsAndTimeouts() throws Exception {
         DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
         RedisProperties properties = new RedisProperties();
         properties.setTimeout(java.time.Duration.ofMillis(1500));
@@ -98,8 +106,8 @@ public class RedisCacheConfigTest {
             assertEquals(30_000L, pool.getTimeBetweenEvictionRunsMillis());
             JedisClientConfig clientConfig = clientConfig(pool);
             assertEquals(1500, clientConfig.getSocketTimeoutMillis());
-            // 'timeout' is the read budget only: the connect budget keeps its own default
-            assertEquals(1000, clientConfig.getConnectionTimeoutMillis());
+            // 'timeout' is the read budget, and — connect-timeout not being configured — the connect budget too
+            assertEquals(1500, clientConfig.getConnectionTimeoutMillis());
         } finally {
             pool.close();
         }
@@ -131,6 +139,86 @@ public class RedisCacheConfigTest {
         } finally {
             pool.close();
         }
+    }
+
+    @Test
+    public void jedisPoolConnectTimeoutFollowsTimeoutWhenNotConfigured() throws Exception {
+        DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+        RedisProperties properties = new RedisProperties();
+        properties.setTimeout(java.time.Duration.ofSeconds(5));
+
+        Pool<Jedis> pool = config.jedisPool(properties);
+        try {
+            JedisClientConfig clientConfig = clientConfig(pool);
+            // a deployment that raised only 'timeout' keeps the connect budget it tuned: the two budgets
+            // used to be one value, so that is what it had all along
+            assertEquals(5000, clientConfig.getConnectionTimeoutMillis());
+            assertEquals(5000, clientConfig.getSocketTimeoutMillis());
+        } finally {
+            pool.close();
+        }
+    }
+
+    @Test
+    public void jedisPoolConnectTimeoutConfiguredWinsOverTimeout() throws Exception {
+        DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+        RedisProperties properties = new RedisProperties();
+        properties.setConnectTimeout(java.time.Duration.ofSeconds(2));
+        properties.setTimeout(java.time.Duration.ofSeconds(5));
+
+        Pool<Jedis> pool = config.jedisPool(properties);
+        try {
+            JedisClientConfig clientConfig = clientConfig(pool);
+            assertEquals(2000, clientConfig.getConnectionTimeoutMillis());
+            assertEquals(5000, clientConfig.getSocketTimeoutMillis());
+        } finally {
+            pool.close();
+        }
+    }
+
+    @Test
+    public void jedisPoolMaxWaitLeftUnsetKeepsTheLibraryDefault() throws Exception {
+        DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+        RedisProperties properties = new RedisProperties();
+        // no value is still honoured: the pool then waits for a connection as long as it takes
+        properties.getPool().setMaxWait(null);
+
+        Pool<Jedis> pool = config.jedisPool(properties);
+        try {
+            assertEquals(-1L, pool.getMaxWaitMillis());
+        } finally {
+            pool.close();
+        }
+    }
+
+    @Test
+    public void boundPropertiesFollowTheDocumentedDefaults() {
+        // the keys as a deployment writes them: what "not configured" means is decided by the binder
+        RedisProperties defaults = bind(Collections.emptyMap());
+        assertEquals(1000L, defaults.getTimeout().toMillis());
+        assertEquals(1000L, defaults.getConnectTimeout().toMillis());
+        assertEquals(2000L, defaults.getPool().getMaxWait().toMillis());
+
+        RedisProperties raisedTimeout = bind(Collections.singletonMap("datapoly.cache.redis.timeout", "5s"));
+        assertEquals(5000L, raisedTimeout.getTimeout().toMillis());
+        assertEquals("connect-timeout not configured follows timeout", 5000L, raisedTimeout.getConnectTimeout().toMillis());
+
+        Map<String, Object> both = new HashMap<>();
+        both.put("datapoly.cache.redis.timeout", "5s");
+        both.put("datapoly.cache.redis.connect-timeout", "2s");
+        assertEquals(5000L, bind(both).getTimeout().toMillis());
+        assertEquals("connect-timeout configured wins", 2000L, bind(both).getConnectTimeout().toMillis());
+    }
+
+    private static RedisProperties bind(Map<String, Object> properties) {
+        ConfigurationPropertySource source = new MapConfigurationPropertySource(properties);
+        // bound onto an instance, the way @ConfigurationProperties binds its bean: a key that is not
+        // configured simply leaves the field alone. The result itself is empty when no key is configured
+        // at all, so the instance is what is read
+        RedisProperties bound = new RedisProperties();
+        new Binder(Collections.singletonList(source), null, ApplicationConversionService.getSharedInstance())
+                .bind("datapoly.cache.redis", Bindable.ofInstance(bound));
+        return bound;
     }
 
     @Test
@@ -179,6 +267,32 @@ public class RedisCacheConfigTest {
                 assertEquals(3000, clientConfig.getSocketTimeoutMillis());
                 assertTrue(clientConfig.isSsl());
                 assertEquals("secret", clientConfig.getPassword());
+            } finally {
+                pool.close();
+            }
+        } finally {
+            sentinel.close();
+        }
+    }
+
+    @Test
+    public void jedisSentinelPoolConnectTimeoutFollowsTimeoutWhenNotConfigured() throws Exception {
+        FakeSentinel sentinel = FakeSentinel.start();
+        try {
+            DataPolyCacheConfiguration.RedisCacheConfig config = new DataPolyCacheConfiguration.RedisCacheConfig();
+            RedisProperties properties = new RedisProperties();
+            properties.getSentinel().setMaster("mymaster");
+            properties.getSentinel().setNodes(Collections.singletonList(
+                    "127.0.0.1:" + sentinel.port()));
+            properties.setTimeout(java.time.Duration.ofSeconds(5));
+
+            Pool<Jedis> pool = config.jedisPool(properties);
+            try {
+                assertTrue(pool instanceof JedisSentinelPool);
+                // the data connections, as in the standalone branch
+                JedisClientConfig clientConfig = clientConfig(pool);
+                assertEquals(5000, clientConfig.getConnectionTimeoutMillis());
+                assertEquals(5000, clientConfig.getSocketTimeoutMillis());
             } finally {
                 pool.close();
             }
