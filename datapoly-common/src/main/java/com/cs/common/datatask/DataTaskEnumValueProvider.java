@@ -15,7 +15,9 @@ package com.cs.common.datatask;
  * <p>Providers are discovered like {@link DataTaskSink}s: Spring beans first, then
  * {@code META-INF/services/com.cs.common.datatask.DataTaskEnumValueProvider}. A non-default
  * provider that {@link #supports} a request is preferred over the built-in one, so an
- * extension jar can take over for its own datasource type without touching host code.</p>
+ * extension jar can take over for its own datasource type without touching host code.
+ * Exactly one may: two providers supporting the same request is refused rather than settled
+ * by registration order, so an implementation must claim only what is its own.</p>
  */
 public interface DataTaskEnumValueProvider {
 

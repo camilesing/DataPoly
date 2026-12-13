@@ -14,9 +14,11 @@ import java.util.*;
 /**
  * Resolution point for enum-value providers, mirroring {@link DataTaskSinkRegistry}:
  * Spring beans take precedence over {@code META-INF/services} entries, and an extension jar
- * can contribute a provider without touching the host. A non-default provider that
- * {@link DataTaskEnumValueProvider#supports supports} the request wins; the built-in
- * {@code sql} provider is the fallback.
+ * can contribute a provider without touching the host. The one non-default provider that
+ * {@link DataTaskEnumValueProvider#supports supports} the request wins and the built-in
+ * {@code sql} provider is the fallback; two of them supporting the same request is refused
+ * instead of being settled by registration order, the same way
+ * {@code ClientAuthenticators#select} refuses an ambiguous credential.
  */
 @Slf4j
 @Component
@@ -59,16 +61,38 @@ public class DataTaskEnumValueProviderRegistry {
     }
 
     /**
-     * Provider for one request: a supporting non-default provider first, the built-in SQL
-     * provider last. The built-in one is mandatory — without it an unclaimed request would
-     * have no implementation at all.
+     * Provider for one request: the single non-default provider that supports it, the built-in SQL
+     * provider when none does. More than one supporter is an error — fail-closed, naming them — since
+     * picking the first would make registration order decide which extension serves the request,
+     * silently. The built-in one is mandatory — without it an unclaimed request would have no
+     * implementation at all.
      */
     public DataTaskEnumValueProvider resolve(DataTaskEnumFetchRequest request) {
+        DataTaskEnumValueProvider matched = null;
+        List<String> supporters = null;
         for (DataTaskEnumValueProvider provider : providers.values()) {
-            if (!DataTaskEnumValueProvider.DEFAULT_TYPE.equals(provider.type())
-                    && provider.supports(request)) {
-                return provider;
+            if (DataTaskEnumValueProvider.DEFAULT_TYPE.equals(provider.type()) || !supports(provider, request)) {
+                continue;
             }
+            if (null == matched) {
+                matched = provider;
+                continue;
+            }
+            if (null == supporters) {
+                supporters = new ArrayList<>(2);
+                supporters.add(matched.getClass().getName());
+            }
+            supporters.add(provider.getClass().getName());
+        }
+        if (null != supporters) {
+            log.warn("Ambiguous enum value providers for datasource [{}] param [{}]: {}",
+                    request.getDatasourceId(), request.getParamName(), supporters);
+            throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+                    "datatask.enum.provider.ambiguous", String.join(", ", supporters),
+                    request.getDatasourceId(), request.getParamName());
+        }
+        if (null != matched) {
+            return matched;
         }
         DataTaskEnumValueProvider sql = providers.get(DataTaskEnumValueProvider.DEFAULT_TYPE);
         if (null == sql) {
@@ -76,6 +100,21 @@ public class DataTaskEnumValueProviderRegistry {
                     "datatask.enum.provider.missing", DataTaskEnumValueProvider.DEFAULT_TYPE);
         }
         return sql;
+    }
+
+    /**
+     * A provider that cannot even answer is no supporter: skipped with a warning, like a client
+     * authenticator failing in its own {@code supports()}.
+     */
+    private static boolean supports(DataTaskEnumValueProvider provider, DataTaskEnumFetchRequest request) {
+        try {
+            return provider.supports(request);
+        } catch (Throwable t) {
+            log.warn("Enum value provider [{}] failed in supports() for datasource [{}] param [{}]: {}",
+                    provider.getClass().getName(), request.getDatasourceId(), request.getParamName(),
+                    t.getMessage());
+            return false;
+        }
     }
 
     public Optional<DataTaskEnumValueProvider> get(String type) {

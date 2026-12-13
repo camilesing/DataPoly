@@ -106,8 +106,7 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
         try {
             File driverFile = driverLoadService.getVersionDriverFile(
                     datasource.getType(), datasource.getVersion());
-            HikariDataSource pool = DataSourceUtils.getHikariDataSource(
-                    datasource, driverFile.getAbsolutePath());
+            HikariDataSource pool = openPool(datasource, driverFile.getAbsolutePath());
             List<String> values = query(pool, sql, maxValues, timeoutSeconds);
             return DataTaskEnumFetchResult.builder().values(values).executedSql(sql).build();
         } catch (CommonException e) {
@@ -122,6 +121,19 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
         }
     }
 
+    /**
+     * Datasource acquisition seam — the pooled infrastructure shared with API execution, which also
+     * owns the pool's lifetime; overridable in tests to hand back a recording pool.
+     */
+    protected HikariDataSource openPool(DataSourceEntity datasource, String driverPath) {
+        return DataSourceUtils.getHikariDataSource(datasource, driverPath);
+    }
+
+    /**
+     * Borrows one connection, caps the statement by timeout and by rows, and returns the distinct
+     * non-null values of the first column in source order. Every JDBC resource is closed here, also
+     * on failure: this runs for every scheduled refresh of every enum parameter.
+     */
     private List<String> query(HikariDataSource pool, String sql,
                                int maxValues, int timeoutSeconds) throws SQLException {
         try (Connection connection = pool.getConnection()) {

@@ -1,0 +1,94 @@
+// Use of this source code is governed by a BSD-style license
+package com.cs.core.datatask;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.TreeSet;
+
+/**
+ * Every message the data task code raises exists in all three bundles with the same placeholders.
+ * A key missing from one of them surfaces only at runtime, in that language, as the raw key.
+ */
+public class DataTaskMessageBundlesTest {
+
+    private static final String[] BUNDLES = {"messages", "messages_en_US", "messages_zh_CN"};
+
+    /** Message key → the placeholders its arguments fill, in order. */
+    private static final Map<String, List<String>> KEYS = new LinkedHashMap<>();
+
+    static {
+        KEYS.put("datatask.preview.query.only", Arrays.asList("{0}"));
+        KEYS.put("datatask.preview.single.statement", Arrays.asList("{0}"));
+        KEYS.put("datatask.preview.unbalanced", Arrays.asList("{0}"));
+        KEYS.put("datatask.enum.provider.ambiguous", Arrays.asList("{0}", "{1}", "{2}"));
+        KEYS.put("datatask.param.object.array.unsupported", Arrays.asList("{0}"));
+    }
+
+    @Test
+    public void everyKeyResolvesInAllThreeBundlesWithTheSamePlaceholders() throws IOException {
+        for (String key : KEYS.keySet()) {
+            String english = null;
+            for (String bundle : BUNDLES) {
+                String message = load(bundle).getProperty(key);
+                Assert.assertNotNull(bundle + " lacks " + key, message);
+                Assert.assertTrue(bundle + " has an empty text for " + key, !message.trim().isEmpty());
+                // the order is the language's to choose; which arguments a text fills is not
+                Assert.assertEquals(bundle + " / " + key + " placeholders", KEYS.get(key).toString(),
+                        new TreeSet<>(placeholders(message)).toString());
+                if (!bundle.endsWith("zh_CN")) {
+                    if (null == english) {
+                        english = message;
+                    } else {
+                        Assert.assertEquals("the default bundle and en_US spell " + key + " alike", english, message);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void theChineseBundleCarriesATranslationNotTheEnglishText() throws IOException {
+        Properties english = load("messages_en_US");
+        Properties chinese = load("messages_zh_CN");
+        for (String key : KEYS.keySet()) {
+            String translated = chinese.getProperty(key);
+            Assert.assertNotEquals("zh_CN merely repeats English for " + key, english.getProperty(key), translated);
+            Assert.assertTrue("zh_CN of " + key + " must contain Chinese characters",
+                    translated.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN));
+        }
+    }
+
+    /** Placeholders that appear, each once. */
+    private static List<String> placeholders(String message) {
+        List<String> found = new ArrayList<>();
+        for (int i = 0; i < message.length(); i++) {
+            if ('{' == message.charAt(i) && i + 2 < message.length() && '}' == message.charAt(i + 2)) {
+                String placeholder = message.substring(i, i + 3);
+                if (!found.contains(placeholder)) {
+                    found.add(placeholder);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static Properties load(String bundle) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = DataTaskMessageBundlesTest.class.getResourceAsStream("/i18n/" + bundle + ".properties")) {
+            Assert.assertNotNull("bundle on the classpath: " + bundle, in);
+            properties.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+        }
+        return properties;
+    }
+}

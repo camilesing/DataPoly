@@ -99,7 +99,9 @@ USER 可以借定时刷新让 manager 代为执行业务库查询，再从 `deta
 取值来源是可替换的 SPI：`com.cs.common.datatask.DataTaskEnumValueProvider`（Spring Bean 或
 `META-INF/services` 注册，照 `DataTaskSink` 的口径）。内置实现 `JdbcDataTaskEnumValueProvider` 的
 `type()` 是 `sql`，只负责“执行 SQL 取数”；后续远程元数据实现只要能 `supports(request)` 就会被优先选中，
-存储、节流、定时调度与前端都不用改。
+存储、节流、定时调度与前端都不用改。**同一个请求最多只能有一个非默认实现认领**：两个及以上同时 `supports`
+会直接报错（fail-closed，与客户端认证实现的选法一致），不会按注册顺序悄悄取第一个；没有任何实现认领时才
+回落内置 SQL provider。
 
 ## 4、端到端上手（curl）
 

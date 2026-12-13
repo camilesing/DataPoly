@@ -127,7 +127,10 @@ a WARN and keeps its old values.
 Acquisition is a replaceable SPI: `com.cs.common.datatask.DataTaskEnumValueProvider` (Spring Bean or
 `META-INF/services`, same discovery as `DataTaskSink`). The built-in `JdbcDataTaskEnumValueProvider` has
 `type() == "sql"` and only executes SQL; a future remote-metadata provider that `supports(request)` is preferred,
-with storage, throttling, scheduling and the UI unchanged.
+with storage, throttling, scheduling and the UI unchanged. **At most one non-default provider may claim a request**:
+two or more whose `supports` answers yes are an error (fail-closed, the same rule the client-auth registry
+applies), never settled silently by registration order; only when nothing claims it does the built-in SQL
+provider serve the request.
 
 ## 4. End-to-end walkthrough (curl)
 
