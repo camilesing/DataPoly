@@ -107,6 +107,14 @@ public final class DataTaskParamBinder {
      */
     private static Object bindObjectChildren(ItemParam decl, Map<String, Object> body, boolean isArray) {
         String root = decl.getName();
+        if (isArray) {
+            // an OBJECT binds from its children and an array from its elements: there is no shape that
+            // is both. Refused whatever was submitted — an omitted one used to bind [] here, which
+            // only moved the contradiction to the first run that supplied a value. The save path
+            // (DataTaskService) rejects the declaration before it can be stored
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "datatask.param.object.array.unsupported", root);
+        }
         Map<String, Object> container = body.get(root) instanceof Map
                 ? new LinkedHashMap<>((Map<String, Object>) body.get(root))
                 : new LinkedHashMap<>();
@@ -118,14 +126,9 @@ public final class DataTaskParamBinder {
         }
         if (container.isEmpty()) {
             return requireOrNothing(decl, null, root,
-                    isArray ? () -> Collections.emptyList()
-                            : () -> null /* omitted entirely; optional defaults remain undeclared */);
+                    () -> null /* omitted entirely; optional defaults remain undeclared */);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        if (isArray) {
-            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
-                    "datatask.param.object.array.unsupported", root);
-        }
         List<BaseParam> children = decl.getChildren();
         if (null == children || children.isEmpty()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,

@@ -1005,6 +1005,61 @@ public class DataTaskServiceTest {
         });
     }
 
+    /**
+     * An OBJECT parameter declared as an array was accepted on save and only contradicted itself at the
+     * first run ([] when omitted, "unsupported" when a value arrived). It is refused on save now; the
+     * rule is deliberately the data task's own, not {@code ItemParam#checkValid}: for interface
+     * parameters the same declaration is legitimate and bound as a list of objects.
+     */
+    @Test
+    public void savingAnObjectArrayParameterIsRejected() {
+        final ItemParam objectArray = new ItemParam();
+        objectArray.setName("objs");
+        objectArray.setType(com.cs.common.enums.ParamTypeEnum.OBJECT);
+        objectArray.setIsArray(true);
+        com.cs.common.dto.BaseParam child = new com.cs.common.dto.BaseParam();
+        child.setName("id");
+        child.setType(com.cs.common.enums.ParamTypeEnum.LONG);
+        objectArray.setChildren(new ArrayList<>(Collections.singletonList(child)));
+
+        DataTaskSaveRequest request = validRequest();
+        request.setName("object-array");
+        request.setParams(new ArrayList<>(Collections.singletonList(objectArray)));
+        com.cs.manager.EnglishMessages.run(() -> {
+            try {
+                service.create(request);
+                Assert.fail("expected CommonException");
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                Assert.assertEquals("array declaration not supported for object parameter: objs", e.getMessage());
+            }
+        });
+        Assert.assertTrue("a refused definition stores nothing", defDao.store.isEmpty());
+
+        // an existing definition cannot be edited into one either
+        seedDef(35L, "task-object-array", true);
+        request.setId(35L);
+        expectInvalid(new Runnable() {
+            @Override
+            public void run() {
+                service.update(request);
+            }
+        });
+
+        // the neighbours of the rule are untouched: a plain OBJECT and a scalar array both save
+        ItemParam plainObject = new ItemParam();
+        plainObject.setName("obj");
+        plainObject.setType(com.cs.common.enums.ParamTypeEnum.OBJECT);
+        plainObject.setChildren(new ArrayList<>(Collections.singletonList(child)));
+        ItemParam scalarArray = new ItemParam();
+        scalarArray.setName("ids");
+        scalarArray.setType(com.cs.common.enums.ParamTypeEnum.STRING);
+        scalarArray.setIsArray(true);
+        request.setParams(new ArrayList<>(Arrays.asList(plainObject, scalarArray)));
+        service.update(request);
+        Assert.assertEquals(2, defDao.store.get(35L).getParams().size());
+    }
+
     @Test
     public void createNormalizesColumnOrderAndAlias() {
         DataTaskSaveRequest request = validRequest();

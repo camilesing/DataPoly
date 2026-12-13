@@ -595,16 +595,32 @@ public class DataTaskParamBinderTest {
     }
 
     @Test
-    public void optionalObjectArrayWithNothingSubmittedBindsAnEmptyList() {
-        ItemParam decl = simple("objs", ParamTypeEnum.OBJECT, false, false, null);
-        decl.setIsArray(true); // declared array-of-OBJECT with no submitted container
+    public void objectArrayIsRefusedWhateverWasSubmitted() {
+        // an OBJECT binds from its children and an array from its elements: there is no shape that is
+        // both. The declaration itself is the problem, so it is refused before anything is read from
+        // the request — an omitted optional one used to bind [] here and a required one to be reported
+        // missing, which only moved the contradiction to the first run that supplied a value
+        final String message = "array declaration not supported for object parameter: objs";
+        for (boolean required : new boolean[]{false, true}) {
+            final ItemParam decl = simple("objs", ParamTypeEnum.OBJECT, false, required, null);
+            decl.setIsArray(true);
+            final List<ItemParam> declarations = Collections.singletonList(decl);
 
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(decl), Collections.emptyMap());
-        // the unsupported-combination guard only fires for non-empty containers;
-        // an optional empty one binds an empty list instead of being omitted
-        Assert.assertEquals(Collections.singletonList(Collections.emptyList()),
-                new ArrayList<>(bound.values()));
+            assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, message,
+                    () -> DataTaskParamBinder.bind(declarations, Collections.emptyMap()));
+
+            final Map<String, Object> nested = new HashMap<>();
+            Map<String, Object> inner = new HashMap<>();
+            inner.put("sub", "9");
+            nested.put("objs", Collections.singletonList(inner)); // a real list of objects
+            assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, message,
+                    () -> DataTaskParamBinder.bind(declarations, nested));
+
+            final Map<String, Object> dotted = new HashMap<>();
+            dotted.put("objs.sub", "9");
+            assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, message,
+                    () -> DataTaskParamBinder.bind(declarations, dotted));
+        }
     }
 
     @Test

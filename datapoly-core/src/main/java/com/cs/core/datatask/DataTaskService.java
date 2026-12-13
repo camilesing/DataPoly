@@ -267,6 +267,7 @@ public class DataTaskService {
             for (ItemParam itemParam : request.getParams()) {
                 // tasks are body-style parameters; POST keeps OBJECT-typed children legal
                 itemParam.checkValid(com.cs.common.enums.HttpMethodEnum.POST);
+                rejectObjectArray(itemParam);
             }
         }
         // enum configuration is part of the definition: reject malformed JSON/cron now, and let
@@ -278,6 +279,20 @@ public class DataTaskService {
                     .filter(StringUtils::isNotBlank)
                     .distinct()
                     .collect(Collectors.toList()));
+        }
+    }
+
+    /**
+     * An OBJECT parameter is bound from its children and an array from its elements: there is no shape
+     * that is both, so the binder could never honor such a declaration. Refused on save, where the
+     * author still sees it — it used to be accepted here and only contradict itself at the first run.
+     * Deliberately not a rule of {@code ItemParam#checkValid}: interface parameters of that very
+     * shape are legitimate there, the API request path binds them as a list of objects.
+     */
+    private static void rejectObjectArray(ItemParam param) {
+        if (null != param.getType() && param.getType().isObject() && Boolean.TRUE.equals(param.getIsArray())) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "datatask.param.object.array.unsupported", param.getName());
         }
     }
 
