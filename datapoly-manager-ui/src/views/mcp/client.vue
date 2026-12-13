@@ -31,10 +31,24 @@
         <el-table-column prop="name"
                          :label="$t('mcp.name')"
                          show-overflow-tooltip
-                         min-width="20%"></el-table-column>
+                         min-width="18%"></el-table-column>
+        <!-- A manage token is admin-equivalent (it reaches the admin MCP server): it has to be
+             recognisable in the list at a glance -->
+        <el-table-column :label="$t('mcp.tokenType')"
+                         min-width="10%">
+          <template slot-scope="scope">
+            <el-tag v-if="scope.row.manage"
+                    type="danger"
+                    effect="dark"
+                    size="mini">{{ $t('mcp.manageToken') }}</el-tag>
+            <el-tag v-else
+                    type="info"
+                    size="mini">{{ $t('mcp.dataToken') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="createTime"
                          :label="$t('mcp.createTime')"
-                         min-width="20%"></el-table-column>
+                         min-width="18%"></el-table-column>
         <el-table-column prop="updateTime"
                          :label="$t('mcp.updateTime')"
                          show-overflow-tooltip
@@ -76,6 +90,13 @@
       <el-dialog :title="$t('mcp.view')"
                  :visible.sync="ShowTokenDialog"
                  @close="clearToken">
+        <!-- The addresses below are the admin ones for a manage token, the data ones otherwise -->
+        <el-alert v-if="tokenIsManage"
+                  :title="$t('mcp.manageTokenAddressTip')"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom:10px;"></el-alert>
         <el-form size="mini">
           <el-form-item :label="$t('mcp.mcpToken')"
                         label-width="100px"
@@ -142,6 +163,22 @@
             <el-input v-model="createform.name"
                       auto-complete="off"></el-input>
           </el-form-item>
+          <!-- Granting a manage token is an ADMIN-only act on the backend (a USER flipping the
+               switch would only get a 403), so only an ADMIN is offered it -->
+          <el-form-item v-if="$isAdmin()"
+                        :label="$t('mcp.manageToken')"
+                        label-width="120px">
+            <el-switch v-model="createform.manage"
+                       :active-value="true"
+                       :inactive-value="false"></el-switch>
+          </el-form-item>
+          <el-form-item v-if="$isAdmin()"
+                        label-width="120px">
+            <el-alert :title="$t('mcp.manageTokenTip')"
+                      type="warning"
+                      :closable="false"
+                      show-icon></el-alert>
+          </el-form-item>
         </el-form>
         <div slot="footer"
              class="dialog-footer">
@@ -167,6 +204,22 @@
                         style="width:85%">
             <el-input v-model="updateform.name"
                       auto-complete="off"></el-input>
+          </el-form-item>
+          <!-- Sent only once it was changed: a request that names no manage flag leaves the
+               token's type as it is (the same for a USER, who is not offered the switch) -->
+          <el-form-item v-if="$isAdmin()"
+                        :label="$t('mcp.manageToken')"
+                        label-width="120px">
+            <el-switch v-model="updateform.manage"
+                       :active-value="true"
+                       :inactive-value="false"></el-switch>
+          </el-form-item>
+          <el-form-item v-if="$isAdmin()"
+                        label-width="120px">
+            <el-alert :title="$t('mcp.manageTokenTip')"
+                      type="warning"
+                      :closable="false"
+                      show-icon></el-alert>
           </el-form-item>
         </el-form>
         <div slot="footer"
@@ -205,13 +258,19 @@ export default {
       clientTokenValue: '',
       serverSseUrlAddress: '',
       serverStreamUrlAddress: '',
+      // whether the token in the box is a manage token (it is shown the admin endpoints)
+      tokenIsManage: false,
       createform: {
         name: "",
+        manage: false,
       },
       updateform: {
         id: 0,
         name: "",
+        manage: false,
       },
+      // the value the edit box's manage switch showed when it opened (see handleSave)
+      updateManageInitial: false,
       rules: {
         name: [
           {
@@ -256,7 +315,7 @@ export default {
         }
       });
     },
-    loadManagerAddress: function (token) {
+    loadManagerAddress: function (token, manage) {
       // belongs to the token read that raised it: once the box is closed, or another token is
       // being looked at, the addresses that arrive later (they carry the token) stay out
       const requestId = this.tokenRequestId;
@@ -271,8 +330,12 @@ export default {
           this.serverSseUrlAddress = '';
           this.serverStreamUrlAddress = '';
           if (0 === res.data.code) {
-            this.serverSseUrlAddress = res.data.data.sseAddrPrefix + token;
-            this.serverStreamUrlAddress = res.data.data.streamAddrPrefix + token;
+            // A manage token reaches the admin MCP server, so it gets the admin endpoints; a data
+            // token the data ones
+            const endpoints = res.data.data || {};
+            const admin = manage === true && !!endpoints.adminSseAddrPrefix && !!endpoints.adminStreamAddrPrefix;
+            this.serverSseUrlAddress = (admin ? endpoints.adminSseAddrPrefix : endpoints.sseAddrPrefix || '') + token;
+            this.serverStreamUrlAddress = (admin ? endpoints.adminStreamAddrPrefix : endpoints.streamAddrPrefix || '') + token;
           } else {
             if (res.data.message) {
               alert(this.$t('mcp.loadFailed') + res.data.message);
@@ -289,6 +352,7 @@ export default {
       this.clientTokenValue = '';
       this.serverSseUrlAddress = '';
       this.serverStreamUrlAddress = '';
+      this.tokenIsManage = false;
       // closing the box also retires the reads still on their way (the token, and the two
       // addresses that carry it): a late answer must neither write them back nor reopen the box
       this.tokenRequestId++;
@@ -316,25 +380,29 @@ export default {
     },
     addGroup: function () {
       this.createFormVisible = true;
-      this.createform = {};
+      this.createform = { manage: false };
     },
     handleCreate: function () {
       this.$refs['createform'].validate(valid => {
         if (valid) {
+          const params = { name: this.createform.name };
+          // Only an ADMIN is offered the manage switch, and the backend grants a manage token to
+          // an ADMIN only (403 otherwise): a USER's request carries no manage flag at all
+          if (this.$isAdmin()) {
+            params.manage = this.createform.manage === true;
+          }
           this.$http({
             method: "POST",
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded'
             },
             url: "/datapoly/manager/api/v1/mcp/client/create",
-            data: qs.stringify({
-              name: this.createform.name
-            })
+            data: qs.stringify(params)
           }).then(res => {
             if (0 === res.data.code) {
               this.createFormVisible = false;
               this.$message(this.$t('mcp.addSuccess'));
-              this.createform = {};
+              this.createform = { manage: false };
               this.loadData();
             } else {
               alert(this.$t('mcp.addFailedClient') + res.data.message);
@@ -356,7 +424,8 @@ export default {
           return;
         }
         if (0 === res.data.code) {
-          this.loadManagerAddress(res.data.data);
+          this.tokenIsManage = row.manage === true;
+          this.loadManagerAddress(res.data.data, this.tokenIsManage);
           this.clientTokenValue = res.data.data;
           this.ShowTokenDialog = true;
         } else {
@@ -385,20 +454,27 @@ export default {
     },
     handleUpdate: function (index, row) {
       this.updateform = JSON.parse(JSON.stringify(row));
+      this.updateManageInitial = this.updateform.manage === true;
       this.updateFormVisible = true;
     },
     handleSave: function () {
       this.$refs['updateform'].validate(valid => {
         if (valid) {
+          const params = { name: this.updateform.name };
+          // The manage flag is sent only when the switch (offered to an ADMIN only) actually
+          // changed it: a request that names none leaves the token's type as it is — which is
+          // also what a USER's edit does, who never sees the switch
+          const manage = this.updateform.manage === true;
+          if (this.$isAdmin() && manage !== this.updateManageInitial) {
+            params.manage = manage;
+          }
           this.$http({
             method: "POST",
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded'
             },
             url: "/datapoly/manager/api/v1/mcp/client/update/" + this.updateform.id,
-            data: qs.stringify({
-              name: this.updateform.name,
-            })
+            data: qs.stringify(params)
           }).then(res => {
             if (0 === res.data.code) {
               this.updateFormVisible = false;
