@@ -1672,7 +1672,19 @@ export default {
       if (this.submitting) {
         return;
       }
-      this.validateAndSubmit(true);
+      // One click saves the draft, publishes a version and puts it online, so it asks first —
+      // the same question the list page's quick online asks
+      this.$confirm(
+        this.$t('common2.quickOnlineConfirm'),
+        this.$t('common.warning'),
+        {
+          confirmButtonText: this.$t('common.confirm'),
+          cancelButtonText: this.$t('common.cancel'),
+          type: "warning"
+        }
+      ).then(() => {
+        this.validateAndSubmit(true);
+      });
     },
     validateAndSubmit: function (quickOnline) {
       this.$refs.form.validate(valid => {

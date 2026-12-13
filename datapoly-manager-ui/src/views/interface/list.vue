@@ -869,21 +869,33 @@ export default {
       });
     },
     handleOffline: function (index, row) {
-      this.$http({
-        method: "PUT",
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        url: "/datapoly/manager/api/v1/assignment/retire/" + row.id,
-      }).then(res => {
-        if (0 === res.data.code) {
-          this.$message(this.$t('interface.offlineSuccess'));
-          this.loadData();
-        } else {
-          if (res.data.message) {
-            alert(this.$t('interface.offlineFailed') + res.data.message);
-          }
+      // Going offline cuts the callers off at once: like publish, quick online and delete, it asks
+      // first instead of acting on the click
+      this.$confirm(
+        this.$t('interface.offlineConfirm') + row.id + "?",
+        this.$t('common.warning'),
+        {
+          confirmButtonText: this.$t('common.confirm'),
+          cancelButtonText: this.$t('common.cancel'),
+          type: "warning"
         }
+      ).then(() => {
+        this.$http({
+          method: "PUT",
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          url: "/datapoly/manager/api/v1/assignment/retire/" + row.id,
+        }).then(res => {
+          if (0 === res.data.code) {
+            this.$message(this.$t('interface.offlineSuccess'));
+            this.loadData();
+          } else {
+            if (res.data.message) {
+              alert(this.$t('interface.offlineFailed') + res.data.message);
+            }
+          }
+        });
       });
     },
     handleSelectionChange (arr) {
