@@ -338,7 +338,7 @@ export default {
     createTime: '创建时间',
     interfaceDefinition: '接口定义',
     currentVersion: '当前版本：',
-    switchVersion: '切换',
+    switchVersion: '切换线上版本',
     commitId: 'CommitId：',
     interfaceNameLabel: '接口名称：',
     interfacePathLabel: '接口路径：',

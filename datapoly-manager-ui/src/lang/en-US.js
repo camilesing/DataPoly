@@ -338,7 +338,7 @@ export default {
     createTime: 'Create Time',
     interfaceDefinition: 'Interface Definition',
     currentVersion: 'Current Version:',
-    switchVersion: 'Switch',
+    switchVersion: 'Switch live version',
     commitId: 'CommitId:',
     interfaceNameLabel: 'Interface Name:',
     interfacePathLabel: 'Interface Path:',

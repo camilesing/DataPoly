@@ -706,9 +706,17 @@ export default {
         url: "/datapoly/manager/api/v1/assignment/deploy/" + this.interfaceDetail.id + "?commitId=" + this.selectCommitId,
       }).then(res => {
         if (0 === res.data.code) {
-          this.currentCommitId = this.selectCommitId
+          const deployedCommitId = this.selectCommitId;
+          this.currentCommitId = deployedCommitId
           this.selectCommitId = null;
           this.versionDialogVisible = false;
+          // ?commitId= is the one judge of the version on screen: put the version that was just
+          // deployed on the route (id stays), or a refresh shows the version from before the switch
+          this.$router.replace({
+            path: this.$route.path,
+            query: Object.assign({}, this.$route.query, { commitId: deployedCommitId })
+          }).catch(() => {
+          });
           this.reloadIntefaceDetail();
           this.$message(this.$t('service.switchSuccess'));
         } else {
