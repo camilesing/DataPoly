@@ -65,6 +65,8 @@ compose 会启动 4 个容器（专用 bridge 网络 `datapoly-net`，仅 gatewa
 | `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` | 123456 | 元数据库口令（演示默认，必须覆盖） |
 | `DATAPOLY_ADMIN_PASSWORD` | 空 | 覆盖种子 admin 口令 |
 | `DATAPOLY_GATEWAY_TOKEN` | UNSET | gateway→executor 共享密钥，设置后 executor 侧同值配置 |
+| `DATAPOLY_TRUSTED_PROXY_CIDRS` | 172.28.0.0/24 | 登录失败锁定采信 `X-DATAPOLY-Client-IP` 头的来源网段（逗号分隔 CIDR）：对端地址落在网段内（网关/反向代理）才用头里的客户端 IP 做锁定键，否则用对端地址。缺省即 compose 的 `datapoly-net` 网段；改过子网（如 macOS 覆盖文件已改为 `172.32.0.0/24`）或前面还有反向代理/负载均衡时必须同步覆盖 |
+| `DATAPOLY_CORS_ALLOWED_ORIGINS` | 空（关闭） | 浏览器跨源集成的来源白名单（逗号分隔的精确 origin），同时注入 manager 与 gateway。**缺省关闭 CORS**：未配置来源时跨源请求在 gateway 即被拒绝（403）；经网关 `8091` 访问内置管理端是同源、不受影响；第三方页面前端直连 DataPoly 接口必须配置 |
 
 ## 四、常用操作命令
 

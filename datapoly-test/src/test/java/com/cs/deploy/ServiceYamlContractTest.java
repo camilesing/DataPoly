@@ -212,6 +212,23 @@ public class ServiceYamlContractTest {
     }
 
     @Test
+    public void managerTrustsTheClientIpHeaderOnlyFromTheComposeSubnet() throws IOException {
+        String[][] files = {{COMPOSE, "172.28.0.0/24"}, {COMPOSE_MACOS, "172.32.0.0/24"}};
+        for (String[] file : files) {
+            Map<?, ?> document = yamlMap(file[0]);
+            Object setting = map(map(map(document.get("services")).get("manager")).get("environment"))
+                    .get("DATAPOLY_TRUSTED_PROXY_CIDRS");
+            Object subnet = map(list(map(map(map(document.get("networks")).get("datapoly-net")).get("ipam"))
+                    .get("config")).get(0)).get("subnet");
+
+            // the gateway reaches the manager inside that network, so its address is what the manager sees
+            assertEquals(file[0] + " trusted proxy networks", "${DATAPOLY_TRUSTED_PROXY_CIDRS:-" + file[1] + "}",
+                    String.valueOf(setting));
+            assertEquals(file[0] + " subnet", file[1], String.valueOf(subnet));
+        }
+    }
+
+    @Test
     public void composeForwardsTheCorsWhitelistAndJavaOpts() throws IOException {
         Map<?, ?> services = map(yamlMap(COMPOSE).get("services"));
         for (String service : Arrays.asList("manager", "gateway")) {

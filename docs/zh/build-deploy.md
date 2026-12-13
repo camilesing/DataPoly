@@ -302,3 +302,18 @@ sh bin/datapolyctl.sh start manager
   对应服务的 `environment.JAVA_OPTS`。
 - `JAVA_OPTS` 是每个服务进程各自的环境变量：同一台机器上三个服务共用一份 shell 环境时会一起生效。
 
+## 5、登录锁定的客户端 IP（DATAPOLY_TRUSTED_PROXY_CIDRS）
+
+`/user/login` 的连续失败锁定按客户端 IP 计数。manager 看到的对端地址是直连它的那一方：经网关访问时是网关的地址，前面还有
+Nginx/负载均衡时是代理的地址——不区分的话，所有浏览器登录共用一个锁定键，一个来源输错口令就会把所有人锁住。
+
+环境变量 `DATAPOLY_TRUSTED_PROXY_CIDRS`（逗号分隔 CIDR）声明哪些对端是可信的网关/反向代理：仅当对端地址落在这些网段内，
+manager 才采信它写入的 `X-DATAPOLY-Client-IP` 头，并用这个客户端 IP 做锁定键；其余来源一律用对端地址。
+
+| 部署形态 | 建议值 |
+|---|---|
+| compose | 缺省已取 compose 网段 `172.28.0.0/24`（网关容器在该网段内访问 manager），无需配置；改过子网（如 macOS 覆盖文件的 `172.32.0.0/24`）或前面还有反向代理时经 `install/.env` 覆盖 |
+| 物理机，manager 与 gateway 同机 | `127.0.0.1/32`（以及各自的真实网段，多机部署时填 gateway 所在网段） |
+| manager 前面有 Nginx / SLB | 填代理的地址或网段，并确认代理会把真实客户端 IP 写入 `X-DATAPOLY-Client-IP` |
+
+留空（缺省）即不采信该头、恒用对端地址。只应把真正的网关/反向代理所在网段填进来——网段内的任何来源都能借这个头伪造锁定键。

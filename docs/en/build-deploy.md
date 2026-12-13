@@ -332,3 +332,22 @@ sh bin/datapolyctl.sh start manager
 - `JAVA_OPTS` is an environment variable of each service process: on one host where the three services share one shell
   environment, it applies to all of them.
 
+## 5. Client IP of the login lockout (DATAPOLY_TRUSTED_PROXY_CIDRS)
+
+The consecutive-failure lockout of `/user/login` counts per client IP. The peer address the manager sees is whoever connects to
+it directly: the gateway when the request came through it, or the proxy when an Nginx / load balancer sits in front. Without
+distinguishing them, every browser login shares one lockout key, so one source typing wrong passwords locks everybody out.
+
+The environment variable `DATAPOLY_TRUSTED_PROXY_CIDRS` (comma-separated CIDRs) declares which peers are trusted
+gateways / reverse proxies: only when the peer address falls inside these networks does the manager trust the
+`X-DATAPOLY-Client-IP` header it wrote and use that client IP as the lockout key; every other source is keyed by its peer
+address.
+
+| Deployment | Recommended value |
+|---|---|
+| compose | Already defaults to the compose subnet `172.28.0.0/24` (the gateway container reaches the manager inside it); override it through `install/.env` only when the subnet was changed (the macOS override file uses `172.32.0.0/24`) or another reverse proxy sits in front |
+| bare metal, manager and gateway on one host | `127.0.0.1/32` (plus the real subnets — with several hosts, the network of the gateway) |
+| Nginx / SLB in front of the manager | the proxy address or subnet, after making sure the proxy writes the real client IP into `X-DATAPOLY-Client-IP` |
+
+Empty (the default) means the header is never trusted and the peer address is always used. List only the networks of real
+gateways / reverse proxies: any source inside a listed network can forge a lockout key through this header.
