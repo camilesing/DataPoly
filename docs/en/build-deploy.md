@@ -87,6 +87,11 @@ sh build-docker/build_and_push_image.sh
 The assembly step runs when `datapoly-extension/` already exists: the
 extension jars then ship with the release into `lib/common`, on the runtime classpath of manager / executor /
 gateway; otherwise the step is skipped and pure OSS builds are unaffected.
+
+The multi-stage root `Dockerfile` (`docker build -t datapoly:latest .`) works the same way: when `datapoly-extension/` is
+in the build context, the image runs the same `build-extension.sh` on JDK 25 inside the build stage (no host JDK needed), so
+the extension jars come from the same build as the extension UI pages built in the image instead of possibly stale jars from
+the host's `lib-extra/`; without the directory in the context it is a pure OSS build.
 How an extension plugs into the login page and login sessions is covered in [login-extension.md](login-extension.md).
 
 > Debug builds are for local debugging only and must never be published; rebuild without the argument to restore

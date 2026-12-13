@@ -5,6 +5,12 @@
 **/.env
 /dev-local/
 /logs/
+# 密钥材料在任何目录下都不进构建上下文(含宿主扩展 datapoly-extension/ 这个独立仓库里的)
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
+**/*.keystore
 
 # ---- SCM / 工具 / 系统噪音 ----
 **/.git
@@ -19,6 +25,12 @@
 **/target
 /datapoly-manager/src/main/resources/static
 /datapoly-manager/src/main/resources/index.html
+
+# ---- 宿主扩展 datapoly-extension/ 必须留在上下文里 ----
+# Dockerfile 的 extension 阶段在镜像内跑 build-extension.sh(后端 jar → lib-extra/),ui 阶段的 webpack @extension
+# 别名读它的 front/src。目录不入库(.gitignore 排除,独立 git 仓库,由使用者自行克隆),这里不排除它;
+# 它自带的噪音已由上面的规则覆盖:**/node_modules(front 联调依赖)、**/target(上次构建产物)、**/.git、
+# **/.idea、**/*.iml;机密只认上方的 **/.env 与密钥材料规则——扩展仓库自己的 .gitignore 不会被 docker 读取
 
 # ---- build-docker 脚本暂存产物(bin/ 容器启动器保留在上下文) ----
 /build-docker/datapoly/datapoly-release.tar.gz

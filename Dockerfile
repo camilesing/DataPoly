@@ -1,7 +1,7 @@
 # Use of this source code is governed by a BSD-style license
 
 # ============================================================================
-# 单 Dockerfile 全自动构建(多阶段):UI(node:24) → Maven 打包(temurin 25) → 运行时(temurin 25 JRE)
+# 单 Dockerfile 全自动构建(多阶段):UI(node:24) → 宿主扩展后端(可选,temurin 25) → Maven 打包(temurin 25) → 运行时(temurin 25 JRE)
 # 产物与 build.sh / docker-maven-build.sh / build_and_push_image.sh 一致,两条链路并行可用。
 #
 # 用法(在仓库根目录):
@@ -33,6 +33,23 @@ RUN npm config set registry https://registry.npmmirror.com \
  && npm ci --no-audit --no-fund --legacy-peer-deps \
  && npm run build
 
+# ---- Stage 1.5: 宿主扩展后端(可选;构建上下文里带 datapoly-extension/ 才有产物) ----
+# 与宿主机 build.sh 走同一份 build-extension.sh,只是搬进镜像、用 temurin 25 执行:此前镜像的后端只能带上
+# 宿主 lib-extra/ 里已有的 jar(可能是上次构建的过期产物),与已经在镜像内构建的 UI 扩展页(Stage 1)对不上。
+# 目录不在上下文时脚本自己跳过,纯开源构建零影响;脚本不做任何 git 拉取,扩展目录由使用者自行克隆到仓库根
+# (.gitignore 已排除、永不入库;.dockerignore 不排除它,但其 front/node_modules、backend target 仍被排除)。
+# 产物落在 /src/lib-extra/,由 Stage 2 取用。
+# 基镜像钉 digest（tag 可被上游覆盖，digest 不可变）；升级基镜像时须同步刷新
+FROM maven:3.9-eclipse-temurin-25@sha256:0e3f1c4394674505f73525188b8005f521ef3c786c651cb61432b2db3517087b AS extension
+WORKDIR /src
+COPY . /src
+# 脚本内部的 mvn 不带 -s:把同一份 settings 放到用户 settings 位置,它的本地仓库才落在下方缓存挂载点、central 才走镜像
+COPY docker-maven-settings.xml /root/.m2/settings.xml
+RUN --mount=type=cache,target=/opt/maven/localRepository \
+    if [ -d datapoly-extension ]; then sh build-extension.sh; \
+    else echo "[docker] datapoly-extension/ is not in the build context, extension assembly skipped"; fi \
+    && mkdir -p /src/lib-extra
+
 # ---- Stage 2: Maven 打包(与 docker-maven-build.sh 同为 temurin 25,支持 arm64) ----
 # 基镜像钉 digest（tag 可被上游覆盖，digest 不可变）；升级基镜像时须同步刷新
 FROM maven:3.9-eclipse-temurin-25@sha256:0e3f1c4394674505f73525188b8005f521ef3c786c651cb61432b2db3517087b AS build
@@ -40,6 +57,11 @@ FROM maven:3.9-eclipse-temurin-25@sha256:0e3f1c4394674505f73525188b8005f521ef3c7
 ARG MAVEN_ARGS=""
 WORKDIR /src
 COPY . /src
+# 宿主扩展 jar 以 extension 阶段的 lib-extra/ 为准(该阶段在镜像内跑过同一份 build-extension.sh,即"本次构建"的
+# 装配结果;未带 datapoly-extension/ 时它没被改动,与直接拷进来的宿主目录相同)。先整体移除上面随仓库拷进来的
+# 宿主副本再覆盖:否则宿主 lib-extra/ 里上次构建遗留、已被脚本清单清掉的过期 jar 会重新混进发行版
+RUN rm -rf /src/lib-extra
+COPY --from=extension /src/lib-extra /src/lib-extra
 # UI 产物注入 manager resources(.dockerignore 已排除本地旧产物,等效 build-ui.sh 的先清后拷)
 COPY --from=ui /opt/app/datapoly-manager-ui/dist/static /src/datapoly-manager/src/main/resources/static
 COPY --from=ui /opt/app/datapoly-manager-ui/dist/index.html /src/datapoly-manager/src/main/resources/index.html

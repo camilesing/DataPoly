@@ -79,6 +79,10 @@ sh build-docker/build_and_push_image.sh
 
 本地已有 `datapoly-extension/` 目录时，`build-extension.sh` 才会构建投放——扩展 jar 随发行版进入
 `lib/common`，打进 manager / executor / gateway 的运行时 classpath；两者皆无则跳过，纯开源构建不受影响。
+
+根目录的多阶段 `Dockerfile`（`docker build -t datapoly:latest .`）同理：构建上下文里带 `datapoly-extension/` 时，
+镜像内用 JDK 25 执行同一份 `build-extension.sh`（不需要宿主机 JDK），产出的扩展 jar 与镜像内构建的 UI 扩展页
+出自同一次构建，而不是沿用宿主机 `lib-extra/` 里可能过期的 jar；目录不在上下文时与纯开源构建一致。
 扩展如何接入登录页与登录会话，见 [login-extension.md](login-extension.md)。
 
 > 调试构建仅供本机联调，**勿随发行版发布**；不带参数重新构建即可恢复生产版 UI。
