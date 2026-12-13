@@ -1,5 +1,9 @@
 // Use of this source code is governed by a BSD-style license
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+// jsdom replaces the global URL with its own class, which node:fs refuses
+import { URL as NodeURL, fileURLToPath } from 'node:url'
 
 // 每个用例重新载入模块：去重状态是模块级单例，包装也一次性生效
 async function loadGate () {
@@ -195,4 +199,81 @@ describe('popupGate', () => {
     expect(vue.prototype.$confirm).toBe(confirm)
     expect(vue.prototype.$prompt).toBe(prompt)
   })
+})
+describe('alertUngated: the one prompt that must show every time', () => {
+  const LOGIN_FAILURE = '系统登录异常,用户名或密码错误'
+
+  // Regression: a second failed login within 3 seconds of closing the first box showed nothing.
+  // The gate did before the login page exactly what it is for everywhere else
+  it('shows the prompt the gate just swallowed: the same login failure, twice in a row', async () => {
+    const { installPopupGate, alertUngated } = await loadGate()
+    const vue = fakeVue()
+    const raw = vue.prototype.$alert
+    installPopupGate(vue)
+
+    // what the login page used to get through the gate
+    vue.prototype.$alert(LOGIN_FAILURE, '错误', { type: 'error' })
+    await Promise.resolve()
+    vue.prototype.$alert(LOGIN_FAILURE, '错误', { type: 'error' })
+    expect(raw).toHaveBeenCalledTimes(1)
+
+    // and what it gets instead
+    const box = alertUngated(LOGIN_FAILURE, '错误', { type: 'error' })
+    alertUngated(LOGIN_FAILURE, '错误', { type: 'error' })
+    expect(raw).toHaveBeenCalledTimes(3)
+    expect(raw).toHaveBeenLastCalledWith(LOGIN_FAILURE, '错误', { type: 'error' })
+    // $alert answers a promise; so does this, for a caller that waits for the box to close
+    expect(box).toBeInstanceOf(Promise)
+  })
+
+  it('is a function, not a switch: the gate stays shut for everything else', async () => {
+    const { installPopupGate, alertUngated } = await loadGate()
+    const vue = fakeVue()
+    const raw = vue.prototype.$alert
+    const native = installNativeAlert()
+    installPopupGate(vue)
+
+    alertUngated('出错了', '提示')
+    vue.prototype.$alert('出错了', '提示')
+    vue.prototype.$alert('出错了', '提示')
+    alertUngated('加载失败')
+    window.alert('加载失败')
+    window.alert('加载失败')
+
+    // both ungated calls went through (both use the message box), and so did the first of each
+    // gated pair — the second of each is still swallowed
+    expect(raw).toHaveBeenCalledTimes(3)
+    expect(native).toHaveBeenCalledTimes(1)
+  })
+
+  it('without a message box to call (the gate was never handed one; never in the app) it falls back to the native alert', async () => {
+    const { alertUngated } = await loadGate()
+    const native = installNativeAlert()
+
+    const result = alertUngated('出错了', '提示')
+
+    expect(native).toHaveBeenCalledWith('出错了')
+    expect(result).toBeUndefined()
+  })
+
+  it('the login page is the only place that takes this road', () => {
+    const root = fileURLToPath(new NodeURL('../src', import.meta.url))
+    const users = sourceFiles(root)
+      .filter(file => !file.endsWith('popupGate.js'))
+      .filter(file => /alertUngated\(/.test(readFileSync(file, 'utf8')))
+      .map(file => file.slice(root.length + 1))
+    expect(users).toEqual(['views/login/index.vue'])
+  })
+
+  function sourceFiles (dir, out = []) {
+    readdirSync(dir).forEach(name => {
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) {
+        sourceFiles(full, out)
+      } else if (/\.(vue|js)$/.test(name)) {
+        out.push(full)
+      }
+    })
+    return out
+  }
 })

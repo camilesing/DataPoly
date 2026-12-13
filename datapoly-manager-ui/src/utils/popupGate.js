@@ -31,6 +31,10 @@ const openKeys = new Set()
 const closedAt = new Map()
 let authMessages = []
 
+// The message box as it was before the gate wrapped it (see installPopupGate): what alertUngated
+// calls, so that it is never held back
+let ungatedMessageBoxAlert = null
+
 /**
  * Register the backend message of a login-state error (the response interceptor calls
  * this for the codes that also trigger the redirect to /login). Popups containing it
@@ -169,6 +173,7 @@ export function installPopupGate (Vue) {
   window.alert = wrapNativeAlert(window.alert)
   if (Vue && Vue.prototype) {
     if (typeof Vue.prototype.$alert === 'function') {
+      ungatedMessageBoxAlert = Vue.prototype.$alert
       Vue.prototype.$alert = wrapMessageBoxAlert(Vue.prototype.$alert)
     }
     if (typeof Vue.prototype.$message === 'function') {
@@ -185,4 +190,24 @@ export function installPopupGate (Vue) {
       Vue.prototype.$message = gated
     }
   }
+}
+
+/**
+ * A prompt that shows every single time, whatever the gate held back just before.
+ *
+ * For the one case the gate gets wrong: a login that failed twice in a row. The second failure
+ * answers within the 3s window of the first box with the very same text ("用户名或密码错误…"),
+ * and the gate — doing exactly what it is for everywhere else — showed nothing: the user clicked
+ * 登录 and nothing happened. It is the login page's failure prompt that takes this road.
+ *
+ * This is a function, not a switch: there is no flag a page could flip to leave the gate, and
+ * alert/$alert/$message stay wrapped for everything else. The arguments are those of $alert.
+ * Without a message box to call (the gate was never handed one; never in the app, where main.js
+ * installs it first thing) it falls back to the browser's own alert: never silence.
+ */
+export function alertUngated (message, title, options) {
+  if (typeof ungatedMessageBoxAlert === 'function') {
+    return ungatedMessageBoxAlert(message, title, options)
+  }
+  return window.alert(message)
 }

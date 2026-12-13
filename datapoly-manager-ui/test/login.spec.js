@@ -3,11 +3,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as authStorage from '../src/utils/authStorage.js'
 import * as permissions from '../src/utils/permissions.js'
 import * as authGuard from '../src/utils/authGuard.js'
+import * as popupGate from '../src/utils/popupGate.js'
 import { loadViewOptions, httpOf } from './helpers/sfcScript'
 
 const view = loadViewOptions('../../src/views/login/index.vue', {
   '@/utils/authStorage': authStorage,
   '@/utils/permissions': permissions,
+  '@/utils/popupGate': popupGate,
   '@/utils/authGuard': authGuard
 })
 
@@ -139,5 +141,39 @@ describe('login page: back to where the visitor was sent away from', () => {
     view.methods.handleLogin.call(page)
     await flush()
     expect(page.$router.replace).toHaveBeenCalledWith({ path: '/dashboard' })
+  })
+})
+
+describe('login page: a failed login is reported every time', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    permissions.__resetForTest()
+  })
+
+  // Regression: a second failed login within 3 seconds of closing the first box showed nothing —
+  // the popup gate collapsed two prompts of the same text back to back, and the click did nothing
+  it('the failure box does not go through the popup gate', async () => {
+    const vue = { prototype: { $alert: vi.fn(() => Promise.resolve()), $message: vi.fn() } }
+    // the box as Element provides it: the gate wraps the prototype, so the spy is kept by hand
+    const raw = vue.prototype.$alert
+    popupGate.installPopupGate(vue)
+    const page = loginPage(new Error('down'))
+    page.$http = httpOf(() => Promise.resolve({ data: { code: 500, message: 'bad password' } }))
+    page.showMessageBox = view.methods.showMessageBox
+
+    view.methods.handleLogin.call(page)
+    await flush()
+    view.methods.handleLogin.call(page)
+    await flush()
+
+    const BOX = { type: 'error', confirmButtonText: 'common.confirm' }
+    expect(raw).toHaveBeenCalledTimes(2)
+    expect(raw).toHaveBeenLastCalledWith('login.loginError' + 'bad password', 'common.error', BOX)
+
+    // and the gate is still in place for everything else: the same text twice shows once
+    vue.prototype.$alert('出错了', '提示')
+    await Promise.resolve()
+    vue.prototype.$alert('出错了', '提示')
+    expect(raw).toHaveBeenCalledTimes(3)
   })
 })

@@ -64,6 +64,7 @@
 import extension from '@extension'
 import { setAuth } from '@/utils/authStorage'
 import { refreshPermissions } from '@/utils/permissions'
+import { alertUngated } from '@/utils/popupGate'
 import { redirectTarget } from '@/utils/authGuard'
 
 export default {
@@ -118,7 +119,10 @@ export default {
       this.loading = false;
     },
     showMessageBox (msg) {
-      this.$alert(msg, this.$t('common.error'), {
+      // Not this.$alert: it goes through the popup gate, which would swallow a second failed
+      // login that answers within 3 seconds of the first box being closed (same text) — the
+      // user clicked and nothing happened. A login failure has to be reported every time.
+      alertUngated(msg, this.$t('common.error'), {
         type: 'error',
         confirmButtonText: this.$t('common.confirm')
       });
