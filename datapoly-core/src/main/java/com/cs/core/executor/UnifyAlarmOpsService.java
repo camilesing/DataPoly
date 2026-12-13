@@ -31,7 +31,8 @@ public class UnifyAlarmOpsService {
     private final RestTemplate restTemplate;
 
     public UnifyAlarmOpsService() {
-        this.restTemplate = new RestTemplate(new AlarmHttpRequestFactory());
+        // forWebhook(): the endpoint guard also judges the addresses the webhook host resolves to
+        this.restTemplate = new RestTemplate(AlarmHttpRequestFactory.forWebhook());
     }
 
     public UnifyAlarmEntity getUnifyAlarmConfig() {

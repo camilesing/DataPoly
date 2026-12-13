@@ -22,6 +22,8 @@ import static org.junit.Assert.*;
 /**
  * The alarm webhook client must not turn a redirect into a request the endpoint guard never saw:
  * the guard judges the configured URL once, a public webhook can still answer "302 → intranet".
+ * Its webhook flavor also judges the address a hostname resolves to, right where the name turns
+ * into a connection (the guard itself resolves nothing at save time).
  */
 public class AlarmHttpRequestFactoryTest {
 
@@ -96,5 +98,84 @@ public class AlarmHttpRequestFactoryTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("ok", response.getBody());
+    }
+
+    /**
+     * The save-time guard judges address literals only. The webhook client therefore also judges the
+     * address it is about to connect to: a name that answers with loopback (or an intranet or a cloud
+     * metadata address — the DNS-rebinding case) is refused on that very resolution, before any wire
+     * traffic. The plain constructor stays reachable for callers that talk to their own cluster.
+     */
+    @Test
+    public void webhookClientRefusesAHostThatResolvesToADisallowedAddress() {
+        final AtomicInteger hits = new AtomicInteger();
+        webhook.createContext("/probe", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(HttpStatus.OK.value(), -1);
+            exchange.close();
+        });
+        AlarmHttpRequestFactory guarded = AlarmHttpRequestFactory.forWebhook();
+        try {
+            RestTemplate webhookClient = new RestTemplate(guarded);
+            for (String host : new String[]{"127.0.0.1", "localhost"}) {
+                try {
+                    webhookClient.postForEntity("http://" + host + ":" + webhook.getAddress().getPort() + "/probe",
+                            new HttpEntity<>("{}".getBytes(StandardCharsets.UTF_8)), String.class);
+                    fail("the webhook client must refuse " + host);
+                } catch (org.springframework.web.client.ResourceAccessException expected) {
+                    assertNotNull(String.valueOf(expected.getCause()), expected.getCause());
+                    assertTrue(String.valueOf(expected.getCause()),
+                            expected.getCause() instanceof java.net.UnknownHostException);
+                }
+            }
+            assertEquals("nothing reached the wire", 0, hits.get());
+
+            // the plain flavor (node probes, the script http module) still reaches an intranet target
+            ResponseEntity<String> plain = new RestTemplate(new AlarmHttpRequestFactory()).postForEntity(
+                    "http://127.0.0.1:" + webhook.getAddress().getPort() + "/probe",
+                    new HttpEntity<>("{}".getBytes(StandardCharsets.UTF_8)), String.class);
+            assertEquals(HttpStatus.OK, plain.getStatusCode());
+            assertEquals(1, hits.get());
+        } finally {
+            guarded.close();
+        }
+    }
+
+    /** Every address of the answer is judged; one bad answer refuses the whole name. */
+    @Test
+    public void guardedResolverJudgesEveryResolvedAddress() throws Exception {
+        AlarmHttpRequestFactory.GuardedDnsResolver publicOnly = resolving("203.0.113.10", "2001:db8::1");
+        assertEquals(2, publicOnly.resolve("hooks.example.com").length);
+        assertEquals("hooks.example.com", publicOnly.resolveCanonicalHostname("hooks.example.com"));
+
+        for (String[] bad : new String[][]{
+                {"127.0.0.1"}, {"10.0.0.5"}, {"172.28.0.40"}, {"192.168.1.5"}, {"169.254.169.254"},
+                {"100.64.0.1"}, {"0.0.0.0"}, {"::1"}, {"::ffff:127.0.0.1"}, {"fc00::1"},
+                {"203.0.113.10", "10.0.0.5"}}) {
+            try {
+                resolving(bad).resolve("hooks.example.com");
+                fail("must be refused: " + java.util.Arrays.toString(bad));
+            } catch (java.net.UnknownHostException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains("hooks.example.com"));
+            }
+        }
+    }
+
+    private static AlarmHttpRequestFactory.GuardedDnsResolver resolving(String... addresses) throws Exception {
+        java.net.InetAddress[] resolved = new java.net.InetAddress[addresses.length];
+        for (int i = 0; i < addresses.length; i++) {
+            resolved[i] = java.net.InetAddress.getByName(addresses[i]);
+        }
+        return new AlarmHttpRequestFactory.GuardedDnsResolver(new org.apache.hc.client5.http.DnsResolver() {
+            @Override
+            public java.net.InetAddress[] resolve(String host) {
+                return resolved;
+            }
+
+            @Override
+            public String resolveCanonicalHostname(String host) {
+                return host;
+            }
+        });
     }
 }

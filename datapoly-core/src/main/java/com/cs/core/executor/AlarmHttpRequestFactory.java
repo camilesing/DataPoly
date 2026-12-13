@@ -17,11 +17,26 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import jakarta.annotation.PreDestroy;
 
 import com.cs.core.util.AlarmEndpointGuard;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.SystemDefaultDnsResolver;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 
 /**
- * HTTP client for the alarm webhook. Uses the JVM default TLS trust store and hostname
- * verification — alarm payloads carry business data and must not be interceptable via a
- * trust-all socket factory. Built on Apache HttpClient 5 (Spring 6 requires client5).
+ * Outbound HTTP client on Apache HttpClient 5 (Spring 6 requires client5), with the JVM default TLS
+ * trust store and hostname verification — payloads carry business data and must not be interceptable
+ * via a trust-all socket factory. Two flavors:
+ * <ul>
+ *   <li>{@link #forWebhook()} — the alarm webhook, an operator-configured third-party endpoint. Its
+ *       connection manager resolves the host through {@link GuardedDnsResolver}: every address the
+ *       name resolves to has to pass the endpoint guard (loopback, private and link-local answers are
+ *       refused), and redirects are followed only to a host the guard admits.</li>
+ *   <li>{@link #AlarmHttpRequestFactory()} — the same timeouts and redirect rule without the address
+ *       judge, for callers that talk to their own cluster (the node metrics probes) or to a target
+ *       their own guard already admitted (the script {@code http} module): an intranet address is the
+ *       normal case there, and this judge would refuse every one of them.</li>
+ * </ul>
  */
 @Slf4j
 public class AlarmHttpRequestFactory extends HttpComponentsClientHttpRequestFactory {
@@ -33,21 +48,33 @@ public class AlarmHttpRequestFactory extends HttpComponentsClientHttpRequestFact
     private int maxPerRoute = 2;
 
     public AlarmHttpRequestFactory() {
-        super();
-        init();
+        this(false);
     }
 
-    private void init() {
+    private AlarmHttpRequestFactory(boolean judgeResolvedAddresses) {
+        super();
+        init(judgeResolvedAddresses);
+    }
+
+    /** The client of the alarm webhook: the endpoint guard also judges the addresses a hostname resolves to. */
+    public static AlarmHttpRequestFactory forWebhook() {
+        return new AlarmHttpRequestFactory(true);
+    }
+
+    private void init(boolean judgeResolvedAddresses) {
         RequestConfig requestConfig = RequestConfig.custom()
                 .setConnectTimeout(Timeout.ofMilliseconds(connectTimeout))
                 .setResponseTimeout(Timeout.ofMilliseconds(socketTimeout))
                 .setConnectionRequestTimeout(Timeout.ofMilliseconds(connectionRequestTimeout))
                 .build();
+        PoolingHttpClientConnectionManagerBuilder connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+                .setMaxConnTotal(maxConnectionSize)
+                .setMaxConnPerRoute(maxPerRoute);
+        if (judgeResolvedAddresses) {
+            connectionManager.setDnsResolver(new GuardedDnsResolver());
+        }
         CloseableHttpClient httpClient = HttpClients.custom()
-                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
-                        .setMaxConnTotal(maxConnectionSize)
-                        .setMaxConnPerRoute(maxPerRoute)
-                        .build())
+                .setConnectionManager(connectionManager.build())
                 .setDefaultRequestConfig(requestConfig)
                 .setRedirectStrategy(new GuardedRedirectStrategy())
                 .build();
@@ -70,6 +97,45 @@ public class AlarmHttpRequestFactory extends HttpComponentsClientHttpRequestFact
                 return false;
             }
             return super.isRedirectAllowed(redirect, target, request, context);
+        }
+    }
+
+    /**
+     * Resolves the webhook host and judges every address it resolves to with the endpoint guard's
+     * policy, in the one resolution the connection then uses — so the address that was validated is
+     * the address that is connected to. The save-time guard judges address literals only; without
+     * this step a plain hostname that answers with loopback, an intranet or a cloud metadata address
+     * (or a DNS-rebinding answer) walked past it. A refused host surfaces as an
+     * {@code UnknownHostException}, which the trigger path logs like any other delivery failure.
+     */
+    static final class GuardedDnsResolver implements DnsResolver {
+
+        private final DnsResolver delegate;
+
+        GuardedDnsResolver() {
+            this(new SystemDefaultDnsResolver());
+        }
+
+        GuardedDnsResolver(DnsResolver delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            InetAddress[] addresses = delegate.resolve(host);
+            for (InetAddress address : addresses) {
+                if (!AlarmEndpointGuard.isAddressAllowed(address)) {
+                    // the address itself is not logged: an intranet topology is nobody's business in the log
+                    log.warn("Alarm webhook host [{}] resolves to a disallowed address, connection refused", host);
+                    throw new UnknownHostException("Alarm webhook host resolves to a disallowed address: " + host);
+                }
+            }
+            return addresses;
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) throws UnknownHostException {
+            return delegate.resolveCanonicalHostname(host);
         }
     }
 

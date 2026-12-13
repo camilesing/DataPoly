@@ -23,9 +23,13 @@ import java.util.regex.Pattern;
  *
  * <p>Address literals are normalized through {@link InetAddress} before judging, so
  * {@code ::127.0.0.1}, {@code 0:0:0:0:0:ffff:a00:1} or {@code 0x7f.0.0.1} cannot smuggle a
- * private target past a literal-string deny list. A public hostname that resolves to a
- * private address (DNS rebinding) remains a documented residual limitation — no resolution
- * is performed for plain hostnames.
+ * private target past a literal-string deny list.
+ *
+ * <p>Plain hostnames are not resolved here — the save-time check must not depend on DNS. They are
+ * judged where the name actually turns into an address: the alarm HTTP client resolves through
+ * {@link #isAddressAllowed(InetAddress)} at connection time, so a public-looking name that
+ * answers with loopback/private/link-local (a DNS-rebinding answer, an intranet name, a cloud
+ * metadata name) is refused on the very resolution the connection would use.
  */
 public final class AlarmEndpointGuard {
 
@@ -85,7 +89,7 @@ public final class AlarmEndpointGuard {
         if (isNumericShorthandHost(normalized)) {
             return isNumericShorthandAllowed(normalized);
         }
-        // not an address literal: hostname, resolution deliberately out of scope
+        // not an address literal: a hostname is judged on the addresses it resolves to, at connection time
         return true;
     }
 
@@ -155,12 +159,13 @@ public final class AlarmEndpointGuard {
     }
 
     /**
-     * Policy on a parsed address: JDK helpers cover any/loopback/link-local/site-local/
-     * multicast; IPv4 additionally rejects CGN/reserved/broadcast; IPv6 additionally
+     * Policy on a parsed address — the one judge for literals above and for the addresses a
+     * hostname resolves to at connection time (AlarmHttpRequestFactory): JDK helpers cover
+     * any/loopback/link-local/site-local/multicast; IPv4 additionally rejects CGN/reserved/broadcast; IPv6 additionally
      * rejects unique-local fc00::/7 and any IPv4-compatible/-mapped embedding of a
      * disallowed IPv4 address.
      */
-    private static boolean isAddressAllowed(InetAddress address) {
+    public static boolean isAddressAllowed(InetAddress address) {
         if (address.isAnyLocalAddress() || address.isLoopbackAddress()
                 || address.isLinkLocalAddress() || address.isSiteLocalAddress()
                 || address.isMulticastAddress()) {
