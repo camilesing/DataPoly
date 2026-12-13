@@ -38,12 +38,12 @@ import java.util.Map;
  *
  * <p>Limitation: the body is read here, before authentication, from the request's own stream, and that
  * drains it for the container too. A {@code multipart/form-data} request sent through {@code /api}
- * therefore loses its parts: behind this wrapper {@code getParts()} answers an empty collection and
+ * would lose its parts behind this wrapper: {@code getParts()} answers an empty collection and
  * {@code getParameterMap()} carries no field of that body — silently, without an error (as observed on
  * Tomcat 10.1). Only the raw bytes are replayed to {@code getInputStream()} / {@code getReader()}; the form
- * handling below covers {@code application/x-www-form-urlencoded} alone. No authenticator shipped in this
- * repository declares {@code requiresRequestBody()}, so nothing here relies on multipart behind this
- * wrapper.</p>
+ * handling below covers {@code application/x-www-form-urlencoded} alone. The filter therefore never
+ * installs the wrapper for a multipart request: that combination is refused with HTTP 400 before
+ * authentication. No authenticator shipped in this repository declares {@code requiresRequestBody()}.</p>
  */
 public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
 

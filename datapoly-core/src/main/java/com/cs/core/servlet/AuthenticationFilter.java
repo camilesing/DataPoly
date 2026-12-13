@@ -146,6 +146,14 @@ public class AuthenticationFilter implements Filter {
                 if (null == authenticator) {
                     throw new UnAuthorizedException("Need credentials.");
                 }
+                if (authenticator.requiresRequestBody()
+                        && StringUtils.startsWithIgnoreCase(effectiveRequest.getContentType(), "multipart/")) {
+                    // The cached-body wrapper below drains the stream before the container could parse it,
+                    // so a multipart upload would reach the API with its parts missing — silently. Refuse
+                    // the combination instead of running the API against an empty upload.
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                            "auth.body.multipart.unsupported");
+                }
                 if (authenticator.requiresRequestBody()) {
                     CachedBodyHttpServletRequest cachedRequest =
                             new CachedBodyHttpServletRequest(effectiveRequest, maxAuthBodyBytes);

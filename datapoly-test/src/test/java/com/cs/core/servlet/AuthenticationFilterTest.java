@@ -517,6 +517,29 @@ public class AuthenticationFilterTest {
         assertEquals(0, chainCalls.get());
     }
 
+    /**
+     * The cached-body wrapper drains the stream the container needs to parse a multipart upload, so the
+     * parts would reach the API silently missing. The combination is refused before authentication.
+     */
+    @Test
+    public void multipartUploadForABodyReadingAlgorithmYields400() throws Exception {
+        onlineRecorder.stub("selectOne", entity(false, false, false));
+        accountLookup.authType = "custom";
+        HeaderAuthenticator custom = new HeaderAuthenticator("custom", "X-Custom-Auth", "yes");
+        DataTaskTestSupport.setField(filter, "clientAuthenticators",
+                new ClientAuthenticators(Arrays.asList(tokenAuthenticator, custom)));
+        contentType = "multipart/form-data; boundary=xyz";
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Custom-Auth", "yes");
+        filter.doFilter(request("/api/ping", "POST", headers, "--xyz--".getBytes(StandardCharsets.UTF_8)),
+                response, chain());
+
+        assertEquals(400, statusRef[0].intValue());
+        assertEquals(0, chainCalls.get());
+        assertTrue("the authenticator must not even read a multipart body", custom.bodies.isEmpty());
+    }
+
     @Test
     public void expiredClientIsDeniedUnderACustomAlgorithm() throws Exception {
         // An extension only proves who the caller is: unless the host judges the row, a client past its
