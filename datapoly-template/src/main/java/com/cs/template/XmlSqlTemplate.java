@@ -188,11 +188,24 @@ public class XmlSqlTemplate {
      *        not match the value count
      */
     public SqlMeta processInlined(Map<String, Object> params, boolean dollarSubstitutionAllowed) {
+        return processInlined(params, dollarSubstitutionAllowed, new SqlLiteralInliner());
+    }
+
+    /**
+     * Same, with the caller naming the engine the literals are written for. The default above is the
+     * portable spelling (a quote doubled, a backslash untouched); an engine that reads backslashes as
+     * escapes — MaxCompute — gets its own {@link SqlLiteralInliner} subclass, because the portable
+     * form would silently change such a value.
+     *
+     * @param inliner how one {@code #{}} value is rendered as a literal
+     */
+    public SqlMeta processInlined(Map<String, Object> params, boolean dollarSubstitutionAllowed,
+                                  SqlLiteralInliner inliner) {
         Rendered rendered = render(params, dollarSubstitutionAllowed);
         if (rendered.values.isEmpty()) {
             return new SqlMeta(rendered.sql, rendered.values);
         }
-        return new SqlMeta(SqlLiteralInliner.inline(rendered.sql, rendered.values, rendered.names),
+        return new SqlMeta(inliner.inline(rendered.sql, rendered.values, rendered.names),
                 Collections.emptyList());
     }
 

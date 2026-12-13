@@ -24,6 +24,7 @@ import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.template.SqlLiteralInliner;
 import com.cs.template.SqlMeta;
 import com.cs.template.XmlSqlTemplate;
 import com.cs.core.util.DataSourceUtils;
@@ -265,7 +266,8 @@ public class DataTaskJobEngine {
                     // it would actually execute (declining puts the definition back on the row
                     // pipeline, which still needs the bound rendering above)
                     SqlMeta inlined = template.processInlined(params,
-                            Boolean.TRUE.equals(snapshot.getDollarAllowed()));
+                            Boolean.TRUE.equals(snapshot.getDollarAllowed()),
+                            literalInliner(dsEntity.getType()));
                     DataTaskStatementRequest inlinedRequest = statementRequest(job, jobId, snapshot,
                             dsEntity, dataSource, inlined, params);
                     if (statementSink.handlesStatement(inlinedRequest)) {
@@ -391,6 +393,16 @@ public class DataTaskJobEngine {
     }
 
     /** Manager-side synchronous preview: no job record, no sink involvement. */
+    /**
+     * How an inlined {@code #{}} value is spelled, by the product type of the definition's datasource
+     * (the same type the row pipeline's spec is built with): MaxCompute reads backslashes as escapes
+     * and keeps that spelling, every other engine gets the portable one — a quote doubled, a backslash
+     * left alone — which is the only form PostgreSQL, Oracle and DB2 parse.
+     */
+    private static SqlLiteralInliner literalInliner(ProductTypeEnum product) {
+        return ProductTypeEnum.ODPS == product ? new SqlLiteralInliner.MaxCompute() : new SqlLiteralInliner();
+    }
+
     public Map<String, Object> debugPreview(DataTaskDefEntity def, Map<String, Object> boundParams, int limit)
             throws Exception {
         DataSourceEntity dsEntity = dataSourceDao.getById(def.getDatasourceId());

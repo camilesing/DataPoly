@@ -364,7 +364,7 @@ after leading whitespace, parens and comments) / `params` (raw boundary values, 
 
 These engines usually accept no bind parameters (`UNLOAD` does not), which a sink declares through
 `requiresInlinedParameters()`: once `handlesStatement` returns `true`, the engine renders the same statement a
-second time with every `#{}` turned into a SQL literal — strings quoted and escaped for `\` and `'`, numbers,
+second time with every `#{}` turned into a SQL literal — strings quoted and escaped, numbers,
 booleans and null in their own shape, with `${}` and `dollarAllowed` semantics untouched — and asks
 `handlesStatement` again about the rewritten statement (declining it discards the rewrite and returns to the row
 pipeline). Definitions therefore keep the parameterized `#{}` style and only reach for `${}` to splice structural
@@ -374,6 +374,11 @@ loudly** instead of being guessed at: an array/object bound to a single placehol
 `<foreach>`), `NaN`/`Infinity`, or a placeholder count that does not match the value count. Sinks that do not
 declare the capability keep the bound rendering untouched — implementations executing the statement themselves
 through a `PreparedStatement` are unaffected.
+
+The escape spelling follows the target engine. MaxCompute (ODPS) keeps its backslash escapes (`\` and `\'`);
+every other engine gets the portable form — a quote written twice (`''`), a backslash left as it is — which is the
+only form PostgreSQL (`standard_conforming_strings`), Oracle and DB2 parse. The engine picks the spelling from the
+product type of the definition's datasource; nothing needs to be configured for it.
 
 Server-side export commands usually accept **queries only** (`UNLOAD FROM (<sql>)` does), so
 `handlesStatement` should include `isQuery()` in its decision: DML, DDL and definitions that already spell out a
@@ -423,7 +428,7 @@ nodes; jobs of lost workers are marked FAILED once the lease expires and callers
   runs as-is); use the platform account model to control who may create tasks and reach which datasources.
 - `${}` raw substitution is disabled by default (injection/concatenation risk) and only allowed when a definition
   explicitly opts in via `dollarAllowed=true`; prefer `#{}` parameterization — statement sinks included: the engine
-  renders bind values as escaped literals for them, so the switch stays off.
+  renders bind values as escaped literals for them (in the spelling of the target engine, see Section 5), so the switch stays off.
 - The row cap (`maxRows` / `max-rows-default`) and statement timeout (`query-timeout-seconds`) are resource
   backstops — **do not remove or unbound them**; filter or archive in SQL for very large result sets.
 - Definitions with PENDING/RUNNING jobs cannot be deleted; edits never affect submitted jobs (snapshot isolation).

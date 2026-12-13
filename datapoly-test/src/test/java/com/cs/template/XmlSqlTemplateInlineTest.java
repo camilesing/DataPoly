@@ -21,9 +21,28 @@ public class XmlSqlTemplateInlineTest {
         params.put("name", "O'Brien");
         SqlMeta sqlMeta = template.processInlined(params, false);
 
-        Assert.assertEquals("select * from t where dt = '2026-09-18' and name = 'O\\'Brien'", sqlMeta.getSql());
+        Assert.assertEquals("select * from t where dt = '2026-09-18' and name = 'O''Brien'", sqlMeta.getSql());
         Assert.assertTrue(sqlMeta.getParameter().isEmpty());
         Assert.assertTrue(sqlMeta.isQuerySQL());
+    }
+
+    /**
+     * The default spelling is the portable one; an engine that reads backslashes as escapes is named
+     * by the caller, and then keeps the spelling its own parser expects.
+     */
+    @Test
+    public void theInlinerIsChosenByTheCaller() {
+        XmlSqlTemplate template = new XmlSqlTemplate("select * from t where name = #{name} and path = #{path}");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("name", "O'Brien");
+        params.put("path", "C:\\dir");
+
+        SqlMeta standard = template.processInlined(params, false);
+        Assert.assertEquals("select * from t where name = 'O''Brien' and path = 'C:\\dir'", standard.getSql());
+
+        SqlMeta maxCompute = template.processInlined(params, false, new SqlLiteralInliner.MaxCompute());
+        Assert.assertEquals("select * from t where name = 'O\\'Brien' and path = 'C:\\\\dir'", maxCompute.getSql());
+        Assert.assertTrue(maxCompute.getParameter().isEmpty());
     }
 
     @Test
@@ -45,9 +64,9 @@ public class XmlSqlTemplateInlineTest {
         String sql = sqlMeta.getSql();
         Assert.assertFalse("no placeholder survives: " + sql, sql.contains("?"));
         Assert.assertTrue(sql, sql.contains("'paid'"));
-        Assert.assertTrue(sql, sql.contains("'O\\'x'"));
+        Assert.assertTrue(sql, sql.contains("'O''x'"));
         Assert.assertTrue("order preserved: " + sql,
-                sql.indexOf("'paid'") < sql.indexOf("'O\\'x'"));
+                sql.indexOf("'paid'") < sql.indexOf("'O''x'"));
         Assert.assertTrue(sqlMeta.getParameter().isEmpty());
     }
 

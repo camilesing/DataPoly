@@ -2785,4 +2785,62 @@ public class DataTaskJobEngineTest {
                 new ArrayList<>(jdbcOrder));
         Assert.assertEquals("set hive.resultset.use.unique.column.names=false", statements.get(0));
     }
+    // ---------------------------------------------------- which literal spelling is inlined
+
+    /** Definition with two #{} parameters, a number and a text, submitted as the given JSON values. */
+    private DataTaskJobEntity inliningJob(String sqlText, Map<String, Object> values) {
+        DataTaskDefEntity def = definition();
+        def.setSqlText(sqlText);
+        DataTaskJobEntity job = jobFor(def);
+        job.setParamsJson(com.cs.persistence.util.JsonUtils.toJsonString(values));
+        return job;
+    }
+
+    @Test
+    public void inliningWritesThePortableQuoteForEveryEngineButMaxCompute() throws Exception {
+        final StubStatementSink sink = new StubStatementSink();
+        sink.inlineParameters = true;
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("x", 10);
+        values.put("name", "O'Reilly");
+        jobDao.current = inliningJob("SELECT raw_a, raw_b FROM demo WHERE name = #{name} AND x >= #{x}", values);
+
+        // the datasource of this definition is not a MaxCompute one: the standard inliner applies
+        engine(jobDao, sink, mustNotStream()).run(77L);
+
+        Assert.assertEquals("SELECT raw_a, raw_b FROM demo WHERE name = 'O''Reilly' AND x >= 10",
+                sink.executed.get(0).getSql());
+        Assert.assertTrue(sink.executed.get(0).getSqlParameters().isEmpty());
+        Assert.assertTrue(jobDao.successInfoJson.contains("\"parameterInlining\":true"));
+    }
+
+    @Test
+    public void inliningKeepsTheBackslashEscapesForAMaxComputeDatasource() throws Exception {
+        final StubStatementSink sink = new StubStatementSink();
+        sink.inlineParameters = true;
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        // the product type of the definition's datasource is what picks the spelling — nothing else
+        dataSourceDao = new RecordingDataSourceDao() {
+            @Override
+            public DataSourceEntity getById(Long id) {
+                DataSourceEntity entity = super.getById(id);
+                entity.setType(ProductTypeEnum.ODPS);
+                return entity;
+            }
+        };
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("x", 10);
+        values.put("name", "O'Reilly");
+        values.put("path", "C:\\dir");
+        jobDao.current = inliningJob(
+                "SELECT raw_a, raw_b FROM demo WHERE name = #{name} AND path = #{path} AND x >= #{x}", values);
+
+        engine(jobDao, sink, mustNotStream()).run(77L);
+
+        // byte for byte what this path produced before the standard inliner existed
+        Assert.assertEquals("SELECT raw_a, raw_b FROM demo WHERE name = 'O\\'Reilly' AND path = 'C:\\\\dir' AND x >= 10", sink.executed.get(0).getSql());
+        Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
+    }
+
 }

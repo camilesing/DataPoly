@@ -17,14 +17,21 @@ import java.util.List;
  * {@code <foreach>} lists and object sub-parameters keep working — they are the very
  * placeholders and values the ordinary path would have bound. A placeholder count that does not
  * match the value count is refused instead of guessed at.</p>
+ *
+ * <p>How a text value is spelled inside its quotes is the one step that depends on the target
+ * engine, and it is the single hook {@link #quoted(String)}. This class writes the portable form —
+ * a single quote is doubled and a backslash is an ordinary character — which PostgreSQL, Oracle
+ * and DB2 read back as-is; {@link MaxCompute} keeps the backslash escapes of the MaxCompute/Hive
+ * family. Everything else (numbers, booleans, null, the placeholder arithmetic and its refusals)
+ * is shared, so the two spellings can never drift apart in what they accept.</p>
  */
-final class SqlLiteralInliner {
+public class SqlLiteralInliner {
 
     /** One line of guidance for statements this path cannot express as literals. */
     private static final String SCALAR_HINT = "expand arrays with <foreach> and reference object"
             + " fields individually, or keep the definition on the row pipeline";
 
-    private SqlLiteralInliner() {
+    public SqlLiteralInliner() {
     }
 
     /**
@@ -34,7 +41,7 @@ final class SqlLiteralInliner {
      * @return the statement with every placeholder replaced by its literal
      * @throws ParameterInliningException when a value is not scalar or the counts disagree
      */
-    static String inline(String sql, List<Object> values, List<String> names) {
+    public String inline(String sql, List<Object> values, List<String> names) {
         if (null == sql || null == values || values.isEmpty()) {
             return sql;
         }
@@ -78,11 +85,11 @@ final class SqlLiteralInliner {
     }
 
     /**
-     * Renders one bind value as a SQL literal. The escape set is the one these engines share
-     * for string literals (backslash escapes: {@code \\} and {@code \'}); anything that is not
-     * a scalar is reported instead of being rendered as its {@code toString()}.
+     * Renders one bind value as a SQL literal. A string goes through {@link #quoted(String)}, the
+     * engine-specific step; anything that is not a scalar is reported instead of being rendered as
+     * its {@code toString()}.
      */
-    static String literal(Object value, String name) {
+    public String literal(Object value, String name) {
         if (null == value) {
             return "NULL";
         }
@@ -112,22 +119,30 @@ final class SqlLiteralInliner {
                 + " literal — " + SCALAR_HINT);
     }
 
-    private static String quoted(String value) {
+    /**
+     * One text value as a quoted literal, in the form the SQL standard defines and PostgreSQL
+     * ({@code standard_conforming_strings}), Oracle and DB2 read: a single quote inside the value
+     * is written twice, and a backslash means a backslash. Engines of the MySQL/Hive family accept
+     * this spelling too, but for MaxCompute {@link MaxCompute} is the one to use: there a backslash
+     * is an escape character, and leaving it alone would change the value.
+     */
+    protected String quoted(String value) {
         StringBuilder out = new StringBuilder(value.length() + 2).append('\'');
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if ('\\' == c) {
-                out.append("\\\\");
-            } else if ('\'' == c) {
-                out.append("\\'");
+            if ('\'' == c) {
+                out.append('\'');
             } else if ('\0' == c) {
-                throw new ParameterInliningException("a parameter value carries a NUL character,"
-                        + " which cannot be represented in a text statement");
-            } else {
-                out.append(c);
+                throw refuseNul();
             }
+            out.append(c);
         }
         return out.append('\'').toString();
+    }
+
+    private static ParameterInliningException refuseNul() {
+        return new ParameterInliningException("a parameter value carries a NUL character,"
+                + " which cannot be represented in a text statement");
     }
 
     private static String name(List<String> names, int index) {
@@ -135,6 +150,34 @@ final class SqlLiteralInliner {
             return "#" + (index + 1);
         }
         return names.get(index);
+    }
+
+    /**
+     * The MaxCompute/Hive spelling of a text literal: a backslash escapes both itself and a single
+     * quote. Kept as a subclass because the two spellings are mutually wrong on the other's engine —
+     * {@code \'} is a syntax error on PostgreSQL, Oracle and DB2, where it escapes nothing, and an
+     * untouched backslash changes the value on MaxCompute — so the caller names the engine it
+     * inlines for and the portable form stays the default.
+     */
+    public static final class MaxCompute extends SqlLiteralInliner {
+
+        @Override
+        protected String quoted(String value) {
+            StringBuilder out = new StringBuilder(value.length() + 2).append('\'');
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if ('\\' == c) {
+                    out.append("\\\\");
+                } else if ('\'' == c) {
+                    out.append("\\'");
+                } else if ('\0' == c) {
+                    throw refuseNul();
+                } else {
+                    out.append(c);
+                }
+            }
+            return out.append('\'').toString();
+        }
     }
 
     /** Copies a quoted region (string literal or quoted identifier) and returns the next index. */

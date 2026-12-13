@@ -325,7 +325,9 @@ public interface DataTaskStatementSink extends DataTaskSink {
 
 这类引擎通常不接受绑定参数（`UNLOAD` 即如此），所以 sink 用 `requiresInlinedParameters()` 声明该事实：引擎在
 `handlesStatement` 返回 true 后，把同一语句以**字面量化**形式再渲染一次——`#{}` 的值按类型转成 SQL 字面量
-（字符串加引号并转义 `\` 与 `'`，数字/布尔/null 各按其形），`${}` 与 `dollarAllowed` 的语义不变——然后用新
+（数字/布尔/null 各按其形；字符串加引号并转义，写法随目标数据源：MaxCompute/ODPS 用反斜杠转义 `\` 与 `'`，
+其余引擎用标准写法——单引号写成两个 `''`、反斜杠原样保留，这是 PostgreSQL/Oracle/DB2 唯一认的形式），
+`${}` 与 `dollarAllowed` 的语义不变——然后用新
 语句再问一次 `handlesStatement`（改判 false 则丢弃改写、回到行式管线）。于是定义可以照常使用 `#{}`，`${}` 只
 在需要拼接表名/排序等结构片段时使用；`<foreach>` 展开的 IN 列表、动态标签、OBJECT 子参数都照常工作，因为
 占位符与取值和行式路径用的是同一套渲染结果。
@@ -375,7 +377,7 @@ executor 侧前缀 `datapoly.data-task.*`（`application.yaml` 均可用 `DATAPO
 - 能创建任务定义的用户**等同拥有目标数据源的任意查询能力**（SQL 在数据源上原样执行），请用平台账号
   体系控制谁能建任务、谁能访问哪些数据源。
 - `${}` 原生替换默认禁止（存在注入拼接风险），仅在定义显式 `dollarAllowed=true` 时放行；优先使用 `#{}`
-  参数化——语句型投递也不例外：绑定值由引擎按类型渲染成转义字面量，无需打开该开关。
+  参数化——语句型投递也不例外：绑定值由引擎按目标数据源的写法渲染成转义字面量（见第 5 节），无需打开该开关。
 - 行数上限（`maxRows` / `max-rows-default`）与语句超时（`query-timeout-seconds`）是资源兜底，**不建议
   移除或调到失控**；超大结果集应在 SQL 侧做归档/过滤。
 - 定义存在 PENDING/RUNNING 任务时禁止删除；编辑定义不影响已提交任务（快照隔离）。
