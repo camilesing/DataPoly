@@ -203,6 +203,16 @@ public class DbVarModule implements VarModuleInterface {
         }
     }
 
+    /**
+     * Runs the statements one after another, each on its own: every call goes through
+     * {@code JdbcTemplate.update} outside any transaction, so the connection auto-commits it before
+     * the next one starts. This is NOT atomic — a statement that fails leaves the ones before it
+     * committed and the ones after it unrun, and nothing here undoes the first part. A script that
+     * needs all-or-nothing wraps the calls in the transaction module: {@code def tx = db.beginTx()},
+     * then {@code tx.commit()} on success or {@code tx.rollback()} on failure. The handle binds one
+     * connection with auto-commit off to the thread, so these very statements then run inside it
+     * (a transaction left open is rolled back when the script ends).
+     */
     @Comment("comment.db.batchUpdate")
     public int batchUpdate(@Comment("comment.param.sqlList") List<String> sqlList) {
         if (printSqlLog) {
