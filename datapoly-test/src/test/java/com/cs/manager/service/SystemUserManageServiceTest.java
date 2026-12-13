@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.service;
 
+import com.cs.common.consts.PermissionModule;
 import com.cs.common.consts.UserRole;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
@@ -8,6 +9,7 @@ import com.cs.common.util.PasswordUtils;
 import com.cs.core.dto.SystemUserCreateRequest;
 import com.cs.core.dto.SystemUserResetPasswordRequest;
 import com.cs.core.dto.SystemUserUpdateRequest;
+import com.cs.core.dto.UserPermissionResponse;
 import com.cs.core.dto.UserPermissionSaveRequest;
 import com.cs.core.service.LoginSessionService;
 import com.cs.persistence.dao.LoginTokenDao;
@@ -19,6 +21,8 @@ import org.junit.*;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +47,7 @@ public class SystemUserManageServiceTest {
         setField(service, "systemUserDao", userDao);
         setField(service, "userPermissionDao", permissionDao);
         setField(service, "loginSessionService", loginSessionService);
-        setField(service, "permissionService", newPermissionService());
+        setField(service, "permissionService", newPermissionService(permissionDao));
     }
 
     @Test
@@ -281,17 +285,46 @@ public class SystemUserManageServiceTest {
     }
 
     @Test
-    public void permissionSaveDropsEmptyRowsAndJoinsActions() {
+    public void permissionSaveKeepsAnExplicitEmptyRowAndJoinsActions() {
         userDao.users.put("test", user("test", "USER"));
         service.replacePermissions(save("test",
                 item("DATASOURCE", Arrays.asList("R", "C", "U")),
                 item("FIREWALL", new ArrayList<>())));
 
         List<UserPermissionEntity> rows = permissionDao.replaced.get("test");
-        Assert.assertEquals(1, rows.size());
+        // the empty item is an explicit "nothing at all, read included", not a drop back to the default
+        Assert.assertEquals(2, rows.size());
         Assert.assertEquals("DATASOURCE", rows.get(0).getModule());
         Assert.assertEquals("R,C,U", rows.get(0).getActions());
+        Assert.assertEquals("FIREWALL", rows.get(1).getModule());
+        Assert.assertEquals("", rows.get(1).getActions());
         Assert.assertEquals("test", rows.get(0).getUsername());
+    }
+
+    @Test
+    public void effectiveMatrixOfAnotherAccountMarksDefaultsAndCustomizedModules() {
+        userDao.users.put("test", user("test", "USER"));
+        permissionDao.rows.add(UserPermissionEntity.builder()
+                .username("test").module("FIREWALL").actions("").build());
+        permissionDao.rows.add(UserPermissionEntity.builder()
+                .username("test").module("DATASOURCE").actions("C").build());
+
+        List<UserPermissionResponse> matrix = service.effectiveMatrix("test");
+
+        Map<String, UserPermissionResponse> byModule = new HashMap<>();
+        for (UserPermissionResponse entry : matrix) {
+            byModule.put(entry.getModule(), entry);
+        }
+        Assert.assertEquals(PermissionModule.values().length, matrix.size());
+        // no row: the read-only default, reported as not customized
+        Assert.assertEquals(Collections.singletonList("R"), byModule.get("API").getActions());
+        Assert.assertEquals(Boolean.FALSE, byModule.get("API").getCustomized());
+        // an explicit row replaces the default exactly: C granted, R taken away
+        Assert.assertEquals(Collections.singletonList("C"), byModule.get("DATASOURCE").getActions());
+        Assert.assertEquals(Boolean.TRUE, byModule.get("DATASOURCE").getCustomized());
+        // an explicit empty row revokes everything, read included
+        Assert.assertTrue(byModule.get("FIREWALL").getActions().isEmpty());
+        Assert.assertEquals(Boolean.TRUE, byModule.get("FIREWALL").getCustomized());
     }
 
     @Test
@@ -307,9 +340,9 @@ public class SystemUserManageServiceTest {
         Assert.assertTrue(rows.isEmpty());
     }
 
-    private static PermissionService newPermissionService() {
+    private static PermissionService newPermissionService(UserPermissionDao userPermissionDao) {
         PermissionService permissionService = new PermissionService();
-        setField(permissionService, "userPermissionDao", new UserPermissionDao());
+        setField(permissionService, "userPermissionDao", userPermissionDao);
         return permissionService;
     }
 
@@ -439,6 +472,18 @@ public class SystemUserManageServiceTest {
     private static class RecordingPermissionDao extends UserPermissionDao {
 
         private final Map<String, List<UserPermissionEntity>> replaced = new LinkedHashMap<>();
+        private final List<UserPermissionEntity> rows = new ArrayList<>();
+
+        @Override
+        public List<UserPermissionEntity> findByUsername(String username) {
+            List<UserPermissionEntity> own = new ArrayList<>();
+            for (UserPermissionEntity row : rows) {
+                if (username.equals(row.getUsername())) {
+                    own.add(row);
+                }
+            }
+            return own;
+        }
 
         @Override
         public void replaceByUsername(String username, List<UserPermissionEntity> rows) {

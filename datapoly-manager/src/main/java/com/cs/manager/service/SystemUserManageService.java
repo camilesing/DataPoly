@@ -165,10 +165,12 @@ public class SystemUserManageService {
 
     /**
      * Replaces the account's permission rows wholesale. Unknown modules or actions are rejected
-     * (a typo must not silently narrow or widen a grant); an item with an empty action set is
-     * dropped — that module falls back to the read-only default. A body without {@code items}
-     * (null, like an empty list) wipes every row — the same "back to read-only defaults" save
-     * the editor performs with nothing checked.
+     * (a typo must not silently narrow or widen a grant). A module absent from {@code items}
+     * gets no row and falls back to the read-only default; an item that is present with an
+     * empty action set is kept as an explicit empty row — the module is then revoked entirely,
+     * read included, which is the only way the matrix can take the read away (a default module
+     * always grants it). A body without {@code items} (null, like an empty list) wipes every
+     * row — every module back to its default.
      */
     public void replacePermissions(UserPermissionSaveRequest request) {
         requireUser(request.getUsername());
@@ -186,9 +188,6 @@ public class SystemUserManageService {
                         "user.permission.duplicate.module", module.name());
             }
             EnumSet<PermissionAction> actions = parseActions(item.getActions());
-            if (actions.isEmpty()) {
-                continue;
-            }
             rows.add(UserPermissionEntity.builder()
                     .username(request.getUsername())
                     .module(module.name())

@@ -135,7 +135,14 @@ public class SystemUserController {
         return ResultEntity.success(systemUserManageService.configuredMatrix(username));
     }
 
-    @Operation(summary = "保存权限配置", description = "整表替换该账号的权限行；actions 为空的模块回到默认只读")
+    @Operation(summary = "查询有效权限矩阵", description = "某账号每个模块实际生效的动作；customized=false 表示未配置、走默认（USER 只读），true 表示显式配置行（actions 可为空=连读也收回）")
+    @RequireAdmin
+    @GetMapping(value = "/permission/effective", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity<List<UserPermissionResponse>> effectivePermissions(@RequestParam("username") String username) {
+        return ResultEntity.success(systemUserManageService.effectiveMatrix(username));
+    }
+
+    @Operation(summary = "保存权限配置", description = "整表替换该账号的权限行；未出现在 items 里的模块回到默认只读，出现但 actions 为空的模块显式收回全部权限（含读）")
     @RequireAdmin
     @PostMapping(value = "/permission/update", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity updatePermissions(@Valid @RequestBody UserPermissionSaveRequest request) {

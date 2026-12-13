@@ -11,7 +11,7 @@ import java.util.List;
 
 @Data
 @NoArgsConstructor
-@Schema(description = "整表替换一个用户的权限配置行（actions 为空 = 该模块回到默认只读）")
+@Schema(description = "整表替换一个用户的权限配置行（未出现的模块 = 回到默认只读；出现但 actions 为空 = 显式收回该模块全部权限，含读）")
 public class UserPermissionSaveRequest {
 
     @Schema(description = "登陆名")
@@ -31,7 +31,7 @@ public class UserPermissionSaveRequest {
         @NotBlank(message = "module不能为空")
         private String module;
 
-        @Schema(description = "操作集合（R/C/U/D/X）")
+        @Schema(description = "操作集合（R/C/U/D/X）；空数组 = 该模块显式无任何权限（含读）")
         private List<String> actions;
     }
 }
