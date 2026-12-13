@@ -827,6 +827,7 @@ export default {
     updateInfo: '修改信息',
     queryFailed: '查询失败,',
     loadDataFailed: '加载数据失败:',
+    gatewayUnconfigured: '网关地址未配置',
     loadFailed: '加载失败，原因：',
     dataLoadFailed: '数据加载失败',
     resultSetEmpty: '结果集内容为空',

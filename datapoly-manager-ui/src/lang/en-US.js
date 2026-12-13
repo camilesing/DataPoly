@@ -827,6 +827,7 @@ export default {
     updateInfo: 'Edit Info',
     queryFailed: 'Query failed,',
     loadDataFailed: 'Failed to load data:',
+    gatewayUnconfigured: 'Gateway address is not configured',
     loadFailed: 'Failed to load:',
     dataLoadFailed: 'Data loading failed',
     resultSetEmpty: 'Result set is empty',

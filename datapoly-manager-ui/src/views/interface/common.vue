@@ -395,8 +395,13 @@
                       </div>
                       <el-input v-else
                                 v-model="createParam.path">
-                        <template slot="prepend">{{gatewayApiPrefix}}</template>
+                        <template v-if="gatewayApiPrefix"
+                                  slot="prepend">{{ gatewayApiPrefix }}</template>
                       </el-input>
+                      <!-- The prefix comes from /node/prefix and is shown only when that delivered
+                           one: the address used to fall back to a host that does not exist -->
+                      <div v-if="gatewayPrefixLoaded && !gatewayApiPrefix"
+                           class="interface-path-hint">{{ $t('common2.gatewayUnconfigured') }}</div>
                     </el-form-item>
                   </el-col>
                 </el-row>
@@ -894,7 +899,12 @@ export default {
         cacheExpireSeconds: 300,
       },
       showDebugDrawer: false,
-      gatewayApiPrefix: 'http://127.0.0.1:8081/api/',
+      // The prefix of the gateway (from /node/prefix). It stays empty when that cannot be read
+      // (gateway not registered, no NODE:R): an address this page made up is worse than none.
+      gatewayApiPrefix: '',
+      // false until /node/prefix answered, so the "not configured" hint does not flash while
+      // the request is still on its way
+      gatewayPrefixLoaded: false,
       treeData: [],
       props: {
         label: 'label',
@@ -1160,11 +1170,16 @@ export default {
       );
     },
     loadGateway: function () {
+      // A read that fails leaves nothing behind: whatever was there before (a prefix of an
+      // earlier read) is dropped first, so the address is empty rather than out of date
+      this.gatewayApiPrefix = "";
+      this.gatewayPrefixLoaded = false;
       this.$http({
         method: "GET",
         url: "/datapoly/manager/api/v1/node/prefix"
       }).then(
         res => {
+          this.gatewayPrefixLoaded = true;
           if (0 === res.data.code) {
             if (res.data.data && typeof res.data.data === 'string') {
               this.gatewayApiPrefix = res.data.data;
@@ -1175,7 +1190,10 @@ export default {
             }
           }
         }
-      );
+      ).catch(() => {
+        // no answer at all: the address stays empty, and the hint says so
+        this.gatewayPrefixLoaded = true;
+      });
     },
     loadKeywordHints: function () {
       this.$http.get(
@@ -2440,5 +2458,11 @@ export default {
 
 .interface-path-readonly__prefix {
   color: var(--dp-text-muted);
+}
+
+.interface-path-hint {
+  color: var(--dp-warning);
+  font-size: 12px;
+  line-height: 18px;
 }
 </style>
