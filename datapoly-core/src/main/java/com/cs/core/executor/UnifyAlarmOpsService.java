@@ -12,6 +12,7 @@ import com.cs.core.util.AlarmModelUtils;
 import com.cs.persistence.dao.UnifyAlarmDao;
 import com.cs.persistence.entity.UnifyAlarmEntity;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.text.StrSubstitutor;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,8 @@ import org.springframework.web.client.RestTemplate;
 import jakarta.annotation.Resource;
 import java.net.URI;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 @Slf4j
 @Service
@@ -92,7 +95,29 @@ public class UnifyAlarmOpsService {
         }
     }
 
+    /** One failure alarm per API path within this window; the next failure after it opens a new window. */
+    static final long ALARM_COOLDOWN_MILLIS = 60 * 1000L;
+
+    /** Past this many tracked paths the expired windows are pruned (the key space is the API paths). */
+    private static final int ALARM_TRACK_MAX_SIZE = 10000;
+
+    private final ConcurrentHashMap<String, AlarmWindow> alarmWindows = new ConcurrentHashMap<>();
+
+    /** Wall clock of the cooldown windows; a field so a test can move time instead of waiting a minute. */
+    private LongSupplier clock = System::currentTimeMillis;
+
+    /**
+     * Sends the failure alarm of one failed request. Throttled per API path: while an API keeps
+     * failing, the webhook is posted once per {@link #ALARM_COOLDOWN_MILLIS} instead of once per
+     * request — a failing API under load otherwise buried the webhook target and, with a slow
+     * target (60 s response timeout), the alarm executor itself. In-memory, so each executor holds
+     * its own window and a restart forgets it; failures suppressed inside a window are not delivered
+     * later.
+     */
     public void triggerAlarm(Map<String, String> dataModel) {
+        if (!acquireAlarmSlot(null == dataModel ? null : dataModel.get("path"))) {
+            return;
+        }
         UnifyAlarmEntity config = unifyAlarmDao.getUnifyAlarmConfig();
         if (null == config) {
             // Never configured: there is nothing to send. This runs on the request's own thread, where the
@@ -108,6 +133,48 @@ public class UnifyAlarmOpsService {
             handleAlarm(config, dataModel);
         } catch (Exception e) {
             log.error("Send alarm message failed,{}", e.getMessage(), e);
+        }
+    }
+
+    /** Whether this call may send the alarm of {@code path}: the first failure of a window may, the rest wait. */
+    private boolean acquireAlarmSlot(String path) {
+        final long now = clock.getAsLong();
+        final String key = StringUtils.defaultString(path);
+        pruneAlarmWindows(now);
+        final boolean[] acquired = {false};
+        alarmWindows.compute(key, (k, window) -> {
+            if (null == window || now - window.sentAt >= ALARM_COOLDOWN_MILLIS) {
+                acquired[0] = true;
+                return new AlarmWindow(now);
+            }
+            if (0 == window.suppressed++) {
+                // once per window, not once per suppressed request: the log stays readable under load
+                log.warn("Failure alarm for path [{}] was sent less than {} s ago; further alarms of this path are suppressed until the window closes",
+                        key, ALARM_COOLDOWN_MILLIS / 1000);
+            }
+            return window;
+        });
+        return acquired[0];
+    }
+
+    private void pruneAlarmWindows(long now) {
+        if (alarmWindows.size() <= ALARM_TRACK_MAX_SIZE) {
+            return;
+        }
+        for (Iterator<Map.Entry<String, AlarmWindow>> it = alarmWindows.entrySet().iterator(); it.hasNext(); ) {
+            if (now - it.next().getValue().sentAt >= ALARM_COOLDOWN_MILLIS) {
+                it.remove();
+            }
+        }
+    }
+
+    private static final class AlarmWindow {
+
+        private final long sentAt;
+        private int suppressed;
+
+        private AlarmWindow(long sentAt) {
+            this.sentAt = sentAt;
         }
     }
 

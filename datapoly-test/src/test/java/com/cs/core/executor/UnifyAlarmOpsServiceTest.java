@@ -45,6 +45,7 @@ public class UnifyAlarmOpsServiceTest {
 
     private static class FakeUnifyAlarmDao extends UnifyAlarmDao {
         UnifyAlarmEntity config;
+        int configReads;
         int updateCount;
         OnOffEnum updatedStatus;
         String updatedEndpoint;
@@ -53,6 +54,7 @@ public class UnifyAlarmOpsServiceTest {
 
         @Override
         public UnifyAlarmEntity getUnifyAlarmConfig() {
+            configReads++;
             return config;
         }
 
@@ -71,11 +73,13 @@ public class UnifyAlarmOpsServiceTest {
         HttpMethod method;
         HttpEntity<?> entity;
         ResponseEntity<String> answer = ResponseEntity.ok("delivered");
+        int sends;
 
         @Override
         @SuppressWarnings("unchecked")
         public <T> ResponseEntity<T> exchange(String url, HttpMethod method, HttpEntity<?> requestEntity,
                                               Class<T> responseType, Object... uriVariables) {
+            sends++;
             this.url = url;
             this.method = method;
             this.entity = requestEntity;
@@ -526,6 +530,109 @@ public class UnifyAlarmOpsServiceTest {
         // create(...) answers a per-status subclass such as HttpServerErrorException$ServiceUnavailable
         assertTrue(String.valueOf(errors.get(0).getThrowableProxy().getClassName()),
                 errors.get(0).getThrowableProxy().getClassName().startsWith(HttpServerErrorException.class.getName()));
+    }
+
+    public void triggerAlarmIsThrottledPerPathWithinTheWindow() {
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "alert ${path}");
+        Map<String, String> pathA = Collections.singletonMap("path", "/api/a");
+        Map<String, String> pathB = Collections.singletonMap("path", "/api/b");
+
+        for (int i = 0; i < 50; i++) {
+            service.triggerAlarm(pathA);
+        }
+        assertEquals("one alarm for the path inside the window", 1, restTemplate.sends);
+        assertEquals("alert /api/a", restTemplate.entity.getBody());
+        // the throttle sits in front of the meta-store lookup: a flood must not cost a query per request
+        assertEquals(1, dao.configReads);
+
+        service.triggerAlarm(pathB);
+        assertEquals("another path has a window of its own", 2, restTemplate.sends);
+        assertEquals(2, dao.configReads);
+    }
+
+    @Test
+    public void aNewWindowOpensOnceTheCooldownIsOver() throws Exception {
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "${path}");
+        final long[] now = {1_000_000L};
+        inject("clock", (java.util.function.LongSupplier) () -> now[0]);
+        Map<String, String> path = Collections.singletonMap("path", "/api/a");
+
+        service.triggerAlarm(path);
+        now[0] += UnifyAlarmOpsService.ALARM_COOLDOWN_MILLIS - 1;
+        service.triggerAlarm(path);
+        assertEquals("still inside the window", 1, restTemplate.sends);
+        now[0] += 1;
+        service.triggerAlarm(path);
+        assertEquals("the window closed: the next failure is delivered", 2, restTemplate.sends);
+    }
+
+    /** A failed delivery holds the window too: a webhook that is down must not be hammered once per request. */
+    @Test
+    public void aFailedDeliveryAlsoHoldsTheWindow() throws Exception {
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "${path}");
+        final int[] attempts = {0};
+        RestTemplate failing = new RestTemplate() {
+            @Override
+            public <T> ResponseEntity<T> exchange(String url, HttpMethod method, HttpEntity<?> requestEntity,
+                                                  Class<T> responseType, Object... uriVariables) {
+                attempts[0]++;
+                throw new org.springframework.web.client.ResourceAccessException("connection refused");
+            }
+        };
+        UnifyAlarmOpsService target = new UnifyAlarmOpsService();
+        Field restTemplateField = UnifyAlarmOpsService.class.getDeclaredField("restTemplate");
+        restTemplateField.setAccessible(true);
+        restTemplateField.set(target, failing);
+        Field daoField = UnifyAlarmOpsService.class.getDeclaredField("unifyAlarmDao");
+        daoField.setAccessible(true);
+        daoField.set(target, dao);
+
+        for (int i = 0; i < 20; i++) {
+            target.triggerAlarm(Collections.singletonMap("path", "/api/a")); // failures are only logged
+        }
+
+        assertEquals(1, attempts[0]);
+    }
+
+    /** Sixteen requests of the same path racing for the first slot: exactly one is delivered. */
+    @Test
+    public void concurrentFailuresOfOnePathDeliverOnce() throws Exception {
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "${path}");
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            Thread thread = new Thread(() -> {
+                try {
+                    go.await();
+                    // only the thread that wins the slot reaches the (single-threaded) recording template
+                    service.triggerAlarm(Collections.singletonMap("path", "/api/a"));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            thread.start();
+            threads.add(thread);
+        }
+        go.countDown();
+        for (Thread thread : threads) {
+            thread.join(10_000);
+        }
+
+        assertEquals(1, restTemplate.sends);
+    }
+
+    @Test
+    public void testUnifyAlarmConfigIsNotThrottled() {
+        // the "test" button exists to tell the operator whether the webhook works: every click sends
+        dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "${name}");
+        TestAlarmConfigRequest request = new TestAlarmConfigRequest();
+        request.setEndpoint("https://hooks.example.com/a");
+        request.setContentType("application/json");
+        request.setInputTemplate("hi");
+        service.testUnifyAlarmConfig(request);
+        service.testUnifyAlarmConfig(request);
+
+        assertEquals(2, restTemplate.sends);
     }
 
     @Test
