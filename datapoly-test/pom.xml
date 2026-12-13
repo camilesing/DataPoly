@@ -67,6 +67,44 @@
             <version>2.5.252</version>
             <scope>test</scope>
         </dependency>
+
+        <!-- MockMvc / Spring 测试上下文（安全过滤链、ERROR 转发等真实链路的用例）。刻意只取 spring-test 与
+             spring-boot-test*，不引入 spring-boot-starter-test：后者带 junit-jupiter 引擎，surefire 会改用
+             JUnit Platform provider，没有 vintage 引擎时本模块的 JUnit 4 用例会被静默跳过。
+             版本由 Boot BOM 托管；test 作用域，不进任何发行产物 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-test-autoconfigure</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- 真实数据库集成测试（注解 SQL 真执行、Liquibase 迁移在 MySQL/PostgreSQL 上落地）。用例在探测不到
+             Docker 时整体跳过，默认的 mvn test 不因此依赖外部环境；版本由 Boot BOM 托管的 Testcontainers BOM 提供 -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>mysql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
