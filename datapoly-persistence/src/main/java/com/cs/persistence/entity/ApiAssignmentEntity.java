@@ -35,7 +35,12 @@ public class ApiAssignmentEntity {
     @TableField("name")
     private String name;
 
-    @TableField("description")
+    /**
+     * Written on every update, null included: the update is a full replacement of the row (the
+     * editor always posts every field), so clearing the description sends null — and under the
+     * default NOT_NULL strategy the old text outlived the save that was meant to remove it.
+     */
+    @TableField(value = "description", updateStrategy = FieldStrategy.ALWAYS)
     private String description;
 
     @TableField(value = "method", typeHandler = EnumTypeHandler.class)
@@ -81,10 +86,11 @@ public class ApiAssignmentEntity {
     private CacheKeyTypeEnum cacheKeyType;
 
     /**
-     * Written on every update, null included: switching the cache type to AUTO/NONE clears the expression,
-     * and under the default NOT_NULL strategy a null is left out of the SET clause, so the old SpEL expression
-     * outlived the switch that was meant to retire it. Both update callers hand over the whole row
-     * (the save request, and the snapshot a version revert restores).
+     * Written on every update, null included, like {@code description}: switching the cache type to
+     * AUTO/NONE clears the expression, and under the default NOT_NULL strategy a null is left out of the
+     * SET clause, so the old SpEL expression outlived the switch that was meant to retire it. Both update
+     * callers hand over the whole row (the save request, and the snapshot a version revert restores), which
+     * is also why reverting to a version whose fields were empty only became complete with this strategy.
      */
     @TableField(value = "cache_key_expr", updateStrategy = FieldStrategy.ALWAYS)
     private String cacheKeyExpr;

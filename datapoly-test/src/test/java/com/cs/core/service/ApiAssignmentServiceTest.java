@@ -912,16 +912,18 @@ public class ApiAssignmentServiceTest {
     }
 
     @Test
-    public void updateAssignmentKeepsAStoredValueTheRequestLeavesNull() {
-        // what the NOT_NULL strategy is there for, modelled by the fake: a field the request does not
-        // carry keeps its stored value
+    public void updateAssignmentClearsTheDescriptionTheRequestLeavesNull() {
+        // full replacement for the columns annotated ALWAYS (description, cache_key_expr): the editor
+        // posts every field, so a null there means "emptied" and must reach the column — under the
+        // NOT_NULL strategy the old text outlived the save that was meant to remove it
         ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
                 .id(1L).method(HttpMethodEnum.GET).path("/demo").description("kept").build();
         UpdateHarness harness = wireUpdateService(exists);
+        Assert.assertNull("the request carries no description", validUpdateRequest().getDescription());
 
         harness.service.updateAssignment(validUpdateRequest());
 
-        Assert.assertEquals("kept", harness.stored.getDescription());
+        Assert.assertNull("the stored description is cleared", harness.stored.getDescription());
         Assert.assertEquals("demo", harness.stored.getName());
     }
 

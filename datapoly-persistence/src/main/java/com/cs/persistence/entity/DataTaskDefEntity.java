@@ -36,7 +36,12 @@ public class DataTaskDefEntity {
     @TableField("name")
     private String name;
 
-    @TableField("description")
+    /**
+     * Written on every update, null included: the update is a full replacement of the row (the editor
+     * posts every field), so a cleared description sends null and must reach the column — under the
+     * default NOT_NULL strategy the old text outlived the save that was meant to remove it.
+     */
+    @TableField(value = "description", updateStrategy = FieldStrategy.ALWAYS)
     private String description;
 
     @TableField("datasource_id")
@@ -83,15 +88,16 @@ public class DataTaskDefEntity {
     @TableField("sink_type")
     private String sinkType;
 
-    /** Opaque JSON consumed by the delivery provider */
-    @TableField("sink_config")
+    /** Opaque JSON consumed by the delivery provider; ALWAYS on update for the same reason as {@code description} */
+    @TableField(value = "sink_config", updateStrategy = FieldStrategy.ALWAYS)
     private String sinkConfig;
 
     /**
      * Enum-refresh configuration JSON: {@code distinct_sql_<param>} overrides plus an optional
      * {@code refresh_cron}. Parsed by {@code DataTaskEnumConfig}; values themselves live in
-     * {@code DATAPOLY_DATA_TASK_PARAM_ENUM}. ALWAYS on update so clearing the editor clears the
-     * column instead of silently keeping the old configuration.
+     * {@code DATAPOLY_DATA_TASK_PARAM_ENUM}. ALWAYS on update (like {@code description} and
+     * {@code sinkConfig}) so clearing the editor clears the column instead of silently keeping the
+     * old configuration.
      */
     @TableField(value = "enum_config", updateStrategy = FieldStrategy.ALWAYS)
     private String enumConfig;
