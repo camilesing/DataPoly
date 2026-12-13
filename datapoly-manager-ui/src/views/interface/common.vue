@@ -2262,6 +2262,14 @@ export default {
     },
     handleShowVersionDetail: function (index, row) {
       this.showVersionDrawer = false;
+      // ?commitId= is the one judge of "a version is being viewed": the commit chosen here is put
+      // on the route (id stays), so a refresh keeps showing the snapshot instead of falling back
+      // to the draft. One that cannot be read is taken off again by loadVersionSnapshot.
+      this.$router.replace({
+        path: this.$route.path,
+        query: { id: this.$route.query.id, commitId: row.commitId }
+      }).catch(() => {
+      });
       this.loadVersionSnapshot(row.commitId, true);
     },
     loadVersionSnapshot: function (commitId, notify) {
@@ -2289,12 +2297,18 @@ export default {
           this.leaveVersionView();
           this.loadAssignmentDetail();
         }
+      }).catch(() => {
+        // no answer at all: the route must not keep naming a version the page cannot show — back
+        // to the draft, exactly like the refused snapshot above
+        this.leaveVersionView();
+        this.loadAssignmentDetail();
       });
     },
     /**
      * A commitId in the route is the interface list's "view this version" entry: the page then shows
-     * that snapshot read-only instead of the editable draft (`?id=` alone is the draft). It is loaded
-     * on creation only — switching versions inside the page goes through the drawer above.
+     * that snapshot read-only instead of the editable draft (`?id=` alone is the draft). It is read
+     * on creation only — a version chosen inside the page (the drawer) puts its commitId on the
+     * route itself, see handleShowVersionDetail.
      */
     loadInitialDetail: function () {
       const commitId = Number(this.$route.query.commitId);
