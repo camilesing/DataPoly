@@ -471,6 +471,7 @@ export default {
     openText: '开启',
     closeText: '关闭',
     ipListEmpty: 'IP列表不能为空!',
+    modeSwitchCleared: '黑名单与白名单各自保存一份，切换模式后输入框中的名单已清空，请填写当前模式的名单后再保存',
     loadFailed: '加载数据失败:',
     saveSuccessTip: '访问控制保存成功',
     saveFailed: '保存失败:',

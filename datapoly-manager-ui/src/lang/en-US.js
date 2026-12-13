@@ -471,6 +471,7 @@ export default {
     openText: 'Open',
     closeText: 'Close',
     ipListEmpty: 'IP list cannot be empty!',
+    modeSwitchCleared: 'The blacklist and the whitelist are stored separately, so the list in the box was cleared by the switch. Enter the list of this mode before saving',
     loadFailed: 'Failed to load data:',
     saveSuccessTip: 'Access control saved successfully',
     saveFailed: 'Save failed:',

@@ -13,7 +13,8 @@
         </el-form-item>
         <div v-show="status=='ON'">
           <el-form-item :label="$t('setting.list')">
-            <el-radio-group v-model="mode">
+            <el-radio-group v-model="mode"
+                            @change="handleModeChange">
               <el-radio label="BLACK">{{ $t('setting.blackList') }}</el-radio>
               <el-radio label="WHITE">{{ $t('setting.whiteList') }}</el-radio>
             </el-radio-group>
@@ -76,6 +77,13 @@ export default {
         }
       }
       );
+    },
+    handleModeChange () {
+      // The blacklist and the whitelist are two separate lists on the server, while this page has
+      // one input for both: left as it was, its text — the list of the mode before — was saved as
+      // the list of the mode chosen now
+      this.addresses = ""
+      this.$message(this.$t('setting.modeSwitchCleared'))
     },
     handleSave () {
       if (this.status === 'ON' && (!this.addresses || /^\s*$/.test(this.addresses))) {
