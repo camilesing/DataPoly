@@ -64,6 +64,7 @@
 import extension from '@extension'
 import { setAuth } from '@/utils/authStorage'
 import { refreshPermissions } from '@/utils/permissions'
+import { redirectTarget } from '@/utils/authGuard'
 
 export default {
   name: 'LoginPage',
@@ -146,7 +147,10 @@ export default {
           // number shown in the header, so it neither holds up nor cancels the navigation —
           // a failed one used to leave a signed-in user on the login page
           this.$message(this.$t('login.loginSuccess'));
-          this.$router.push({ path: '/dashboard' }).catch(() => {
+          // Back to where the visitor was sent away from (the router's guard and the 401 handling
+          // name that page in ?redirect=), the dashboard otherwise. Only a path of this app is
+          // followed. replace, so that 后退 from there does not land on the login page again.
+          this.$router.replace({ path: redirectTarget(this.$route.query) }).catch(() => {
             // the navigation itself failed and this page is still showing: unlock the button
             this.resetLoading();
           });

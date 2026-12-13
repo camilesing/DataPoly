@@ -11,7 +11,7 @@ import extension from '@extension'
 import { mergeExtensionI18n } from './lang/merge'
 import { setupHttpInterceptors } from './assets/http.js'
 import { installPopupGate } from './utils/popupGate'
-import { getAuth } from './utils/authStorage'
+import { hasAuthToken } from './utils/authStorage'
 import { can, isAdmin, refreshPermissions } from './utils/permissions'
 import './assets/iconfont/iconfont.css'
 import './assets/dbicon/iconfont.css'
@@ -74,7 +74,7 @@ setupHttpInterceptors(axios, router, message => Vue.prototype.$message.error(mes
 // A refresh re-fetches the matrix, so a grant made by an admin applies on next load.
 Vue.prototype.$can = can
 Vue.prototype.$isAdmin = isAdmin
-if (getAuth('token')) {
+if (hasAuthToken()) {
   refreshPermissions(axios)
 }
 

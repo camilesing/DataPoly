@@ -28,3 +28,11 @@ export function setAuth (key, value) {
 export function clearAuth () {
   AUTH_KEYS.forEach(key => window.localStorage.removeItem(key))
 }
+
+/**
+ * Whether a session is on record. The one judge of "is there a token": the router's login guard,
+ * the HTTP layer and main.js all ask here instead of reading the key on their own.
+ */
+export function hasAuthToken () {
+  return !!getAuth('token')
+}

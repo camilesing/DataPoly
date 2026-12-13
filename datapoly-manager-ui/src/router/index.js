@@ -1,6 +1,7 @@
 import Vue from 'vue'
 import Router from 'vue-router'
 import extension from '@extension'
+import { installAuthGuard } from '@/utils/authGuard'
 
 Vue.use(Router);
 
@@ -192,5 +193,10 @@ const constantRouter = new Router({
     }
   ]
 });
+
+// Nobody gets past the login page without a session. The guard runs before a route's component is
+// so much as resolved, so the layout never mounts — and never fires its requests — for an
+// anonymous visitor (utils/authGuard.js).
+installAuthGuard(constantRouter);
 
 export default constantRouter;

@@ -17,9 +17,10 @@ function registerInterceptors (router) {
   return { requestOk, responseOk, responseError, notify }
 }
 
-function fakeRouter (path) {
+// The router as http.js reads it: where the user is (path, and fullPath with its query)
+function fakeRouter (path, fullPath) {
   return {
-    currentRoute: { path },
+    currentRoute: { path: path, fullPath: fullPath || path },
     push: vi.fn(() => Promise.resolve())
   }
 }
@@ -78,7 +79,7 @@ describe('响应拦截器（鉴权跳转与 ResultEntity 归一化）', () => {
     const { responseOk } = registerInterceptors(router)
     const res = { data: { code: 401, message: 'expired' } }
     expect(responseOk(res)).toBe(res)
-    expect(router.push).toHaveBeenCalledWith({ path: '/login' })
+    expect(router.push).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/dashboard' } })
   })
 
   it('已在登录页时不再重复跳转', () => {
@@ -113,6 +114,51 @@ describe('响应拦截器（鉴权跳转与 ResultEntity 归一化）', () => {
     const headers = { 'x-trace': '1' }
     const normalized = await responseError({ response: { data: body, status: 500, headers } })
     expect(normalized).toEqual({ data: body, status: 500, headers })
+  })
+
+  // Regression: a dead session left its local copy in localStorage and sent the user to a bare
+  // /login: signing in again landed on the dashboard whatever page they were working on
+  it('401：清掉本地登录态（只清登录态的键），并带着当前页面去登录页', async () => {
+    localStorage.setItem('token', 'dead')
+    localStorage.setItem('username', 'bob')
+    localStorage.setItem('locale', 'en-US')
+    const router = fakeRouter('/interface/list')
+    const { responseError } = registerInterceptors(router)
+
+    await responseError({ response: { data: { code: 401, message: 'expired' }, status: 401 } })
+
+    expect(localStorage.getItem('token')).toBeNull()
+    expect(localStorage.getItem('username')).toBeNull()
+    expect(localStorage.getItem('locale')).toBe('en-US')
+    expect(router.push).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/interface/list' } })
+  })
+
+  it('401：回跳目标是带查询串的完整路径', () => {
+    const router = fakeRouter('/interface/detail', '/interface/detail?id=7&commitId=9')
+
+    redirectToLoginIfAuthError({ code: 401 }, router, vi.fn())
+
+    expect(router.push).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/interface/detail?id=7&commitId=9' } })
+  })
+
+  it('已在登录页时的 401：既不跳转，也不清登录态', () => {
+    localStorage.setItem('token', 'tok')
+    const router = fakeRouter('/login')
+
+    redirectToLoginIfAuthError({ code: 401 }, router, vi.fn())
+
+    expect(router.push).not.toHaveBeenCalled()
+    expect(localStorage.getItem('token')).toBe('tok')
+  })
+
+  it('403 与业务 404 不是登录失效：登录态原样保留', () => {
+    localStorage.setItem('token', 'tok')
+    const notify = vi.fn()
+
+    redirectToLoginIfAuthError({ code: 403, message: 'denied' }, fakeRouter('/dashboard'), notify)
+    redirectToLoginIfAuthError({ code: 404, message: 'gone' }, fakeRouter('/dashboard'), notify)
+
+    expect(localStorage.getItem('token')).toBe('tok')
   })
 
   it('非 ResultEntity 错误（无 code 字段）原样 reject', async () => {

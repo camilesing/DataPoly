@@ -4,7 +4,8 @@
 // axios 1.x 起拦截器里的 config.headers 是 AxiosHeaders 实例，统一经 setHeader
 // 写入以同时兼容实例与普通对象两种形态。
 
-import { getAuth } from '../utils/authStorage'
+import { clearAuth, getAuth } from '../utils/authStorage'
+import { loginLocation } from '../utils/authGuard'
 import { noteAuthMessage } from '../utils/popupGate'
 
 export function setHeader (config, name, value) {
@@ -26,7 +27,11 @@ export function redirectToLoginIfAuthError (body, router, notifyError) {
     noteAuthMessage(body.message)
     // Only redirect when not already on the login page
     if (router.currentRoute.path !== '/login') {
-      router.push({path: '/login'}).catch(() => {
+      // The session is dead: its local copy goes with it (through authStorage, the one place that
+      // owns the keys), and the page the user was on is named in ?redirect=, so that signing in
+      // again lands back on it instead of on the dashboard
+      clearAuth()
+      router.push(loginLocation(router.currentRoute)).catch(() => {
       })
     }
     return

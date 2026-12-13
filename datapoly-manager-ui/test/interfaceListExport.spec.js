@@ -86,7 +86,8 @@ describe('interface list: batch export', () => {
     await methods.handleBatchExport.call(page)
     expect(page.downloadFile).not.toHaveBeenCalled()
     expect(page.$alert).not.toHaveBeenCalled()
-    expect(page.$router.push).toHaveBeenCalledWith({ path: '/login' })
+    // the 401 handling names the page the user was on, so that signing in again returns there
+    expect(page.$router.push).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/interface/list' } })
   })
 
   // The UI may run cross-origin from the manager (npm run dev does): CORS then keeps the
