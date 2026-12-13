@@ -57,6 +57,14 @@ public class SecurityConfiguration {
      * {@code /eureka/**} must stay open for executor/gateway registration, the rest are the
      * built-in UI, swagger, actuator and health probes.
      *
+     * <p>{@code /error} is written as two patterns on purpose. This list is read by two matchers with
+     * different syntax — the chain builds {@code MvcRequestMatcher}s (PathPattern semantics) while the token
+     * filter skips with {@code AntPathRequestMatcher}s. The former single {@code /error**} meant "/error plus
+     * anything else inside that one segment" to both: the error page passed (on REQUEST and on the ERROR
+     * dispatch alike), so did siblings such as {@code /errors}, but {@code /error/<anything>} was refused
+     * with 401. {@code /error} and {@code /error/**} name the error page and its sub-paths — and nothing
+     * else — to both matchers.
+     *
      * <p>Public so the tests build the filter under test from this very list instead of a copy.
      */
     public static final List<String> PERMIT_ALL_PATTERNS = List.of(
@@ -77,7 +85,8 @@ public class SecurityConfiguration {
             "/swagger-ui/**",
             "/actuator/**",
             "/eureka/**",
-            "/error**",
+            "/error",
+            "/error/**",
             Constants.MANAGER_API_V1 + "/health/**");
 
     /**
@@ -87,17 +96,27 @@ public class SecurityConfiguration {
     @Value("${datapoly.manager.http-status-mapping.enabled:true}")
     private boolean httpStatusMappingEnabled;
 
-    /** CORS allowed origins (S5/H7), the same property the former MVC-only CORS config used. */
-    @Value("${datapoly.cors.allowed-origins:*}")
+    /**
+     * CORS allowed origins (S5/H7), comma-separated; the same property the former MVC-only CORS config used.
+     * Empty by default: CORS is off until origins are configured explicitly. {@code *} is the former default
+     * and re-opens every unauthenticated endpoint ({@code /user/login}, {@code /mcp/**}, {@code /eureka/**})
+     * to any page a browser in the intranet has open.
+     */
+    @Value("${datapoly.cors.allowed-origins:}")
     private String allowedOrigins;
 
     @Bean
     public SecurityFilterChain managerFilterChain(HttpSecurity http, LoginSessionService loginSessionService,
                                                   SystemUserDao systemUserDao) throws Exception {
+        // Security headers keep their defaults (X-Content-Type-Options, X-Frame-Options: DENY, HSTS on HTTPS,
+        // no-store): nothing the manager serves is framed by another page — the one iframe of the built-in UI
+        // embeds the executor's apidoc through the gateway, not a manager response — and none of its
+        // endpoints depends on a cached response. That includes the content-hashed assets under /static/**,
+        // which the browser used to cache heuristically and now fetches again on every page load; a resource
+        // handler that states its own Cache-Control keeps it, the default writer only fills in a response
+        // that carries no cache policy.
         http.csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-                // The built-in UI predates security headers; keep responses byte-identical to before
-                .headers(headers -> headers.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
@@ -146,11 +165,16 @@ public class SecurityConfiguration {
     public CorsConfigurationSource corsConfigurationSource() {
         String[] origins = splitOrigins();
         boolean wildcard = (1 == origins.length && CORS_ALL.equals(origins[0]));
+        // No origins at all is still a configuration, not "CORS off": registered for every path, it makes
+        // Spring's CORS processor reject a cross-origin request itself (403, "Invalid CORS request") instead
+        // of answering it and leaving only the browser to hide the response — which would still let a
+        // cross-origin page *send* a simple request. Same-origin requests never reach the CORS check.
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOriginPatterns(List.of(origins));
         config.setAllowedMethods(Arrays.asList("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"));
-        // Only an explicit origin whitelist may carry credentials — same rule as the former MVC mapping
-        config.setAllowCredentials(!wildcard);
+        // Only an explicit origin whitelist may carry credentials — same rule as the former MVC mapping;
+        // never {@code *}, and nothing to carry credentials for when no origin is allowed
+        config.setAllowCredentials(!wildcard && 0 != origins.length);
         config.setMaxAge(3600L);
         config.setAllowedHeaders(List.of(CORS_ALL));
 
