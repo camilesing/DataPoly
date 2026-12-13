@@ -5,6 +5,8 @@ import { loadViewOptions, httpOf } from './helpers/sfcScript'
 const view = loadViewOptions('../../src/views/user/manage.vue')
 const methods = view.methods
 
+const EFFECTIVE = '/datapoly/manager/api/v1/user/permission/effective'
+
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
 // jsdom leaves window.alert unimplemented; the failure branch calls it
@@ -32,9 +34,13 @@ function pageOf () {
   })
 }
 
-const granted = (module, actions) => ({ module, actions })
+// What /user/permission/effective answers: an explicit row...
+const granted = (module, actions) => ({ module, actions, customized: true })
+// ...and a module without one, which is read-only for a USER
+const byDefault = module => ({ module, actions: ['R'], customized: false })
 const NO_ACTIONS = { R: false, C: false, U: false, D: false, X: false }
 const actionsOf = (page, module) => page.permissionRows.find(row => row.module === module).actions
+const customizedOf = (page, module) => page.permissionRows.find(row => row.module === module).customized
 
 // Click alice's row, then bob's, and keep both answers in hand
 function clickTwo (page) {
@@ -53,23 +59,36 @@ describe('user permissions: two users clicked in a row', () => {
     const page = pageOf()
     const { alice, bob } = clickTwo(page)
 
-    bob.resolve({ data: { code: 0, data: [granted('API', ['R', 'X'])] } })
+    bob.resolve({ data: { code: 0, data: [granted('API', ['R', 'X']), byDefault('FIREWALL')] } })
     await flush()
     expect(page.permissionVisible).toBe(true)
     expect(page.permissionTarget).toBe('bob')
     expect(actionsOf(page, 'API')).toEqual({ ...NO_ACTIONS, R: true, X: true })
+    // a module without a configured row is read-only, not empty
+    expect(actionsOf(page, 'FIREWALL')).toEqual({ ...NO_ACTIONS, R: true })
+    expect(customizedOf(page, 'FIREWALL')).toBe(false)
 
     alice.resolve({ data: { code: 0, data: [granted('FIREWALL', ['R', 'C', 'U', 'D', 'X'])] } })
     await flush()
     // still bob's matrix on screen
     expect(actionsOf(page, 'API')).toEqual({ ...NO_ACTIONS, R: true, X: true })
-    expect(actionsOf(page, 'FIREWALL')).toEqual(NO_ACTIONS)
+    expect(actionsOf(page, 'FIREWALL')).toEqual({ ...NO_ACTIONS, R: true })
 
     page.$http.mockReturnValueOnce(Promise.resolve({ data: { code: 0 } }))
     methods.handleSavePermissions.call(page)
     const save = page.$http.mock.calls[page.$http.mock.calls.length - 1][0]
     expect(save.url).toBe('/datapoly/manager/api/v1/user/permission/update')
     expect(JSON.parse(save.data)).toEqual({ username: 'bob', items: [{ module: 'API', actions: ['R', 'X'] }] })
+  })
+
+  it('the rows come from the effective matrix, asked for by username', async () => {
+    const page = pageOf()
+    page.$http.get.mockReturnValueOnce(Promise.resolve({ data: { code: 0, data: [] } }))
+    methods.handlePermissions.call(page, { username: 'bob', role: 'USER' })
+    await flush()
+    const [url, config] = page.$http.get.mock.calls[0]
+    expect(url).toBe(EFFECTIVE)
+    expect(config).toEqual({ params: { username: 'bob' } })
   })
 
   it('a failure of the earlier click is not reported', async () => {
