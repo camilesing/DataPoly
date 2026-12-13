@@ -5,6 +5,7 @@ import org.apache.ibatis.builder.BuilderException;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -106,6 +107,34 @@ public class SqlXmlTextsTest {
             Assert.assertTrue(e.getMessage(), e.getMessage().contains("</IF>"));
             Assert.assertTrue(e.getMessage(), e.getMessage().contains("</if>"));
         }
+    }
+
+    @Test
+    public void closingTagInAStringLiteralIsRejectedWithTheWayOut() {
+        try {
+            SqlXmlTexts.toXmlSafe("select regexp_replace(c, '</p>', '') from t");
+            Assert.fail("expected an unknown closing tag to be reported");
+        } catch (BuilderException e) {
+            // the rejection is unchanged — a BuilderException naming the element — and now says how a
+            // literal is written instead
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("Unknown element </p>"));
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("string literal"));
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("&lt;/"));
+        }
+    }
+
+    @Test
+    public void aLiteralIsWrittenWithTheEntityAndReadsBackAsTyped() {
+        // '&lt;/' is an entity reference: copied verbatim, and decoded by the XML parser — so the
+        // statement handed on carries the '</' the author meant
+        String escaped = "select regexp_replace(c, '&lt;/p>', '') from t";
+        Assert.assertEquals(escaped, SqlXmlTexts.toXmlSafe(escaped));
+        SqlMeta meta = new XmlSqlTemplate(escaped).process(new HashMap<String, Object>());
+        Assert.assertTrue(meta.getSql(), meta.getSql().contains("'</p>'"));
+
+        // '</' with nothing nameable after it is not a tag and never was: still written as it is
+        Assert.assertEquals("select regexp_replace(c, '&lt;/?[a-z]+>', '') from t",
+                SqlXmlTexts.toXmlSafe("select regexp_replace(c, '</?[a-z]+>', '') from t"));
     }
 
     @Test

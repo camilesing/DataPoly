@@ -38,6 +38,13 @@ final class SqlXmlTexts {
     private static final String MARKUP_HINT =
             "Supported dynamic tags: " + String.join(", ", XmlScriptBuilder.DYNAMIC_TAGS)
                     + "; comparisons are written '<' or '<=', with no slash.";
+    /**
+     * The way out for the one rejection that has no typo to fix: '</' followed by a name is not SQL at all
+     * unless it is a closing tag, so it is reported — but a string literal may legitimately hold markup
+     * ({@code regexp_replace(c, '</p>', '')}), and there the text must be written as the entity.
+     */
+    private static final String LITERAL_HINT =
+            "If this is text inside a string literal, write '&lt;/' instead of '</'.";
 
     private SqlXmlTexts() {
     }
@@ -94,7 +101,8 @@ final class SqlXmlTexts {
                     + (closing ? "</" : "<") + name.toLowerCase(Locale.ROOT) + ">. " + MARKUP_HINT);
         }
         if (closing && !name.isEmpty()) {
-            throw new BuilderException("Unknown element </" + name + "> in SQL statement. " + MARKUP_HINT);
+            throw new BuilderException("Unknown element </" + name + "> in SQL statement. " + MARKUP_HINT
+                    + " " + LITERAL_HINT);
         }
         out.append("&lt;");
         return start + 1;
