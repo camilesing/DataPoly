@@ -1,3 +1,8 @@
+<!--
+  DEPRECATED — this page is not mounted on any router and is no longer maintained; it will be
+  removed in a future version. Do not import it from new code: the online API documentation is
+  opened from the interface list (views/interface/list.vue, openOnlineApiDoc).
+-->
 <template>
   <div style="height:auto;">
     <iframe id="iframe"
@@ -12,6 +17,10 @@
  
 <script>
 
+/**
+ * @deprecated Not routed and no longer maintained — this component will be removed in a future
+ *   version. Do not import it from new code (see the notice at the top of this file).
+ */
 export default {
   name: 'SwaggerUI',
   data () {

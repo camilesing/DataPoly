@@ -1,3 +1,8 @@
+<!--
+  DEPRECATED — this page is not mounted on any router and is no longer maintained; it will be
+  removed in a future version. Do not import it from new code: the online interfaces live in
+  views/service/search.vue (list) and views/service/detail.vue (detail).
+-->
 <template>
   <el-card>
     <div ref="box"
@@ -382,6 +387,10 @@ import '@/assets/sysicon/iconfont.js'
 import JsonViewer from 'vue-json-viewer';
 import { fetchAllPages } from '@/utils/pagedFetch'
 
+/**
+ * @deprecated Not routed and no longer maintained — this component will be removed in a future
+ *   version. Do not import it from new code (see the notice at the top of this file).
+ */
 export default {
   data () {
     return {
