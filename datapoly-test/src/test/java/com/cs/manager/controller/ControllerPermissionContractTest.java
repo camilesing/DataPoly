@@ -1,7 +1,11 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.controller;
 
+import com.cs.common.consts.PermissionAction;
+import com.cs.common.consts.PermissionModule;
 import com.cs.core.dto.DataTaskEnumRefreshRequest;
+import com.cs.core.dto.EntitySearchRequest;
+import com.cs.core.dto.McpToolSaveRequest;
 import com.cs.manager.security.RequireAdmin;
 import com.cs.manager.security.RequirePermission;
 import org.junit.Assert;
@@ -189,6 +193,32 @@ public class ControllerPermissionContractTest {
         Method refresh = DataTaskEnumController.class.getMethod("refresh", DataTaskEnumRefreshRequest.class);
         Assert.assertNotNull(refresh.getAnnotation(RequireAdmin.class));
         Assert.assertNull(refresh.getAnnotation(RequirePermission.class));
+    }
+
+    /**
+     * Registering or re-pointing an MCP tool is admin-only: the tool then runs with EVERY data MCP
+     * token through /mcp, so the MCP_TOOL create/update cells must not be matrix grants. Deleting
+     * and listing stay matrix cells (D and R) — the mark is moved, the module is not retired.
+     */
+    @Test
+    public void mcpToolCreateAndUpdateAreAdminOnlyWhileDeleteAndListKeepTheirCells() throws Exception {
+        Method create = McpToolController.class.getMethod("create", McpToolSaveRequest.class);
+        Assert.assertNotNull(create.getAnnotation(RequireAdmin.class));
+        Assert.assertNull(create.getAnnotation(RequirePermission.class));
+
+        Method update = McpToolController.class.getMethod("update", McpToolSaveRequest.class);
+        Assert.assertNotNull(update.getAnnotation(RequireAdmin.class));
+        Assert.assertNull(update.getAnnotation(RequirePermission.class));
+
+        Method delete = McpToolController.class.getMethod("delete", Long.class);
+        Assert.assertNull(delete.getAnnotation(RequireAdmin.class));
+        Assert.assertEquals(PermissionModule.MCP_TOOL, delete.getAnnotation(RequirePermission.class).module());
+        Assert.assertEquals(PermissionAction.D, delete.getAnnotation(RequirePermission.class).action());
+
+        Method listAll = McpToolController.class.getMethod("listAll", EntitySearchRequest.class);
+        Assert.assertNull(listAll.getAnnotation(RequireAdmin.class));
+        Assert.assertEquals(PermissionModule.MCP_TOOL, listAll.getAnnotation(RequirePermission.class).module());
+        Assert.assertEquals(PermissionAction.R, listAll.getAnnotation(RequirePermission.class).action());
     }
 
     private static String idOf(Class<?> controller, Method endpoint) {

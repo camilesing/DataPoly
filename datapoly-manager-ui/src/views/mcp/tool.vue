@@ -14,7 +14,7 @@
           </div>
         </div>
         <div class="right-add-button-group">
-          <el-button v-if="$can('MCP_TOOL','C')" type="primary"
+          <el-button v-if="$isAdmin() && $can('MCP_TOOL','C')" type="primary"
                      size="mini"
                      icon="el-icon-document-add"
                      @click="handleAdd">{{ $t('mcp.add') }}</el-button>
@@ -58,7 +58,7 @@
                          icon="el-icon-document"
                          @click="handleLink(scope.$index, scope.row)"
                          round>{{ $t('mcp.view') }}</el-button>
-              <el-button v-if="$can('MCP_TOOL','U')" size="small"
+              <el-button v-if="$isAdmin() && $can('MCP_TOOL','U')" size="small"
                          type="warning"
                          icon="el-icon-edit"
                          @click="handleUpdate(scope.$index, scope.row)"

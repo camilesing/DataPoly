@@ -345,6 +345,12 @@ Security notes:
   the exposure surface matches the existing data MCP endpoints and only tokens
   separate privileges. In production, reach the manager through an internal
   network/gateway path only.
+- **Creating or modifying a data tool is Admin-only** (`POST /mcp/tool/create` and
+  `/mcp/tool/update` are deliberately outside the permission matrix): once registered,
+  a tool is callable through `/mcp` with **any** MCP token (bypassing the gateway's
+  client-group authorization and the API's `open` flag), so a USER holding the
+  create/update cells of the MCP tools module cannot register one. Listing and deleting
+  tools stay matrix cells (R/D).
 
 ## Permission Control (Role x Module x Action)
 
