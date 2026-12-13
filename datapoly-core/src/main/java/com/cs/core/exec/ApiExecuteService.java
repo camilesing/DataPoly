@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.exec;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.cs.cache.*;
 import com.cs.common.consts.Constants;
@@ -91,6 +92,16 @@ public class ApiExecuteService {
         } catch (IOException e) {
             log.warn("Failed read input body parameters for {}, error:{}", resourceName, e.getMessage());
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, e);
+        } catch (RuntimeException e) {
+            // A body that is not the JSON it claims to be is the caller's mistake: the JSON extractor wraps
+            // the parser's failure, and that bare wrapper used to escape as an anonymous 500 — recorded and
+            // alarmed as a server failure for a request the server should simply have refused. The parser's
+            // message quotes the body, so it is deliberately not logged and never reaches the answer.
+            if (e.getCause() instanceof JsonProcessingException) {
+                log.warn("Malformed JSON body for {}", resourceName);
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.body.json.invalid");
+            }
+            throw e;
         }
     }
 
@@ -134,9 +145,15 @@ public class ApiExecuteService {
         List<Object> results = ApiExecutorEngineFactory
                 .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog)
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
-        Object answer = results.size() > 1 ? results : results.stream().findAny().orElse(null);
+        // The single result as it is, null included: a script whose last statement has no value really
+        // answers [null], and Stream.findAny() throws a NullPointerException on a null element — which
+        // used to turn an empty answer into a 500
+        Object answer = results.size() > 1 ? results : (results.isEmpty() ? null : results.get(0));
         if (ProductTypeEnum.HTTP == dsEntity.getType() && answer instanceof List) {
-            answer = ((List) answer).get(0);
+            List<?> rows = (List<?>) answer;
+            // one row is the answer and several keep the first (pinned behaviour); a response without any
+            // row is an empty answer, not an IndexOutOfBoundsException
+            answer = rows.isEmpty() ? new ArrayList<>() : rows.get(0);
         }
         return ResultEntity.success(answer);
     }

@@ -23,6 +23,7 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -48,7 +49,9 @@ import java.util.function.BiFunction;
  * request parameter merging (header/query/body locations, arrays, objects, defaults,
  * required-missing rejection), the response cache (AUTO/SpEL keys, hit/miss, commitId
  * versioning, hit skips the datasource), datasource resolution errors, ${} policy
- * propagation to the engine, and body extraction dispatch by content type. Collaborators
+ * propagation to the engine, body extraction dispatch by content type, bodies that cannot be
+ * parsed (never served, and how they escape today), the single-row unwrap of an HTTP-type
+ * data source, and an engine that answers nothing. Collaborators
  * are hand-written fakes; the engine is swapped through the factory's engine map and the
  * H2 driver directory stands in for a JDBC driver directory (same style as the other
  * centralized tests in this module).
@@ -956,5 +959,219 @@ public class ApiExecuteServiceTest {
         HttpServletRequest request = request("POST", "application/json", utf8("{\"ids\": [1, \"x\"]}"),
                 Collections.emptyMap(), Collections.emptyMap(), false);
         Assert.assertEquals(Collections.singletonList(ids), merge(request, Collections.singletonList(ids)));
+    }
+
+    // ------------------------------------------------------------------ a body that cannot be served
+
+    /**
+     * The ways a body declared as JSON is unusable while the request itself is well-formed. Each one
+     * fails inside the parser, before any parameter is bound.
+     */
+    private static List<String> malformedJsonBodies() {
+        return Arrays.asList(
+                "{\"name\": \"a\"",     // truncated: the closing brace never arrives
+                "[",                   // a bare array opener
+                "{\"name\": \"a\",}",   // trailing comma
+                "{\"name\": a}");       // an unquoted value
+    }
+
+    private ApiAssignmentEntity bodyParamConfig() {
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setParams(Collections.singletonList(
+                param("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_BODY, false, true, null)));
+        return config;
+    }
+
+    private HttpServletRequest jsonRequest(String body) {
+        return request("POST", "application/json", utf8(body),
+                Collections.emptyMap(), Collections.emptyMap(), false);
+    }
+
+    /**
+     * Whatever a malformed body ends up as, it must not be served: neither the datasource nor the engine
+     * may run for a document that could not be read, otherwise SQL executes with the parameters of half
+     * a request bound — or with none at all. The body is read before anything else in
+     * {@code execute(config, request, ..)}, which is what keeps the engine out of it.
+     */
+    @Test
+    public void malformedJsonBodyNeverReachesTheDatasourceOrTheEngine() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = bodyParamConfig();
+        int raised = 0;
+        for (String body : malformedJsonBodies()) {
+            try {
+                service.execute(config, jsonRequest(body), false);
+                Assert.fail("a body that does not parse must not be answered: " + body);
+            } catch (RuntimeException e) {
+                raised++;
+            }
+        }
+        Assert.assertEquals("every malformed body is refused", malformedJsonBodies().size(), raised);
+        Assert.assertEquals("the datasource is not even looked up", 0, dao.getByIdCalls.get());
+        Assert.assertEquals("the engine must never run for a body that does not parse",
+                0, recordingEngine.paramCalls.size());
+    }
+
+    /**
+     * A broken JSON body is the caller's mistake and gets the answer this service owns for client
+     * faults: {@code CommonException(ERROR_INVALID_ARGUMENT)}, which the executor's
+     * AuthenticationFilter turns into HTTP 400. The JSON extractor wraps the parser's failure in a
+     * RuntimeException; left alone that wrapper escaped as an anonymous 500, recorded and alarmed as
+     * a server failure for a request the server should simply have refused.
+     */
+    @Test
+    public void malformedJsonBodyIsRefusedAsAnInvalidArgumentAndNothingRuns() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = bodyParamConfig();
+        for (String body : malformedJsonBodies()) {
+            CommonException refused = null;
+            try {
+                service.execute(config, jsonRequest(body), false);
+                Assert.fail("a body that does not parse must not be answered: " + body);
+            } catch (CommonException e) {
+                refused = e;
+            }
+            String of = "for body " + body;
+            Assert.assertNotNull(of + " is refused as a client error", refused);
+            Assert.assertEquals(of, ResponseErrorCode.ERROR_INVALID_ARGUMENT, refused.getCode());
+            // the parser's message quotes the body: none of it may reach the answer
+            Assert.assertFalse(of, String.valueOf(refused.getMessage()).contains("s3cret"));
+        }
+        Assert.assertEquals("the datasource is not even looked up", 0, dao.getByIdCalls.get());
+        Assert.assertEquals("the engine must never run for a body that does not parse",
+                0, recordingEngine.paramCalls.size());
+    }
+
+    /**
+     * {@code charset=UTF-8} in the content type is not policed: bytes that are not valid UTF-8 are
+     * decoded leniently (U+FFFD per bad byte) and the request is served with that value. Pinned so
+     * that a stricter decoder — which would turn such a request into an error — cannot slip in
+     * unnoticed.
+     */
+    @Test
+    public void nonUtf8BytesInAJsonBodyAreDecodedLenientlyNotRejected() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = bodyParamConfig();
+        byte[] body = concat(utf8("{\"name\": \"a"), new byte[]{(byte) 0xFF, (byte) 0xFE}, utf8("\"}"));
+
+        ResultEntity<Object> result = service.execute(config, request("POST", "application/json", body,
+                Collections.emptyMap(), Collections.emptyMap(), false), false);
+
+        Assert.assertEquals(Integer.valueOf(ResponseErrorCode.SUCCESS.getCode()), result.getCode());
+        Assert.assertEquals("a\uFFFD\uFFFD", recordingEngine.paramCalls.get(0).get("name"));
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        int length = 0;
+        for (byte[] part : parts) {
+            length += part.length;
+        }
+        byte[] all = new byte[length];
+        int at = 0;
+        for (byte[] part : parts) {
+            System.arraycopy(part, 0, all, at, part.length);
+            at += part.length;
+        }
+        return all;
+    }
+
+    // ------------------------------------------------------------------ HTTP-type data source
+
+    /**
+     * Points the service at an HTTP-type data source. {@code DataSourceUtils.getHikariDataSource} probes
+     * a new pool with the type's own statement ("GET /"), which H2 cannot answer, so the H2 pool is
+     * created for the MySQL-typed twin first: {@code DataSourceEntity.isSame} does not compare the type,
+     * and the HTTP-typed row with otherwise identical fields reuses that pool.
+     */
+    private void useHttpDatasource() throws Exception {
+        poolOf(dataSourceEntity());
+        DataSourceEntity http = dataSourceEntity();
+        http.setType(ProductTypeEnum.HTTP);
+        dao.entity = http;
+        DriverLoadService driverLoadService = new DriverLoadService();
+        Map<ProductTypeEnum, Map<String, File>> drivers = new HashMap<>();
+        drivers.put(ProductTypeEnum.MYSQL, Collections.singletonMap("test", h2DriverDir()));
+        drivers.put(ProductTypeEnum.HTTP, Collections.singletonMap("test", h2DriverDir()));
+        injectField(driverLoadService, "drivers", drivers);
+        injectField(service, "driverLoadService", driverLoadService);
+    }
+
+    private void assertSuccessData(Object expected) {
+        ResultEntity<Object> result = service.execute(config(CacheKeyTypeEnum.NONE), Collections.emptyMap(), false);
+        Assert.assertEquals(Integer.valueOf(ResponseErrorCode.SUCCESS.getCode()), result.getCode());
+        Assert.assertEquals(expected, result.getData());
+    }
+
+    /**
+     * An HTTP-type data source is read through the SQL engine like any other: the driver answers one
+     * row whose columns carry the response, the engine hands back {@code [rows]}, and doExecute
+     * unwraps it with {@code ((List) answer).get(0)} — one row is the assumption behind that code.
+     */
+    @Test
+    public void httpDatasourceAnswerIsUnwrappedToItsSingleRow() throws Exception {
+        useRecordingEngine();
+        useHttpDatasource();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("body", "[{\"id\":1}]");
+        recordingEngine.response = Collections.<Object>singletonList(new ArrayList<>(Collections.singletonList(row)));
+        assertSuccessData(row);
+
+        // more than one row: still only the first is answered (the HTTP driver is expected to produce one)
+        Map<String, Object> other = new LinkedHashMap<>();
+        other.put("body", "second");
+        recordingEngine.response = Collections.<Object>singletonList(new ArrayList<>(Arrays.asList(row, other)));
+        assertSuccessData(row);
+    }
+
+    /**
+     * A response that carries no rows at all (an empty list) comes back from the engine as one empty
+     * row list. That is an empty answer, not an IndexOutOfBoundsException turned 500 (the unwrap used
+     * to read element 0 of it unconditionally).
+     */
+    @Test
+    public void httpDatasourceAnswerWithoutRowsAnswersAnEmptyResult() throws Exception {
+        useRecordingEngine();
+        useHttpDatasource();
+        recordingEngine.response = Collections.<Object>singletonList(new ArrayList<>());
+        assertSuccessData(Collections.emptyList());
+    }
+
+    /**
+     * The shapes next to the empty one that do get through: one null row, one empty row, and no
+     * script result at all are answered as an empty result — nothing is dereferenced.
+     */
+    @Test
+    public void httpDatasourceAnswerWithOneNullOrEmptyRowAnswersAnEmptyResult() throws Exception {
+        useRecordingEngine();
+        useHttpDatasource();
+
+        // one null row
+        recordingEngine.response = Collections.<Object>singletonList(new ArrayList<>(Collections.singletonList(null)));
+        assertSuccessData(null);
+        // one empty row
+        recordingEngine.response = Collections.<Object>singletonList(
+                new ArrayList<>(Collections.singletonList(new LinkedHashMap<>())));
+        assertSuccessData(Collections.emptyMap());
+        // no script produced a result
+        recordingEngine.response = new ArrayList<>();
+        assertSuccessData(null);
+    }
+
+    // ------------------------------------------------------------------ an engine that answers nothing
+
+    /**
+     * The one shape that used to be lost: a single null result. A one-element list was unwrapped with
+     * Stream.findAny(), which throws a NullPointerException when the element it selects is null, so the
+     * orElse(null) that showed what was meant (an empty answer) was never reached. The script engine
+     * really produces this shape: a script whose last statement has no value evaluates to null, and
+     * the engine returns exactly [null].
+     */
+    @Test
+    public void aSingleNullEngineResultAnswersAnEmptyResult() throws Exception {
+        useRecordingEngine();
+        recordingEngine.response = Collections.<Object>singletonList(null);
+        assertSuccessData(null);
+        Assert.assertEquals("the engine did run: the answer is read from its (empty) result",
+                1, recordingEngine.paramCalls.size());
     }
 }
