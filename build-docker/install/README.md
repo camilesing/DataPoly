@@ -49,6 +49,15 @@ compose 会启动 4 个容器（专用 bridge 网络 `datapoly-net`，仅 gatewa
 > `serverTimezone=Asia/Shanghai`（及容器 `TZ=Asia/Shanghai`）对齐为北京时间；自建数据库时
 > 请做同样对齐，否则 `TIMESTAMP` 列读回会偏移 8 小时。
 
+> 应用侧的这两个 JDBC 参数缺省即 `serverTimezone=Asia/Shanghai`、`useSSL=false`，由环境变量 `MYSQLDB_SERVER_TIMEZONE`、
+> `MYSQLDB_USE_SSL` 决定（三个服务读同一套变量）。compose 默认**不透传**它们：确需修改时，在覆盖文件里给三个服务的
+> `environment` 加上对应变量；改了时区，MySQL 的 `--default-time-zone=+08:00` 也要同步改成同一时区。
+
+> 管理端口：三个应用容器各有一个 **仅容器网络内可达** 的 actuator 管理端口（manager `18090`、gateway `18091`、
+> executor `18092`），提供 `health`/`info`/`metrics` 且**无鉴权**，供 compose 健康检查与拓扑页取节点指标。
+> 它没有发布到宿主机（`ports` 只有 gateway 的 8091），也不要经负载均衡/反向代理对外暴露；服务端口
+> 8090/8091/8092 上不再有 `/actuator/**`。
+
 ## 三、安全相关变量
 
 | 变量 | 默认 | 说明 |

@@ -104,6 +104,19 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 > `--default-time-zone=+08:00`, matching the JDBC `serverTimezone=Asia/Shanghai` and the container `TZ=Asia/Shanghai`.
 > Keep the same alignment with a self-managed database (MySQL session timezone `+08:00`); otherwise `TIMESTAMP`
 > columns read back with an 8-hour shift.
+>
+> The values above are the JDBC connection **defaults**. Two MySQL connection settings are decided by the deployment
+> environment through environment variables (the three services read the same set):
+>
+> | Environment variable | Default | Meaning |
+> |---|---|---|
+> | `MYSQLDB_SERVER_TIMEZONE` | `Asia/Shanghai` | JDBC `serverTimezone`. Set it when deploying in another zone and keep the database session timezone aligned (a compose deployment must also change MySQL's `--default-time-zone`) |
+> | `MYSQLDB_USE_SSL` | `false` | JDBC `useSSL`. Keep it off for intranet/demo deployments; set `true` when the database requires TLS |
+>
+> The JDBC URL no longer carries `allowMultiQueries`: only single statements run against the metadata store (Liquibase and
+> MyBatis both send them one by one), so the upgrade is not affected. compose does not forward these two variables by
+> default; add them to the services' `environment` in an override file when they really need to change.
+
 
 (3) Bare-metal deployment:
 
@@ -114,7 +127,8 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 > When using PostgreSQL, set `DB_TYPE` to `postgres` in `config.ini` and configure the `PGDB_` prefixed parameters.
 >
 > The database session timezone must match the application: set `default-time-zone='+08:00'` on MySQL
-> (`timezone = 'Asia/Shanghai'` on PostgreSQL), aligned with the JDBC `serverTimezone=Asia/Shanghai` as Beijing time.
+> (`timezone = 'Asia/Shanghai'` on PostgreSQL), aligned with the JDBC `serverTimezone=Asia/Shanghai` (the default; change it
+> through the environment variable `MYSQLDB_SERVER_TIMEZONE`) as Beijing time.
 
 - Step 2: Modify the `datapoly-release-x.x.x/conf/config.ini` configuration file
 

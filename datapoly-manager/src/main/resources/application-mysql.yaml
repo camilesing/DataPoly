@@ -1,7 +1,10 @@
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://${MYSQLDB_HOST}:${MYSQLDB_PORT}/${MYSQLDB_NAME}?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF8&autoReconnect=true&useSSL=false&allowMultiQueries=true&failOverReadOnly=false&connectTimeout=30000&serverTimezone=Asia/Shanghai
+    # 不带 allowMultiQueries：元库只执行单语句（Liquibase 逐条拆分下发、MyBatis 均为单条映射），
+    # 一条注入也跑不了语句堆。useSSL / serverTimezone 由部署环境决定：缺省与此前一致（内网不启用 SSL、
+    # Asia/Shanghai），经环境变量 MYSQLDB_USE_SSL=true、MYSQLDB_SERVER_TIMEZONE=<时区> 覆盖
+    url: jdbc:mysql://${MYSQLDB_HOST}:${MYSQLDB_PORT}/${MYSQLDB_NAME}?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF8&autoReconnect=true&useSSL=${MYSQLDB_USE_SSL:false}&failOverReadOnly=false&connectTimeout=30000&serverTimezone=${MYSQLDB_SERVER_TIMEZONE:Asia/Shanghai}
     username: ${MYSQLDB_USERNAME}
     password: ${MYSQLDB_PASSWORD}
     hikari:

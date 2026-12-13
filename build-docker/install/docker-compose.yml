@@ -16,7 +16,9 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-123456}
       MYSQL_ROOT_HOST: '%'
     # 会话时区对齐 +08:00（北京时间）：与应用 JDBC serverTimezone=Asia/Shanghai 一致，
-    # 否则 TIMESTAMP 读回会按 UTC 壁钟 + 上海解释偏移 8 小时
+    # 否则 TIMESTAMP 读回会按 UTC 壁钟 + 上海解释偏移 8 小时。
+    # 应用侧改了 MYSQLDB_SERVER_TIMEZONE（compose 默认不透传，需自行加进服务的 environment）时，
+    # 这里的 --default-time-zone 须同步改成同一时区
     command: --default-time-zone=+08:00
     healthcheck:
       test: [ "CMD", "mysql", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-123456}" ,"-e"," select 1 " ]

@@ -95,6 +95,17 @@ sh build-docker/build_and_push_image.sh
 > `--default-time-zone=+08:00` 启动，与本应用 JDBC 的 `serverTimezone=Asia/Shanghai` 及容器
 > `TZ=Asia/Shanghai` 对齐；使用自建数据库时请保持同样对齐（MySQL 会话时区设为 `+08:00`），
 > 否则 `TIMESTAMP` 列读回会偏移 8 小时。
+>
+> 上面是 JDBC 连接的**缺省值**。MySQL 连接的两个参数由部署环境经环境变量决定（三个服务读同一套变量）：
+>
+> | 环境变量 | 缺省 | 说明 |
+> |---|---|---|
+> | `MYSQLDB_SERVER_TIMEZONE` | `Asia/Shanghai` | JDBC `serverTimezone`。部署在其他时区时设置，并让数据库会话时区与之一致（compose 部署还要同步修改 MySQL 的 `--default-time-zone`） |
+> | `MYSQLDB_USE_SSL` | `false` | JDBC `useSSL`。内网/演示部署保持关闭；数据库要求 TLS 时设为 `true` |
+>
+> JDBC URL 不再带 `allowMultiQueries`：元库上只执行单条语句（Liquibase 与 MyBatis 都逐条下发），升级不受影响。
+> compose 默认不透传这两个变量，确需修改时在覆盖文件里给服务的 `environment` 加上。
+
 
 (3) 物理机方式部署
 
@@ -105,7 +116,8 @@ sh build-docker/build_and_push_image.sh
 > 当使用PostgreSQL数据库时，config.ini里的DB_TYPE配置postgres,并需要配置 PGDB_ 前缀的参数
 >
 > 数据库会话时区需要与应用保持一致：MySQL 设置 `default-time-zone='+08:00'`（PostgreSQL 设置
-> `timezone = 'Asia/Shanghai'`），与 JDBC 接口 `serverTimezone=Asia/Shanghai` 对齐为北京时间。
+> `timezone = 'Asia/Shanghai'`），与 JDBC 接口 `serverTimezone=Asia/Shanghai`（缺省值，改它用环境变量
+> `MYSQLDB_SERVER_TIMEZONE`）对齐为北京时间。
 
 - 步骤2：修改datapoly-release-x.x.x/conf/config.ini配置文件
 
