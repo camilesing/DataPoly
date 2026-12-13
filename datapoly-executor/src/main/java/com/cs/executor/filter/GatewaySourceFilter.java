@@ -3,6 +3,7 @@
 package com.cs.executor.filter;
 
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.common.util.InetUtils;
 import com.cs.core.util.ResponseWriteUtils;
 import com.google.common.base.Charsets;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +15,6 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
 import java.security.MessageDigest;
-import java.util.Objects;
 
 /**
  * Executor gateway source check filter (S2): rejects direct access that bypasses the gateway.
@@ -29,6 +29,9 @@ import java.util.Objects;
  *       {@code datapoly.executor.gateway.auth-token} is configured, it must match in constant time.</li>
  * </ol>
  * Note: no forwarded headers (X-Forwarded-For etc.) are trusted; only {@code getRemoteAddr()} is used.
+ * The client address the gateway passes along ({@code X-DATAPOLY-Client-IP}) plays no part in this
+ * decision — {@code ClientTokenController} reads it, for the lockout key only, through the shared
+ * {@code ClientAddressResolver}, and only for a peer this filter admits.
  * Escape hatch: {@code datapoly.executor.gateway.enabled=false}.
  */
 @Slf4j
@@ -37,10 +40,13 @@ public class GatewaySourceFilter implements Filter {
 
     public static final String GATEWAY_TOKEN_HEADER = "X-DATAPOLY-Gateway-Token";
 
+    /** The shipped value of {@code datapoly.executor.gateway.trusted-cidrs}; read in one more place below. */
+    public static final String DEFAULT_TRUSTED_CIDRS = "127.0.0.1,::1";
+
     @Value("${datapoly.executor.gateway.enabled:true}")
     private boolean enabled;
 
-    @Value("${datapoly.executor.gateway.trusted-cidrs:127.0.0.1,::1}")
+    @Value("${datapoly.executor.gateway.trusted-cidrs:" + DEFAULT_TRUSTED_CIDRS + "}")
     private String trustedCidrs;
 
     @Value("${datapoly.executor.gateway.auth-token:}")
@@ -90,106 +96,15 @@ public class GatewaySourceFilter implements Filter {
     }
 
     private boolean isTrustedAddress(String remoteAddr) {
-        if (StringUtils.isBlank(remoteAddr)) {
-            return false;
-        }
-        for (String pattern : trustedCidrs.split(",")) {
-            if (matches(pattern.trim(), remoteAddr)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static final java.util.concurrent.atomic.AtomicBoolean CIDR_MISCONFIG_WARNED =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
-
-    static boolean matches(String pattern, String addr) {
-        if (StringUtils.isBlank(pattern) || StringUtils.isBlank(addr)) {
-            return false;
-        }
-        pattern = normalizeIpv4Mapped(pattern);
-        addr = normalizeIpv4Mapped(addr);
-        if (pattern.equals(addr)) {
-            return true;
-        }
-        if (isLoopback(pattern) && isLoopback(addr)) {
-            return true;
-        }
-        if (pattern.contains("/")) {
-            String[] parts = pattern.split("/");
-            // "10.0.0.0/" (no prefix length) previously caused ArrayIndexOutOfBoundsException —
-            // malformed entries fail closed and are reported once
-            if (2 != parts.length || StringUtils.isBlank(parts[0])) {
-                if (CIDR_MISCONFIG_WARNED.compareAndSet(false, true)) {
-                    log.error("Malformed trusted-cidrs entry [{}] in datapoly.executor.gateway.trusted-cidrs; entry ignored (fail-closed)",
-                            pattern);
-                }
-                return false;
-            }
-            int prefix;
-            try {
-                prefix = Integer.parseInt(parts[1]);
-            } catch (NumberFormatException e) {
-                return false;
-            }
-            if (prefix < 0 || prefix > 32) {
-                return false;
-            }
-            return isIPv4InCidr(parts[0], addr, prefix);
-        }
-        return false;
-    }
-
-    private static boolean isIPv4InCidr(String network, String addr, int prefix) {
-        long networkBits = ipv4ToLong(network);
-        long addrBits = ipv4ToLong(addr);
-        if (networkBits < 0 || addrBits < 0) {
-            return false;
-        }
-        if (0 == prefix) {
-            return true;
-        }
-        long mask = (32 == prefix) ? 0xFFFFFFFFL : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-        return (networkBits & mask) == (addrBits & mask);
-    }
-
-    private static long ipv4ToLong(String ip) {
-        String[] parts = ip.split("\\.");
-        if (4 != parts.length) {
-            return -1L;
-        }
-        long value = 0L;
-        for (String part : parts) {
-            try {
-                int octet = Integer.parseInt(part);
-                if (octet < 0 || octet > 255) {
-                    return -1L;
-                }
-                value = (value << 8) | octet;
-            } catch (NumberFormatException e) {
-                return -1L;
-            }
-        }
-        return value;
-    }
-
-    private static boolean isLoopback(String addr) {
-        return Objects.equals("127.0.0.1", addr)
-                || Objects.equals("::1", addr)
-                || Objects.equals("0:0:0:0:0:0:0:1", addr);
+        return InetUtils.matchesAny(trustedCidrs, remoteAddr);
     }
 
     /**
-     * Strips the IPv4-mapped IPv6 prefix ({@code ::ffff:a.b.c.d} → {@code a.b.c.d}) so the
-     * IPv4-only exact/CIDR/loopback rules apply to dual-stack remotes; anything else is
-     * returned unchanged (and then simply fails to match IPv4 rules, i.e. fail-closed).
+     * One rule of the list against one address. Kept as the filter's public face of the matching,
+     * which lives in {@link InetUtils} since the manager's trusted-proxy rules use the very same judge.
      */
-    private static String normalizeIpv4Mapped(String addr) {
-        if (addr.regionMatches(true, 0, "::ffff:", 0, 7) && addr.indexOf('.', 7) > 0) {
-            return addr.substring(7);
-        }
-        return addr;
+    static boolean matches(String pattern, String addr) {
+        return InetUtils.matches(pattern, addr);
     }
 
 }

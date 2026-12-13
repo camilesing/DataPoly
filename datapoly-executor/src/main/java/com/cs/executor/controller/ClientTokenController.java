@@ -4,8 +4,11 @@ package com.cs.executor.controller;
 
 import com.cs.common.dto.*;
 import com.cs.common.exception.*;
+import com.cs.common.util.ClientAddressResolver;
 import com.cs.core.servlet.*;
+import com.cs.executor.filter.GatewaySourceFilter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,11 +27,21 @@ public class ClientTokenController {
     @Resource
     private ClientTokenGuard clientTokenGuard;
 
+    /**
+     * The peers {@code GatewaySourceFilter} admits — one list, no second one to keep in sync: whoever may
+     * forward requests to the executor is the one whose passed-through client address the lockout key
+     * may trust. The address is never used for an access decision.
+     */
+    @Value("${datapoly.executor.gateway.trusted-cidrs:" + GatewaySourceFilter.DEFAULT_TRUSTED_CIDRS + "}")
+    private String trustedCidrs;
+
     @PostMapping(value = "/generate", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity generateToken(@RequestBody Map<String, String> body,
                                       HttpServletRequest request, HttpServletResponse response) {
         String clientId = body.get("clientId");
-        String remoteAddr = request.getRemoteAddr();
+        // Keyed on the client the gateway saw, not on the gateway: every request arrives from the gateway,
+        // so the peer address alone would put all clients of one clientId into a single lockout bucket
+        String remoteAddr = ClientAddressResolver.resolve(request, trustedCidrs);
         try {
             clientTokenGuard.checkAllowed(clientId, remoteAddr);
         } catch (CommonException e) {

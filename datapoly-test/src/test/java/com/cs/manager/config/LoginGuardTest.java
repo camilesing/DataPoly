@@ -4,10 +4,13 @@ package com.cs.manager.config;
 
 import com.cs.common.exception.*;
 import com.cs.manager.WarnLogCapture;
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.*;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -275,6 +278,96 @@ public class LoginGuardTest {
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
         }
+    }
+
+    // ------------------------------------------------------------------
+    // the address dimension of the key
+    // ------------------------------------------------------------------
+
+    private static HttpServletRequest request(final String remoteAddr, final String... clientIpHeaders) {
+        final List<String> values = Arrays.asList(clientIpHeaders);
+        return (HttpServletRequest) Proxy.newProxyInstance(LoginGuardTest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
+                    switch (m.getName()) {
+                        case "getRemoteAddr":
+                            return remoteAddr;
+                        case "getHeaders":
+                            return values.isEmpty() ? Collections.emptyEnumeration() : Collections.enumeration(values);
+                        default:
+                            throw new AssertionError("the address judge reads nothing else, was asked for " + m.getName());
+                    }
+                });
+    }
+
+    /**
+     * The key's address is the peer's — unless the peer is a trusted proxy, in which case it is the
+     * client address the proxy passed in {@code X-DATAPOLY-Client-IP}. Behind the gateway the peer
+     * address alone made every client of a username share one lockout bucket.
+     */
+    @Test
+    public void clientAddressIsTheClientsOnceThePeerIsATrustedProxy() {
+        Assert.assertEquals("10.9.9.9", guard.clientAddress(request("10.9.9.9", "203.0.113.5")));
+
+        guard.trustedProxyCidrs = "10.9.9.9";
+        Assert.assertEquals("203.0.113.5", guard.clientAddress(request("10.9.9.9", "203.0.113.5")));
+        Assert.assertEquals("a dual-stack peer is still that proxy",
+                "203.0.113.5", guard.clientAddress(request("::ffff:10.9.9.9", "203.0.113.5")));
+        guard.trustedProxyCidrs = "127.0.0.1";
+        Assert.assertEquals("a loopback rule covers both loopback spellings",
+                "203.0.113.5", guard.clientAddress(request("0:0:0:0:0:0:0:1", "203.0.113.5")));
+        Assert.assertEquals("203.0.113.5", guard.clientAddress(request("::ffff:127.0.0.1", "203.0.113.5")));
+        guard.trustedProxyCidrs = "10.9.9.9";
+
+        Assert.assertEquals("anybody else's header is a bare claim",
+                "198.51.100.1", guard.clientAddress(request("198.51.100.1", "203.0.113.5")));
+        Assert.assertEquals("no address, no header to trust", null, guard.clientAddress(request(null, "203.0.113.5")));
+    }
+
+    @Test
+    public void aClientAddressThatIsNoIpLiteralLeavesTheKeyOnThePeer() {
+        guard.trustedProxyCidrs = "10.9.9.9";
+        for (String value : new String[]{"unknown", "client.example", "203.0.113.5:8080", "", "203.0.113.5, 203.0.113.6"}) {
+            Assert.assertEquals("not an address: [" + value + "]", "10.9.9.9",
+                    guard.clientAddress(request("10.9.9.9", value)));
+        }
+        Assert.assertEquals("several values name no single client", "10.9.9.9",
+                guard.clientAddress(request("10.9.9.9", "203.0.113.5", "203.0.113.6")));
+        Assert.assertEquals("no header at all", "10.9.9.9", guard.clientAddress(request("10.9.9.9")));
+    }
+
+    /** The shipped default is an empty list: then the header is not so much as read. */
+    @Test
+    public void withoutTrustedProxiesTheHeaderIsNeverRead() {
+        HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(LoginGuardTest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
+                    if ("getRemoteAddr".equals(m.getName())) {
+                        return "10.9.9.9";
+                    }
+                    throw new AssertionError("no trusted proxy configured: the header must not be read ("
+                            + m.getName() + ")");
+                });
+
+        Assert.assertEquals("10.9.9.9", guard.clientAddress(request));
+        guard.trustedProxyCidrs = "  ";
+        Assert.assertEquals("10.9.9.9", guard.clientAddress(request));
+    }
+
+    /** What the callers do: the resolved address is what all three guarded calls are keyed on. */
+    @Test
+    public void theLockoutFollowsTheResolvedAddress() {
+        guard.trustedProxyCidrs = "10.9.9.9";
+        guard.failLockThreshold = 1;
+
+        guard.recordFailure("admin", guard.clientAddress(request("10.9.9.9", "203.0.113.5")));
+
+        try {
+            guard.checkAllowed("admin", guard.clientAddress(request("10.9.9.9", "203.0.113.5")));
+            Assert.fail("that client's bucket must be locked");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
+        }
+        guard.checkAllowed("admin", guard.clientAddress(request("10.9.9.9", "203.0.113.6")));
+        guard.checkAllowed("admin", guard.clientAddress(request("198.51.100.1", "203.0.113.5")));
     }
 
     @SuppressWarnings("unchecked")

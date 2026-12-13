@@ -17,6 +17,8 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.server.RequestPath;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.server.ServerWebExchange;
@@ -31,6 +33,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,8 +50,9 @@ import static org.junit.Assert.*;
  * ClientAddressFilter behavior without a Spring container: firewall allow/deny on both the
  * hot (rules loaded) and cold (lazy load offloaded to boundedElastic) paths, fail-closed 503
  * when rules are unavailable, the /token/generate per-IP rate limit, and rule refresh error handling.
- * Hand-written reactive fakes stand in for ServerWebExchange/ServerHttpRequest/ServerHttpResponse
- * (spring-test is not on the test classpath); mutate() on them copies, the way the real ones do.
+ * Hand-written reactive fakes stand in for ServerWebExchange/ServerHttpRequest/ServerHttpResponse;
+ * mutate() on them copies, the way the real ones do — which the one test that pins the client-IP
+ * header replacement checks against Spring's own mock request as well.
  */
 public class ClientAddressFilterTest {
 
@@ -110,6 +116,112 @@ public class ClientAddressFilterTest {
         assertTrue("body must carry the 403 code, was: " + response.getBody(),
                 response.getBody().contains("\"code\":403"));
         assertTrue("body must mention the denied client address", response.getBody().contains("10.9.9.9"));
+    }
+
+    /**
+     * Regression: the services behind the gateway keyed their lockouts on the peer address, which is
+     * always the gateway's — one bucket for every client of a clientId or username, so a stranger
+     * could lock a client or the administrator out by failing a few times. The gateway now states
+     * the client address it saw itself, as a single value that replaces whatever the caller sent:
+     * a client must not pick its own lockout bucket, nor hide in a victim's.
+     */
+    @Test
+    public void theClientAddressHeaderIsTheGatewaySeenClientAndNothingTheCallerSent() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+
+        FakeExchange exchange = exchange("POST", "/token/generate", "203.0.113.7");
+        ((FakeRequest) exchange.getRequest()).headers.put(Constants.REQUEST_HEADER_CLIENT_IP,
+                new ArrayList<>(Arrays.asList("1.2.3.4", "127.0.0.1")));
+        filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+        ServerHttpRequest seen = chain.calls.get(0).getRequest();
+        assertEquals("exactly one value — the client this gateway saw",
+                Collections.singletonList("203.0.113.7"),
+                seen.getHeaders().get(Constants.REQUEST_HEADER_CLIENT_IP));
+        // the incoming request is never written to: it still carries what the caller sent
+        assertEquals(Arrays.asList("1.2.3.4", "127.0.0.1"),
+                exchange.getRequest().getHeaders().get(Constants.REQUEST_HEADER_CLIENT_IP));
+        assertNotNull("the gateway's own address header stays what it was",
+                seen.getHeaders().getFirst(Constants.REQUEST_HEADER_GATEWAY_IP));
+    }
+
+    /**
+     * The proof with Spring's real request builder rather than the hand-written fakes: a header name
+     * is case-insensitive on the wire, and a caller may spell it any way it likes. Every spelling it
+     * used is gone from the routed request, exactly one value is left, and the incoming request is
+     * not written to.
+     */
+    @Test
+    public void noSpellingOfTheClientAddressHeaderSurvivesWithTheRealRequestBuilder() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/token/generate")
+                .remoteAddress(new InetSocketAddress("203.0.113.7", 34567))
+                .header("x-datapoly-client-ip", "1.2.3.4")
+                .header("X-Datapoly-Client-Ip", "5.6.7.8", "127.0.0.1"));
+
+        filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+        assertEquals(1, chain.calls.size());
+        HttpHeaders seen = chain.calls.get(0).getRequest().getHeaders();
+        List<String> spellings = seen.keySet().stream()
+                .filter(Constants.REQUEST_HEADER_CLIENT_IP::equalsIgnoreCase).toList();
+        assertEquals("one spelling of the name", Collections.singletonList(Constants.REQUEST_HEADER_CLIENT_IP), spellings);
+        assertEquals("one value: the client this gateway saw, none of the forged ones",
+                Collections.singletonList("203.0.113.7"), seen.get(Constants.REQUEST_HEADER_CLIENT_IP));
+        assertEquals("the lower-case lookup is the same header", Collections.singletonList("203.0.113.7"),
+                seen.get("x-datapoly-client-ip"));
+        assertEquals("the incoming request is not written to: the gateway stamps only the copy it forwards",
+                "1.2.3.4", exchange.getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_CLIENT_IP));
+    }
+
+    @Test
+    public void theClientAddressHeaderIsStampedForEveryForwardedRequest() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+
+        // no forged value at all, and not only on the token path
+        for (String path : new String[]{"/token/generate", "/datapoly/manager/api/v1/user/login", "/api/demo"}) {
+            FakeExchange exchange = exchange("POST", path, "198.51.100.9");
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+            ServerHttpRequest seen = chain.calls.get(chain.calls.size() - 1).getRequest();
+            assertEquals(path, Collections.singletonList("198.51.100.9"),
+                    seen.getHeaders().get(Constants.REQUEST_HEADER_CLIENT_IP));
+        }
+    }
+
+    /**
+     * The client address is passed as the JDK prints it — an IPv6 client in its full form, every
+     * group written out — always the same spelling for the same client, so it is a stable key.
+     * Judging it is the services' job.
+     */
+    @Test
+    public void anIpv6ClientIsPassedThroughAsTheGatewaySeesIt() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        FakeRequest request = new FakeRequest(HttpMethod.POST, URI.create("http://gateway:8080/token/generate"),
+                new InetSocketAddress("2001:db8::1", 34567));
+
+        filter.filter(new FakeExchange(request), chain).block(Duration.ofSeconds(5));
+
+        assertEquals(1, chain.calls.size());
+        assertEquals(Collections.singletonList("2001:db8:0:0:0:0:0:1"),
+                chain.calls.get(0).getRequest().getHeaders().get(Constants.REQUEST_HEADER_CLIENT_IP));
+        assertTrue("and that spelling is an IP literal the services' judge accepts",
+                com.cs.common.util.InetUtils.isIpLiteral(
+                        chain.calls.get(0).getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_CLIENT_IP)));
+    }
+
+    @Test
+    public void aRefusedRequestIsNotForwardedSoNoClientAddressIsStamped() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = false;
+
+        FakeExchange exchange = exchange("POST", "/token/generate", "203.0.113.7");
+        filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+        assertEquals(0, chain.calls.size());
     }
 
     @Test

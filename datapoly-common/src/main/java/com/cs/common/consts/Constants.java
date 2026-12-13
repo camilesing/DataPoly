@@ -11,6 +11,13 @@ public abstract class Constants {
 
     public static final String REQUEST_HEADER_GATEWAY_IP = "Request-Gateway-IP";
 
+    /**
+     * The address of the client a gateway saw, stamped by the gateway's {@code ClientAddressFilter} over
+     * whatever the caller sent. Read by the lockout keys' address judge, and only when the peer is a
+     * trusted proxy — never for an access-control decision.
+     */
+    public static final String REQUEST_HEADER_CLIENT_IP = "X-DATAPOLY-Client-IP";
+
     public static final String PARAM_PAGE_NUMBER = "apiPageNum";
     public static final String PARAM_PAGE_SIZE = "apiPageSize";
 

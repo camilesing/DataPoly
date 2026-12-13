@@ -3,6 +3,8 @@
 package com.cs.manager.config;
 
 import com.cs.common.exception.*;
+import com.cs.common.util.ClientAddressResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,9 +20,13 @@ import java.util.regex.Pattern;
  * Login endpoint protection: fixed-window rate limiting per username+IP plus consecutive-failure lockout.
  *
  * <p>In-memory implementation (no external dependencies), reset on restart; lockout key is username+IP.
- * Behind the gateway the IP is the gateway address (only getRemoteAddr is used, forwarded headers are
- * not trusted, consistent with the S2 principle); same-source brute force with rotating usernames
- * is still constrained by the fixed-window rate limit.
+ * The IP is the client address of the request as far as it can be known ({@link #clientAddress}): the
+ * peer address ({@code getRemoteAddr()}), or — when the peer is a trusted gateway / reverse proxy, see
+ * {@code datapoly.security.trusted-proxy-cidrs} — the client address that proxy passes in
+ * {@code X-DATAPOLY-Client-IP}. With no trusted proxies configured (the default) the peer address is
+ * used exactly as before, which behind a gateway means the gateway's own address: every client of a
+ * username then shares one bucket. Same-source brute force with rotating usernames is still
+ * constrained by the fixed-window rate limit.
  */
 @Slf4j
 @Service
@@ -48,11 +54,31 @@ public class LoginGuard {
     @Value("${datapoly.manager.login.max-track-size:10000}")
     int maxTrackSize = 10000;
 
+    /**
+     * Peers (the gateway, a reverse proxy) whose {@code X-DATAPOLY-Client-IP} header the lockout key
+     * may trust: comma-separated IPv4 CIDRs / single addresses. Empty by default — nobody is trusted
+     * and the peer address is used, which is the behavior before the property existed.
+     */
+    @Value("${datapoly.security.trusted-proxy-cidrs:}")
+    String trustedProxyCidrs;
+
     private final ConcurrentHashMap<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FailState> failStates = new ConcurrentHashMap<>();
 
     /**
+     * The address dimension of the lockout key for {@code request}: the client address a trusted
+     * gateway / proxy passed through, else the request's peer address. Every guarded endpoint passes
+     * the result to {@link #checkAllowed}, {@link #recordFailure} and {@link #recordSuccess} — through
+     * {@link ClientAddressResolver}, the one judge, so no caller grows its own reading of the header.
+     */
+    public String clientAddress(HttpServletRequest request) {
+        return ClientAddressResolver.resolve(request, trustedProxyCidrs);
+    }
+
+    /**
      * Throws {@link CommonException} (code=429) when over the limit.
+     *
+     * @param remoteAddr the client address of the request, as {@link #clientAddress} resolved it
      */
     public void checkAllowed(String username, String remoteAddr) {
         long now = System.currentTimeMillis();

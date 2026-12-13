@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.executor.filter;
 
+import com.cs.common.consts.Constants;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -210,6 +211,33 @@ public class GatewaySourceFilterTest {
         assertEquals("UTF-8", responseHeaders.get("Character-Encoding"));
         assertTrue("403 body must be a ResultEntity JSON, was: " + responseBody,
                 responseBody.toString().contains("\"code\":403"));
+    }
+
+    /**
+     * Access control reads the peer address only. The client-IP header the gateway stamps for the lockout
+     * keys is not a source of trust: an untrusted peer that sends it — or any of the classic forwarding
+     * headers — is rejected exactly like one that sends nothing.
+     */
+    @Test
+    public void forwardedClientAddressesDoNotMakeAnUntrustedSourceTrusted() throws Exception {
+        configure(true, "127.0.0.1,::1", "");
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Forwarded-For", "127.0.0.1");
+        headers.put(Constants.REQUEST_HEADER_CLIENT_IP, "127.0.0.1");
+
+        filter.doFilter(request("8.8.8.8", headers), response, chain());
+
+        assertEquals("a forged source must not reach the chain", 0, chainCalls.get());
+        assertEquals(Integer.valueOf(403), statusRef[0]);
+        assertTrue(responseBody.toString().contains("\"code\":403"));
+    }
+
+    @Test
+    public void anEmptyTrustedListAdmitsNobody() throws Exception {
+        configure(true, " , ", "");
+        filter.doFilter(request("127.0.0.1", new HashMap<>()), response, chain());
+        assertEquals(0, chainCalls.get());
+        assertTrue(responseBody.toString().contains("\"code\":403"));
     }
 
     @Test

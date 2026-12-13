@@ -80,7 +80,7 @@ public class SystemUserController {
                                           @RequestParam("oldPassword") String oldPassword,
                                           @RequestParam("newPassword") String newPassword) {
         String username = request.getAttribute("username").toString();
-        String remoteAddr = request.getRemoteAddr();
+        String remoteAddr = loginGuard.clientAddress(request);
         // The login guard, for the same reason as on /user/login: without it whoever holds a session
         // could guess that account's password online (rate limit + consecutive-failure lockout)
         loginGuard.checkAllowed(username, remoteAddr);

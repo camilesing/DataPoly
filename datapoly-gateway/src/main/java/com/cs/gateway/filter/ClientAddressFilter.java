@@ -31,6 +31,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
+/**
+ * The gateway's own client gate: the firewall rules (allow/deny per client address), the per-IP
+ * rate limit of {@code /token/generate}, and — for every request it forwards — the two identity
+ * headers the services behind it rely on: {@code Request-Gateway-IP} (this gateway's address, for
+ * the access record) and {@code X-DATAPOLY-Client-IP} (the client address as seen here, for the
+ * services' lockout keys; see {@code ClientAddressResolver}). The client address is the TCP peer of
+ * the gateway's own connection, never a header the client sent.
+ */
 @Slf4j
 @Component
 public class ClientAddressFilter implements GlobalFilter, Ordered {
@@ -120,6 +128,12 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
         log.info("access api from client : {}, path : {}, method : {}", clientHostAddr, path, method);
         ServerHttpRequest newRequest = request.mutate()
                 .header(Constants.REQUEST_HEADER_GATEWAY_IP, InetUtils.getLocalIpStr())
+                // The client address this gateway saw, so the services behind it can key their lockouts on
+                // the client instead of on the gateway. Set, never appended: the builder replaces every
+                // value under this name, whichever spelling the caller used, so what the caller sent does
+                // not survive to the routed service (it would let a client pick its own lockout bucket, or
+                // hide in a victim's)
+                .header(Constants.REQUEST_HEADER_CLIENT_IP, clientHostAddr)
                 .build();
         return chain.filter(exchange.mutate().request(newRequest).build());
     }

@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.controller;
 
+import com.cs.common.consts.Constants;
 import com.cs.common.dto.ResultEntity;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
@@ -16,6 +17,10 @@ import org.junit.Test;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.*;
 
@@ -165,6 +170,68 @@ public class SystemUserControllerTest {
         }
         Assert.assertEquals("the old password must not even be verified while locked out",
                 0, service.passwordChanges);
+    }
+
+    // The address of that guard's key: the client a trusted proxy passed through (LoginGuard.clientAddress,
+    // the one judge), else the peer — the endpoint reads the header nowhere of its own.
+
+    /** A request of {@code username} from peer {@code remoteAddr} carrying the given client-IP header values. */
+    private static HttpServletRequest proxiedCaller(String username, String remoteAddr, String... clientIpHeaders) {
+        Map<String, List<String>> headers =
+                Collections.singletonMap(Constants.REQUEST_HEADER_CLIENT_IP, Arrays.asList(clientIpHeaders));
+        return (HttpServletRequest) Proxy.newProxyInstance(SystemUserControllerTest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
+                    if ("getAttribute".equals(m.getName())) {
+                        return username;
+                    }
+                    if ("getRemoteAddr".equals(m.getName())) {
+                        return remoteAddr;
+                    }
+                    if ("getHeaders".equals(m.getName())) {
+                        List<String> values = headers.get(String.valueOf(a[0]));
+                        return null == values ? Collections.emptyEnumeration() : Collections.enumeration(values);
+                    }
+                    if ("getHeader".equals(m.getName())) {
+                        List<String> values = headers.get(String.valueOf(a[0]));
+                        return null == values || values.isEmpty() ? null : values.get(0);
+                    }
+                    if ("hashCode".equals(m.getName())) {
+                        return System.identityHashCode(p);
+                    }
+                    if ("equals".equals(m.getName())) {
+                        return p == a[0];
+                    }
+                    return null;
+                });
+    }
+
+    /**
+     * Regression: behind the gateway every session's address was the gateway's, so the lockout bucket
+     * of a password guess was the gateway's — one guesser could lock every account out of changing
+     * its password. Behind a trusted proxy the key carries the client the proxy passed through.
+     */
+    @Test
+    public void thePasswordGuardIsAskedAboutTheClientATrustedProxyPassedThrough() {
+        DataTaskTestSupport.setField(guard, "trustedProxyCidrs", "10.9.9.9");
+
+        controller.changeOwnPassword(proxiedCaller("alice", "10.9.9.9", "203.0.113.5"), "old", "new-password");
+
+        Assert.assertEquals(1, guard.successes);
+        Assert.assertArrayEquals(new Object[]{"alice", "203.0.113.5"}, guard.lastKey);
+    }
+
+    @Test
+    public void aForgedClientAddressFromAnUntrustedPeerStaysOnThePeerAddress() {
+        DataTaskTestSupport.setField(guard, "trustedProxyCidrs", "192.0.2.0/24");
+
+        controller.changeOwnPassword(proxiedCaller("alice", "10.9.9.9", "203.0.113.5"), "old", "new-password");
+        Assert.assertArrayEquals("not a trusted proxy: the header is a bare claim",
+                new Object[]{"alice", "10.9.9.9"}, guard.lastKey);
+
+        // and without any trusted proxies — the shipped default — nothing changes at all
+        DataTaskTestSupport.setField(guard, "trustedProxyCidrs", "");
+        controller.changeOwnPassword(proxiedCaller("alice", "10.9.9.9", "unknown"), "old", "new-password");
+        Assert.assertArrayEquals(new Object[]{"alice", "10.9.9.9"}, guard.lastKey);
     }
 
     /** The login guard as this endpoint uses it: the key it was asked about, and counts. */

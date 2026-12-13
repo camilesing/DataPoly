@@ -36,7 +36,7 @@ public class AuthenticationController {
     @PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity login(@Valid @RequestBody UserLoginRequest request, HttpServletRequest httpRequest) {
         String username = request.getUsername();
-        String remoteAddr = httpRequest.getRemoteAddr();
+        String remoteAddr = loginGuard.clientAddress(httpRequest);
         loginGuard.checkAllowed(username, remoteAddr);
         try {
             AccessToken accessToken = systemUserService.login(username, request.getPassword());

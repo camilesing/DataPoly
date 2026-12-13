@@ -54,6 +54,15 @@ services:
       DATAPOLY_FEISHU_APP_ID: ${DATAPOLY_FEISHU_APP_ID:-}
       DATAPOLY_FEISHU_APP_SECRET: ${DATAPOLY_FEISHU_APP_SECRET:-}
       DATAPOLY_FEISHU_REDIRECT_URI: ${DATAPOLY_FEISHU_REDIRECT_URI:-}
+      # 登录失败锁定的 IP 维度：仅当对端地址落在本网段（网关/反向代理）内，才采信其写入的 X-DATAPOLY-Client-IP 头，
+      # 锁定键才是每个客户端各自的 IP；留空则恒用对端地址——经网关访问时所有浏览器登录共用网关容器这一个键，
+      # 一个来源输错口令就会把所有人锁住。缺省取本文件的 datapoly-net 网段（网关在该网段内访问 manager），
+      # 改过子网或前面还有反向代理/负载均衡时经 .env 覆盖（逗号分隔 CIDR）
+      DATAPOLY_TRUSTED_PROXY_CIDRS: ${DATAPOLY_TRUSTED_PROXY_CIDRS:-172.28.0.0/24}
+      # CORS 缺省关闭：浏览器跨源集成须经 .env 配置来源（逗号分隔的精确 origin），留空即跨源请求一律 403
+      DATAPOLY_CORS_ALLOWED_ORIGINS: ${DATAPOLY_CORS_ALLOWED_ORIGINS:-}
+      # JVM 参数（堆等）覆盖：非空时整体替换镜像内的缺省堆参数，留空用缺省；写法见 docs/zh/build-deploy.md
+      JAVA_OPTS: ${JAVA_OPTS:-}
     #      DATAPOLY_MANAGER_URL: http://www.example.com:8090
     #      DATAPOLY_GATEWAY_URL: http://www.example.com:8091
     # 对外地址也可以不动 env：管理页「系统设置-对外地址」（系统参数 gatewayUrl/managerUrl，v1.6.0 起）优先于

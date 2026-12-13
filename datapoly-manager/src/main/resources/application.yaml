@@ -46,6 +46,8 @@ datapoly:
     # manager 重启不再把所有人踢下线；**绝对过期**：从签发时刻算，不随使用延长。改小即时生效于
     # 新签发的会话；退出登录/改口令/重置口令都是删行即失效（不必重启、也不必等过期）
     login-token-ttl-seconds: ${DATAPOLY_SECURITY_LOGIN_TOKEN_TTL_SECONDS:604800}
+    # 登录失败锁定的 IP 维度：仅当对端地址落在这些网段内（网关/反向代理）时，才采信其写入的 X-DATAPOLY-Client-IP 头；空 = 不采信，恒用 getRemoteAddr()
+    trusted-proxy-cidrs: ${DATAPOLY_TRUSTED_PROXY_CIDRS:}
   datasource:
     encrypt: ${DATAPOLY_DS_ENCRYPT:false}
     # 数据源口令 AES 密钥（S5）：默认兼容存量密文，生产建议经环境变量轮换

@@ -15,6 +15,9 @@ services:
     networks:
       datapoly-net:
         ipv4_address: 172.32.0.20
+    environment:
+      # 登录锁定采信 X-DATAPOLY-Client-IP 的网段随子网一起平移到 172.32.0.0/24（见 docker-compose.yml 的同名项）
+      DATAPOLY_TRUSTED_PROXY_CIDRS: ${DATAPOLY_TRUSTED_PROXY_CIDRS:-172.32.0.0/24}
   executor:
     pull_policy: never
     networks:
