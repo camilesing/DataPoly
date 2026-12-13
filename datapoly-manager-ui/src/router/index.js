@@ -137,7 +137,8 @@ const constantRouter = new Router({
           component: () => import('@/views/aboutme/readme')
         },
         {
-          // Admin-only console: asideBar hides it for USER (ADMIN_ONLY_ROUTES), and the
+          // Admin-only console: the menu hides it for USER (ADMIN_ONLY_ROUTES in
+          // utils/menuVisibility.js), and the
           // backend answers 403 for non-admin callers regardless — hidden:false on purpose
           path: '/user/manage',
           name: 'menu.user',

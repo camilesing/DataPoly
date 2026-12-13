@@ -6,8 +6,10 @@
       <i :class="router.icon"></i>
       <span slot="title">{{ $t(router.name) }}</span>
       </template>
-      <!-- Render child menus recursively -->
-      <asideBarItem v-for="(child, childKey) in router.children" :key="child.path" :router="child" @setActivePath="saveActivePath"></asideBarItem>
+      <!-- Render child menus recursively, through the same filter as the first level
+           (utils/menuVisibility.js): a nested route that is hidden or not allowed never enters
+           the menu -->
+      <asideBarItem v-for="child in visibleChildren" :key="child.path" :router="child" @setActivePath="saveActivePath"></asideBarItem>
     </el-submenu>
     <!-- Otherwise render as a single-level menu item -->
     <el-menu-item v-else :key="router.path" :index="router.path" @click="saveActivePath(router.path)">
@@ -18,6 +20,8 @@
 </template>
 
 <script>
+import { showBarItem } from "@/utils/menuVisibility"
+
 export default {
   name: "asideBarItem",
   props: {
@@ -31,9 +35,11 @@ export default {
     };
   },
   computed: {
-    // router () {
-    //   return this.$router.options.routes
-    // }
+    // The first level is filtered by asideBar before it reaches this component; the nested levels
+    // go through the very same filter here
+    visibleChildren() {
+      return (this.router.children || []).filter(showBarItem)
+    }
   },
   watch: {},
   methods: {
