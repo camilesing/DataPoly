@@ -6,6 +6,7 @@ import com.cs.core.datatask.DataTaskTestSupport;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -25,13 +26,13 @@ public class RedisCacheFactoryTest {
 
     @Test
     public void testCacheMapWritesThroughToJedis() {
-        // bean-like value types round-trip through JSON; plain String values round-trip as written
+        // a value is stored in the codec's format, and comes back as the type it was given
         Map<String, Map<String, Object>> cacheMap =
                 factory.getCacheMap("ht", (Class<Map<String, Object>>) (Class<?>) Map.class);
         Map<String, Object> value = new java.util.LinkedHashMap<>();
         value.put("f", 1);
         cacheMap.put("k", value);
-        assertEquals("{\"f\":1}", pool.jedis.hashes.get("ht").get("k"));
+        assertTrue(Arrays.equals(RedisCodec.toStored(value), pool.jedis.storedHashValue("ht", "k")));
         assertEquals(value, cacheMap.get("k"));
     }
 
@@ -39,7 +40,7 @@ public class RedisCacheFactoryTest {
     public void testCacheMapRoundTripsStringValues() {
         Map<String, String> cacheMap = factory.getCacheMap("ht-strings", String.class);
         cacheMap.put("k", "abc");
-        assertEquals("abc", pool.jedis.hashes.get("ht-strings").get("k"));
+        assertTrue(Arrays.equals(RedisCodec.toStored("abc"), pool.jedis.storedHashValue("ht-strings", "k")));
         assertEquals("abc", cacheMap.get("k"));
     }
 

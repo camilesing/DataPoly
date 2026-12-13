@@ -2,18 +2,25 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.cache.redis;
 
-import cn.hutool.json.JSONUtil;
+import redis.clients.jedis.Jedis;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
+/**
+ * A {@link Map} on one Redis hash: field names are the keys, and values go through {@link RedisCodec}
+ * and come back as the type {@code V} they were given.
+ */
 public class RedisCacheMap<V> implements Map<String, V> {
 
     private final String hashTableKey;
+    private final byte[] table;
     private final JedisClient jedisClient;
     private final Class<V> valueClazz;
 
     public RedisCacheMap(String hashTableKey, JedisClient jedisClient, Class<V> clazz) {
         this.hashTableKey = hashTableKey;
+        this.table = RedisCodec.utf8(hashTableKey);
         this.jedisClient = jedisClient;
         this.valueClazz = clazz;
     }
@@ -45,34 +52,31 @@ public class RedisCacheMap<V> implements Map<String, V> {
 
     @Override
     public V get(Object o) {
-        return jedisClient.doAction(
-                jedis -> {
-                    String value = jedis.hget(hashTableKey, o.toString());
-                    return fromStored(value);
-                }
-        );
+        String field = o.toString();
+        return jedisClient.doAction(jedis -> fromStored(jedis, field, jedis.hget(table, RedisCodec.utf8(field))));
     }
 
     @Override
     public V put(String k, V v) {
-        return jedisClient.doAction(
-                jedis -> {
-                    String value = jedis.hget(hashTableKey, k);
-                    jedis.hset(hashTableKey, k, JSONUtil.toJsonStr(v));
-                    return fromStored(value);
-                }
-        );
+        byte[] stored = RedisCodec.toStored(v);
+        return jedisClient.doAction(jedis -> {
+            byte[] previous = jedis.hget(table, RedisCodec.utf8(k));
+            if (null != stored) {
+                // null: not serializable (reported by the codec), so nothing is written
+                jedis.hset(table, RedisCodec.utf8(k), stored);
+            }
+            return fromStored(jedis, k, previous);
+        });
     }
 
     @Override
     public V remove(Object o) {
-        return jedisClient.doAction(
-                jedis -> {
-                    String value = jedis.hget(hashTableKey, o.toString());
-                    jedis.hdel(hashTableKey, o.toString());
-                    return fromStored(value);
-                }
-        );
+        String field = o.toString();
+        return jedisClient.doAction(jedis -> {
+            byte[] previous = jedis.hget(table, RedisCodec.utf8(field));
+            jedis.hdel(table, RedisCodec.utf8(field));
+            return fromStored(jedis, field, previous);
+        });
     }
 
     @Override
@@ -81,10 +85,18 @@ public class RedisCacheMap<V> implements Map<String, V> {
             // HMSET with zero pairs is a protocol error on the Redis side
             return;
         }
-        Map<String, String> values = new HashMap<>();
-        map.forEach((k, v) -> values.put(k, JSONUtil.toJsonStr(v)));
+        Map<byte[], byte[]> values = new HashMap<>();
+        map.forEach((k, v) -> {
+            byte[] stored = RedisCodec.toStored(v);
+            if (null != stored) {
+                values.put(RedisCodec.utf8(k), stored);
+            }
+        });
+        if (values.isEmpty()) {
+            return;
+        }
         jedisClient.doConsume(
-                jedis -> jedis.hmset(hashTableKey, values)
+                jedis -> jedis.hmset(table, values)
         );
     }
 
@@ -114,31 +126,37 @@ public class RedisCacheMap<V> implements Map<String, V> {
 
     /**
      * Full in-memory copy of the hash — backs the value-view operations that have no Redis-side shortcut.
+     * A value that cannot be read is left out, as it is a miss everywhere else.
      */
     private Map<String, V> snapshot() {
-        Map<String, String> raw = jedisClient.doAction(
-                jedis -> jedis.hgetAll(hashTableKey)
-        );
-        Map<String, V> result = new LinkedHashMap<>(null == raw ? 4 : raw.size());
-        if (null != raw) {
-            raw.forEach((k, v) -> result.put(k, fromStored(v)));
-        }
-        return result;
+        return jedisClient.doAction(jedis -> {
+            Map<byte[], byte[]> raw = jedis.hgetAll(table);
+            Map<String, V> result = new LinkedHashMap<>(null == raw ? 4 : raw.size());
+            if (null != raw) {
+                raw.forEach((field, stored) -> {
+                    String key = new String(field, StandardCharsets.UTF_8);
+                    V value = fromStored(jedis, key, stored);
+                    if (null != value) {
+                        result.put(key, value);
+                    }
+                });
+            }
+            return result;
+        });
     }
 
     /**
-     * A stored value as its own type. Text is returned as written — it is stored unquoted, and JSONUtil
-     * cannot read a bare string back, so a String-valued map threw on every read; everything else is
-     * parsed from JSON.
+     * A stored value as its type. One that cannot be read — see {@link RedisCodec#fromStored} — is a
+     * miss, and is removed on the same connection so that no later read trips over it again.
      */
-    @SuppressWarnings("unchecked")
-    private V fromStored(String value) {
+    private V fromStored(Jedis jedis, String field, byte[] stored) {
+        Object value = RedisCodec.fromStored(stored);
         if (null == value) {
+            if (null != stored) {
+                jedis.hdel(table, RedisCodec.utf8(field));
+            }
             return null;
         }
-        if (String.class.equals(valueClazz)) {
-            return (V) value;
-        }
-        return JSONUtil.toBean(value, valueClazz, true);
+        return valueClazz.cast(value);
     }
 }

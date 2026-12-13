@@ -1,11 +1,16 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.cache.redis;
 
+import cn.hutool.json.JSONUtil;
+import com.cs.common.dto.ResultEntity;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -47,8 +52,9 @@ public class RedisDistributedCacheTest {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("a", 1);
         cache.put("k", value, 0, TimeUnit.SECONDS);
-        // value stored under "demo#k" as JSON
+        // stored under "demo#k", in the codec's format rather than as JSON text
         assertTrue(pool.jedis.strings.containsKey("demo#k"));
+        assertTrue(startsWithMarker(pool.jedis.storedString("demo#k")));
         @SuppressWarnings("unchecked")
         Map<String, Object> read = (Map<String, Object>) cache.get("k", Map.class);
         assertEquals(1, read.get("a"));
@@ -72,20 +78,80 @@ public class RedisDistributedCacheTest {
     }
 
     @Test
-    public void testStringValuesReadBackAsStored() {
-        // hutool writes a CharSequence as itself, not as a JSON string literal — reading it back as a
-        // bean then threw "A JSONObject text must begin with '{'" for every ordinary string
+    public void testStringValuesReadBackAsThemselves() {
+        // a String is a value like any other: it goes through the codec and reads back as itself, whatever
+        // it looks like (it used to be stored as bare text, which JSONUtil could not read back)
         RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
-        for (String value : new String[]{"hello", "123", "true", ""}) {
+        for (String value : new String[]{"hello", "123", "true", "", "{\"a\":1}"}) {
             cache.put("k", value, 0, TimeUnit.SECONDS);
             assertEquals(value, cache.get("k", String.class));
         }
     }
 
     @Test
+    public void testValueKeepsItsTypes() {
+        // the reason for the codec: Hazelcast hands a value back as the type it was given, and so must this
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        ResultEntity<Object> response = RedisTestSupport.sampleResponse();
+        cache.put("k", response, 0, TimeUnit.SECONDS);
+
+        ResultEntity<Object> read = cache.get("k", ResultEntity.class);
+        RedisTestSupport.assertSameResponse("response", response, read);
+    }
+
+    @Test
+    public void testLegacyJsonEntryIsAMissAndIsRemoved() {
+        // an entry the previous version wrote (hutool JSON) can still be in Redis after an upgrade. It must
+        // not reach the request path as an exception: it is a miss, and it is dropped, so the next put
+        // replaces it instead of every read tripping over it again
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        pool.jedis.strings.put("demo#k", JSONUtil.toJsonStr(RedisTestSupport.sampleResponse()));
+
+        assertNull(cache.get("k", ResultEntity.class));
+        assertFalse("an unreadable entry is dropped", pool.jedis.strings.containsKey("demo#k"));
+    }
+
+    @Test
+    public void testLegacyPlainTextEntryIsAMissAndIsRemoved() {
+        // the script cache (cache.put(key, value, ttl)) stored a String as bare text
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        pool.jedis.strings.put("demo#k", "written by the previous version");
+
+        assertNull(cache.get("k", String.class));
+        assertFalse(pool.jedis.strings.containsKey("demo#k"));
+    }
+
+    @Test
+    public void testDamagedEntryIsAMissAndIsRemoved() {
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        pool.jedis.strings.put("demo#k", wrap(new byte[]{RedisCodec.FORMAT, 1, 2, 3}));
+
+        assertNull(cache.get("k", ResultEntity.class));
+        assertFalse(pool.jedis.strings.containsKey("demo#k"));
+    }
+
+    @Test
+    public void testEntryOfAClassACachedValueMayNotHoldIsAMiss() throws IOException {
+        // whoever can write to Redis can choose what deserialization instantiates; a class outside the
+        // codec's list is not instantiated, and the entry is a miss like any other unreadable one
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        pool.jedis.strings.put("demo#k", serialized(new java.io.File("/etc/hosts")));
+
+        assertNull(cache.get("k", java.io.File.class));
+        assertFalse(pool.jedis.strings.containsKey("demo#k"));
+    }
+
+    @Test
+    public void testValueThatCannotBeSerializedIsNotCached() {
+        // a value with no stored form is reported and skipped: it must not fail the response it belongs to
+        RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
+        cache.put("k", new Object(), 0, TimeUnit.SECONDS);
+        assertFalse(pool.jedis.strings.containsKey("demo#k"));
+    }
+
+    @Test
     public void testPuttingNullClearsTheEntry() {
-        // a null value has nothing to store (it used to reach Jedis as a null value); like on Hazelcast
-        // it reads back as a miss
+        // a null value has nothing to store; like on Hazelcast it reads back as a miss
         RedisDistributedCache cache = new RedisDistributedCache("demo", new JedisClient(pool));
         cache.put("k", "v", 0, TimeUnit.SECONDS);
         cache.put("k", null, 0, TimeUnit.SECONDS);
@@ -99,5 +165,27 @@ public class RedisDistributedCacheTest {
         cache.put("k", "v", 0, TimeUnit.SECONDS);
         cache.evict("k");
         assertNull(cache.get("k", String.class));
+    }
+
+    private static boolean startsWithMarker(byte[] stored) {
+        return null != stored && 0 < stored.length && RedisCodec.FORMAT == stored[0];
+    }
+
+    /** The bytes an entry holds, as the fake stores them (one char per byte). */
+    private static String wrap(byte[] stored) {
+        return new String(stored, StandardCharsets.ISO_8859_1);
+    }
+
+    /** {@code value} as an entry of the codec's format, serialized by hand — also for classes the codec refuses. */
+    private static String serialized(Object value) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(value);
+        }
+        byte[] stream = bytes.toByteArray();
+        byte[] stored = new byte[stream.length + 1];
+        stored[0] = RedisCodec.FORMAT;
+        System.arraycopy(stream, 0, stored, 1, stream.length);
+        return wrap(stored);
     }
 }

@@ -2,12 +2,15 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.cache.redis;
 
-import cn.hutool.json.JSONUtil;
 import com.cs.cache.DistributedCache;
 
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * The {@link DistributedCache} on Redis: one string entry per key, under {@code name#key}. Values go
+ * through {@link RedisCodec}, which hands them back as the types they were given.
+ */
 public class RedisDistributedCache implements DistributedCache {
 
     private static final String FORMAT = "%s#%s";
@@ -27,29 +30,34 @@ public class RedisDistributedCache implements DistributedCache {
 
     @Override
     public <T> T get(String key, Class<T> type) {
-        String redisKey = String.format(FORMAT, name, key);
-        String redisVal = client.doAction(jedis -> jedis.get(redisKey));
-        if (null == redisVal) {
+        byte[] redisKey = redisKey(key);
+        byte[] stored = client.doAction(jedis -> jedis.get(redisKey));
+        if (null == stored) {
             return null;
         }
-        // hutool writes a CharSequence as itself, not as a JSON string literal, so it reads back as itself;
-        // through toBean() every ordinary string died with "A JSONObject text must begin with '{'"
-        if (String.class.equals(type)) {
-            return type.cast(redisVal);
+        Object value = RedisCodec.fromStored(stored);
+        if (null == value) {
+            // there, but not readable (see RedisCodec.fromStored): a miss — and dropped right here,
+            // because nothing else would ever remove it
+            evict(key);
+            return null;
         }
-        return JSONUtil.toBean(redisVal, type, true);
+        return type.cast(value);
     }
 
     @Override
     public void put(String key, Object value, long expire, TimeUnit unit) {
         if (null == value) {
-            // nothing to store — toJsonStr(null) is null, and Jedis refuses it; the Hazelcast backend
-            // reads a null value back as a miss too
+            // nothing to store — the Hazelcast backend reads a null value back as a miss too
             evict(key);
             return;
         }
-        String redisKey = String.format(FORMAT, name, key);
-        String redisVal = JSONUtil.toJsonStr(value);
+        byte[] redisVal = RedisCodec.toStored(value);
+        if (null == redisVal) {
+            // not serializable (reported by the codec): the response is still answered, only not cached
+            return;
+        }
+        byte[] redisKey = redisKey(key);
         client.doConsume(jedis -> {
             if (expire > 0) {
                 // one atomic SET with EX: a crash between SET and EXPIRE used to leave the
@@ -64,9 +72,17 @@ public class RedisDistributedCache implements DistributedCache {
 
     @Override
     public void evict(String key) {
-        String redisKey = String.format(FORMAT, name, key);
+        byte[] redisKey = redisKey(key);
         client.doConsume(jedis -> {
             jedis.del(redisKey);
         });
+    }
+
+    /**
+     * A stored value is binary, so the commands are the byte[] ones. The key is encoded exactly as the
+     * String commands encode it, which keeps every entry where the previous version put it.
+     */
+    private byte[] redisKey(String key) {
+        return RedisCodec.utf8(String.format(FORMAT, name, key));
     }
 }
