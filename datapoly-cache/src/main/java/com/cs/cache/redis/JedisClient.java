@@ -21,21 +21,22 @@ public class JedisClient {
         return this.jedisPool.getResource();
     }
 
+    /**
+     * Borrows a connection, runs the action and always gives the connection back exactly once. Written as
+     * try-with-resources on purpose: when the action and the close() both fail — a broken connection fails
+     * the command, then fails to be returned — the action's failure is the one propagated and the
+     * cleanup's is kept as a suppressed exception. A plain try/finally used to replace the real cause
+     * with the cleanup's.
+     */
     public <T> T doAction(Function<Jedis, T> function) {
-        Jedis jedis = getJedis();
-        try {
+        try (Jedis jedis = getJedis()) {
             return function.apply(jedis);
-        } finally {
-            jedis.close();
         }
     }
 
     public void doConsume(Consumer<Jedis> action) {
-        Jedis jedis = getJedis();
-        try {
+        try (Jedis jedis = getJedis()) {
             action.accept(jedis);
-        } finally {
-            jedis.close();
         }
     }
 }
