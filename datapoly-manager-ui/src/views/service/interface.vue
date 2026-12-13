@@ -380,6 +380,7 @@
 <script>
 import '@/assets/sysicon/iconfont.js'
 import JsonViewer from 'vue-json-viewer';
+import { fetchAllPages } from '@/utils/pagedFetch'
 
 export default {
   data () {
@@ -505,20 +506,13 @@ export default {
       });
     },
     loadInterfaceList: function (resolve, id) {
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      // page by page: the endpoint clamps a page to 1000 rows (utils/pagedFetch.js)
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/assignment/list",
-        data: window.JSON.stringify(
-          {
-            moduleId: id,
-            online: true,
-            page: 1,
-            size: 2147483647
-          }
-        )
+        data: {
+          moduleId: id,
+          online: true
+        }
       }).then(res => {
         if (0 === res.data.code) {
           let interfaceList = []

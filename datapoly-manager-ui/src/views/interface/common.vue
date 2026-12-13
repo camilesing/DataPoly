@@ -852,6 +852,7 @@ import graphqlEditer from '@/components/codeEditer/graphqlEditer'
 import urlencode from "urlencode";
 import qs from "qs";
 import JsonViewer from 'vue-json-viewer';
+import { fetchAllPages } from '@/utils/pagedFetch';
 import Vue from "vue";
 
 export default {
@@ -1122,17 +1123,11 @@ export default {
     },
     loadGroups: function () {
       this.groupList = [];
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      // page by page: the endpoint clamps a page to 1000 rows, so one "everything" request
+      // silently left every group beyond that line out of the dropdown (utils/pagedFetch.js)
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/group/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then(
         res => {
           if (0 === res.data.code) {
@@ -1148,17 +1143,9 @@ export default {
     },
     loadModules: function () {
       this.moduleList = [];
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/module/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then(
         res => {
           if (0 === res.data.code) {

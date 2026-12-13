@@ -255,6 +255,7 @@
 
 <script>
 import operationColumn from '@/utils/operationColumn'
+import { fetchAllPages } from '@/utils/pagedFetch'
 
 export default {
   mixins: [operationColumn],
@@ -381,17 +382,10 @@ export default {
       }
     },
     loadAllGroups: function () {
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      // page by page: the endpoint clamps a page to 1000 rows (utils/pagedFetch.js)
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/group/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then((res) => {
         if (0 === res.data.code) {
           this.groups = res.data.data

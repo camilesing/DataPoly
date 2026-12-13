@@ -1,8 +1,9 @@
 // Use of this source code is governed by a BSD license
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import { loadViewOptions, httpOf } from './helpers/sfcScript'
+import * as pagedFetch from '../src/utils/pagedFetch.js'
 
-const view = loadViewOptions('../../src/views/mcp/tool.vue')
+const view = loadViewOptions('../../src/views/mcp/tool.vue', { '@/utils/pagedFetch': pagedFetch })
 const methods = view.methods
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))

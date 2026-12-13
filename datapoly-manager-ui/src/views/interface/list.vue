@@ -392,6 +392,7 @@
 import operationColumn from '@/utils/operationColumn'
 import { redirectToLoginIfAuthError } from '@/assets/http.js'
 import { isPermissionSettled } from '@/utils/permissions'
+import { fetchAllPages } from '@/utils/pagedFetch'
 
 export default {
   mixins: [operationColumn],
@@ -473,19 +474,13 @@ export default {
       }
       );
     },
+    // Both dropdowns are read page by page (utils/pagedFetch.js): the endpoint clamps a page to
+    // 1000 rows, so one "everything" request left every group or module beyond that line out
     loadGroupList () {
       this.groupLists = [];
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/group/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then(
         res => {
           if (0 === res.data.code) {
@@ -498,17 +493,9 @@ export default {
     },
     loadModuleList () {
       this.moduleLists = [];
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/module/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then(
         res => {
           if (0 === res.data.code) {

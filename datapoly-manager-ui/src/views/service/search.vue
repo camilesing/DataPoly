@@ -91,6 +91,8 @@
 </template>
 
 <script>
+import { fetchAllPages } from '@/utils/pagedFetch'
+
 export default {
   name: 'ServiceSearch',
   data () {
@@ -107,17 +109,10 @@ export default {
   methods: {
     loadModules: function () {
       this.moduleItemList = [];
-      this.$http({
-        method: "POST",
-        headers: {
-          'Content-Type': 'application/json'
-        },
+      // page by page: the endpoint clamps a page to 1000 rows (utils/pagedFetch.js)
+      fetchAllPages(this.$http, {
         url: "/datapoly/manager/api/v1/module/listAll",
-        data: JSON.stringify({
-          page: 1,
-          size: 2147483647,
-          searchText: null
-        })
+        data: { searchText: null }
       }).then(
         res => {
           if (0 === res.data.code) {
