@@ -48,6 +48,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -337,9 +338,6 @@ public class DataTaskJobEngine {
             terminal = agreedTerminal(jobId, DataTaskStatus.SUCCESS, dataTaskJobDao.finishSuccess(jobId,
                     delivered, artifactUri, JsonUtils.toJsonString(artifactInfo), now()));
         } catch (Throwable t) {
-            if (!(t instanceof CancelledException)) {
-                log.error("Data task job {} failed", jobId, t);
-            }
             SinkSession open = session;
             if (null == open && null != channel) {
                 // an exception between session open and normal completion must not leak resources
@@ -355,7 +353,15 @@ public class DataTaskJobEngine {
                     log.warn("Data task job {} sink abort failed: {}", jobId, abortFailure.getMessage(), abortFailure);
                 }
             }
+            // read only after the abort above: a failing lookup must never be what keeps a session open
             boolean cancelled = t instanceof CancelledException || isRunningAndCancelled(jobId);
+            if (!cancelled) {
+                log.error("Data task job {} failed", jobId, t);
+            } else if (!(t instanceof CancelledException)) {
+                // the driver stopped a statement the lease keeper cancelled: expected, not a failure,
+                // and the reason of the stop is what gets recorded on the job
+                log.info("Data task job {} ended CANCELED after a cooperative cancel: {}", jobId, t.getMessage());
+            }
             terminal = cancelled ? DataTaskStatus.CANCELED : DataTaskStatus.FAILED;
             failureMessage = null == t.getMessage() ? t.getClass().getSimpleName() : t.getMessage();
             // the record must reach the same terminal state as the event published below it
@@ -448,6 +454,10 @@ public class DataTaskJobEngine {
      * Drives one rendered statement and feeds rows to the two-phase channel: start()
      * receives naming-strategy-converted labels once, then positional value arrays in
      * bounded batches. Non-row statements short-circuit with update-count results.
+     *
+     * <p>While the driver blocks in {@code execute()} or {@code next()} the streaming thread cannot
+     * notice a cancel, so the statement in flight is published to the periodic lease task, which
+     * cancels it from its own thread once the cancel flag is set (see {@link #keepAlive}).</p>
      */
     protected StreamResult streamQuery(StreamSpec spec, ResultChannel channel) throws Exception {
         Connection connection = spec.getDataSource().getConnection();
@@ -455,8 +465,11 @@ public class DataTaskJobEngine {
         // The lease must not depend on rows arriving: a statement may block longer than the whole lease
         // window before its first batch (or hold fewer rows than one), and the reaper would then fail a
         // perfectly healthy job as "executor lost". The row pipeline's own ticks report progress on top.
+        // The same periodic task is the only other thread this engine has on the job, so it also carries
+        // a cooperative cancel to the statement the streaming thread is blocked on.
+        AtomicReference<Statement> inFlight = new AtomicReference<>();
         ScheduledFuture<?> lease = null == spec.getLeaseRefresher() ? null
-                : leaseKeeper().scheduleAtFixedRate(spec.getLeaseRefresher(),
+                : leaseKeeper().scheduleAtFixedRate(() -> keepAlive(spec, inFlight),
                         spec.getLeaseIntervalMs(), spec.getLeaseIntervalMs(), TimeUnit.MILLISECONDS);
         try {
             Consumer<Connection> executeBeforeQuery = spec.getProduct().getContext().getExecuteBeforeQuery();
@@ -472,6 +485,8 @@ public class DataTaskJobEngine {
             }
 
             PreparedStatement statement = connection.prepareStatement(spec.getSqlMeta().getSql());
+            // published from here until the finally below: the first blocking call on it comes next
+            inFlight.set(statement);
             try {
                 statement.setQueryTimeout(spec.getTimeoutSeconds());
                 statement.setFetchSize(isMySqlConnection(connection) ? Integer.MIN_VALUE : spec.getFetchSize());
@@ -488,6 +503,9 @@ public class DataTaskJobEngine {
                 }
                 return drainResultSet(statement.getResultSet(), spec, channel);
             } finally {
+                // withdrawn before the close: a cancel landing after it would reach whatever the pool
+                // has made of the statement in the meantime
+                inFlight.set(null);
                 statement.close();
             }
         } finally {
@@ -502,6 +520,45 @@ public class DataTaskJobEngine {
                 }
             }
             connection.close();
+        }
+    }
+
+    /**
+     * One tick of the periodic task of the row pipeline: the cancel flag first, then the lease. The
+     * cancel check is guarded on its own because an exception escaping a scheduled task silences every
+     * later tick — the lease would then expire unnoticed and the reaper would fail a job that is merely
+     * slow.
+     */
+    private void keepAlive(StreamSpec spec, AtomicReference<Statement> inFlight) {
+        try {
+            cancelInFlightStatement(spec, inFlight);
+        } catch (Throwable t) {
+            log.warn("Cancel check of a data task statement failed, lease renewal continues: {}", t.getMessage());
+        }
+        spec.getLeaseRefresher().run();
+    }
+
+    /**
+     * Asks the driver to stop the statement the streaming thread is blocked on, for the same predicate
+     * the batch boundary uses. Best effort by design: a driver without a working {@code cancel()} throws
+     * or closes the connection, and neither fails the job here — the cancel is then noticed at the next
+     * batch boundary, or through the failure the closed connection causes, which {@link #run} records
+     * as CANCELED because the flag is set. Attempted again on every tick while the flag stays set: a
+     * cancel that lands before the driver started the statement is a no-op for most drivers.
+     */
+    private void cancelInFlightStatement(StreamSpec spec, AtomicReference<Statement> inFlight) {
+        if (!spec.getCancelSupplier().getAsBoolean()) {
+            return;
+        }
+        Statement statement = inFlight.get();
+        if (null == statement) {
+            return;
+        }
+        try {
+            statement.cancel();
+        } catch (Throwable t) {
+            log.warn("Data task statement did not accept a cooperative cancel ({}); it is honored at the"
+                    + " next batch boundary or by the statement timeout", t.getMessage());
         }
     }
 
@@ -672,7 +729,7 @@ public class DataTaskJobEngine {
         private final LongConsumer progress;
         /**
          * Keeps the job lease alive while the statement runs, independently of row flow; null for
-         * synchronous previews.
+         * synchronous previews, which also switches off the cancel check riding on the same task.
          */
         private final Runnable leaseRefresher;
         private final long leaseIntervalMs;

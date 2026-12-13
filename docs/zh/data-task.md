@@ -31,7 +31,7 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
   │                       DATAPOLY_DATA_TASK_JOB (PENDING)
   │                                    │ 事务内 FOR UPDATE SKIP LOCKED 抢占 → RUNNING
   │                                    │ 渲染 SQL → 流式读取 → 列整形 → sink 会话分批投递
-  │                                    │ （周期心跳：刷新 total_rows / 续租 / 检查取消）
+  │                                    │ （周期心跳：刷新 total_rows / 续租 / 检查取消，阻塞中的语句直接 cancel）
   │ GET /job/{id} ───────▶ SUCCESS + artifactUri ◀── sink.complete() 回传产物描述
   │        （终态时 executor 发布 DataTaskEvent，可接入推送）
 ```
@@ -58,9 +58,12 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
 
 **状态机**：`PENDING → RUNNING → SUCCESS | FAILED | CANCELED`，后三者为终态。
 
-- 排队中（PENDING）取消立即生效；运行中（RUNNING）取消是**协作式**的：取消请求置位 `cancel_requested`，
-  worker 在下一个进度心跳点（间隔 ≤ `flush-interval-ms`，默认 5 秒）识别后中止投递会话并记 CANCELED。
-- 非查询语句（INSERT/UPDATE/DELETE）同样支持，影响行数记入 `artifact_info.updateCount`。
+- 排队中（PENDING）取消立即生效，处理取消请求的节点（manager）随即发布 `CANCELED` 的 `DataTaskEvent`；
+  运行中（RUNNING）取消是**协作式**的：取消请求置位 `cancel_requested`，worker 的数据流一侧在下一个进度心跳点
+  （间隔 ≤ `flush-interval-ms`，默认 5 秒）识别后中止投递会话并记 CANCELED；阻塞在 `execute()`/`next()` 里的语句
+  由后台续租任务直接调用 JDBC `Statement.cancel()`（检查间隔为 `lease-seconds/3`，最小 1 秒），不必等到下一个
+  批次或语句超时。驱动不支持取消（抛异常或断开连接）时退回原有行为：最迟在下一个批次边界识别，断连导致的失败
+  也记为 CANCELED，任务不会因此变成 FAILED。语句型投递（见第 5 节）的取消仍只在提交前拦得住。
 
 **SQL 怎么写**：定义里的 SQL 仍按 MyBatis 动态 SQL 解析（动态标签、`#{}`/`${}` 占位符都照旧），但**不要求 XML/HTML 转义**——比较符与 `&` 照 SQL 的样子直接写：`amount <= 100`、`dt >= #{dt}`、`status <> 1`、`name like 'A&B%'`。算标记的只有动态标签，名字是固定的九个（`trim`、`where`、`set`、`foreach`、`if`、`choose`、`when`、`otherwise`、`bind`）、区分大小写、必须成对闭合；名字写错或没闭合会在保存/解析时指名报错（`</iff>`、`<IF>` 都在消息里）。转义只发生在交给解析器的那一步：**真正下发的语句就是你写的样子**，保存也不改写你的文本——编辑器里看到什么，库里就存什么。存量按转义写法保存的定义照常可用（`&lt;=`、`&gt;=`、`<![CDATA[ < ]]>` 与裸写法解析结果完全一致），要不要改成裸写由你决定。唯一需要转义的是字符串字面量里出现了标签名本身（`where tag = '<if>'` 写成 `where tag = '&lt;if>'`），SQL 注释里的 `<`、`&` 直接写即可。同一套规则也适用于接口配置的 SQL 与 Groovy 脚本的 `db` 模块。
 
@@ -361,7 +364,7 @@ executor 侧前缀 `datapoly.data-task.*`（`application.yaml` 均可用 `DATAPO
 | `poll-interval-ms` | `5000` | 认领轮询周期 |
 | `reap-interval-ms` | `30000` | 失联任务回收检查周期 |
 | `lease-seconds` | `600` | 运行租约时长，随心跳续期；到期未续即被 reaper 记 FAILED |
-| `flush-interval-ms` | `5000` | 进度刷新/取消检测/租约续期的最小间隔 |
+| `flush-interval-ms` | `5000` | 进度刷新与数据流一侧取消检测的最小间隔；续租与阻塞语句的取消由后台任务按 `lease-seconds/3` 执行 |
 | `fetch-size` | `1000` | JDBC 单次网络抓取行数上限：引擎把单条语句放进显式事务执行（DML 事后自动提交），PostgreSQL 系驱动（含 Hologres）才会真正按该值分批拉取，而不是 autocommit 下把整个结果集缓冲进堆；MySQL 方言自动改用流式 `Integer.MIN_VALUE`|
 | `query-timeout-seconds` | `1800` | 语句级超时兜底 |
 | `max-rows-default` | `1000000` | 定义未显式设置 `maxRows`（或 ≤0）时生效的全局行数上限 |
@@ -392,7 +395,8 @@ executor 侧前缀 `datapoly.data-task.*`（`application.yaml` 均可用 `DATAPO
 | FAILED，错误含 `datatask.sink.unknown` | 认领该任务的节点 classpath 上没有对应 `sinkType` 的实现——把扩展 jar 部署到**每个** executor 后重新提交 |
 | FAILED，`data task lease expired, executor lost` | worker 失联（进程崩溃、长时间 GC、与元库网络分区）被 reaper 回收；偶发可重提，频发需查 executor 稳定性或上调 `lease-seconds` |
 | `artifactInfo.truncated=true` | 命中行数上限被截断（定义 `maxRows` 或 `max-rows-default`）；需要全量就调大上限或改写 SQL 分批 |
-| 取消迟迟不生效 | RUNNING 任务的取消是协作式的，生效延迟 ≤ `flush-interval-ms`（默认 5 秒）；PENDING 任务取消立即生效 |
+| 取消迟迟不生效 | RUNNING 任务的取消是协作式的：数据流一侧在下一个进度心跳点识别（≤ `flush-interval-ms`，默认 5 秒）；阻塞在 `execute()`/`next()` 里的语句由后台续租任务直接 `Statement.cancel()`，检查间隔为 `lease-seconds/3`（默认 600 秒租约下约 200 秒，最小 1 秒）。驱动不支持取消时退回批次边界或语句超时 `query-timeout-seconds`。PENDING 任务取消立即生效 |
+| preview 报「预览只执行只读查询」 | 预览只接受单条 `SELECT`/`WITH` 查询：定义 SQL 是 UPDATE/DELETE/INSERT/DDL，或 `${}` 渲染后以其他关键字开头、或第一个分号之后还有内容。预览不会执行写语句——需要执行请走「提交执行」 |
 | preview 正常但正式任务失败 | preview 不触碰 sink——失败几乎必然在投递侧（sink 未部署、`sinkConfig` 不合法、目标端鉴权失败），看 `errorMessage` 与 executor 日志 |
 | FAILED，错误含 `accepts no bind placeholders` | 宿主 jar 早于 `requiresInlinedParameters()` 契约、未把 `#{}` 内联给该 sink：升级宿主与扩展 jar，或把定义改为 `${param}` 内联并打开「允许 ${} 替换」 |
 | FAILED，错误含 `not a scalar and cannot be inlined` | 数组/对象整体绑定到了单个占位符：数组用 `<foreach>` 展开成多个 `#{}`，对象按子字段分别引用 |

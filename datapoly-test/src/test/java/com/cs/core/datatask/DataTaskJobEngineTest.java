@@ -1802,16 +1802,28 @@ public class DataTaskJobEngineTest {
         return def;
     }
 
+    /** How the engine of one test obtains its datasource pool. */
+    private interface PoolFactory {
+        HikariDataSource open(DataSourceEntity entity) throws Exception;
+    }
+
     /** Engine whose datasource seam returns a real H2 pool built through DataSourceUtils. */
     private DataTaskJobEngine realSqlEngine(RecordingJobDao jobDao, DataTaskSink sink,
                                             final DataSourceEntity entity) {
+        return sqlEngine(jobDao, sink, dsEntity -> {
+            HikariDataSource pool = DataSourceUtils.createDataSource(entity, h2DriverDir());
+            openPools.add(pool);
+            return pool;
+        });
+    }
+
+    /** Engine wired like realSqlEngine, with the pool itself supplied by the test. */
+    private DataTaskJobEngine sqlEngine(RecordingJobDao jobDao, DataTaskSink sink, final PoolFactory factory) {
         DataTaskJobEngine engineInstance = new DataTaskJobEngine() {
             @Override
             protected HikariDataSource loadDataSource(DataSourceEntity dsEntity) {
                 try {
-                    HikariDataSource pool = DataSourceUtils.createDataSource(entity, h2DriverDir());
-                    openPools.add(pool);
-                    return pool;
+                    return factory.open(dsEntity);
                 } catch (Exception e) {
                     throw new IllegalStateException(e);
                 }
@@ -2785,6 +2797,377 @@ public class DataTaskJobEngineTest {
                 new ArrayList<>(jdbcOrder));
         Assert.assertEquals("set hive.resultset.use.unique.column.names=false", statements.get(0));
     }
+    // ------------------------------- streamQuery over real H2: recovery, cooperative cancel, preview gate
+
+    /** A row-pipeline spec exactly as run() builds it, for calling streamQuery directly. */
+    private static DataTaskJobEngine.StreamSpec h2Spec(HikariDataSource dataSource, String sql, long rowLimit) {
+        return DataTaskJobEngine.StreamSpec.builder()
+                .dataSource(dataSource)
+                .product(ProductTypeEnum.MYSQL)
+                .sqlMeta(new com.cs.template.SqlMeta(sql, Collections.<Object>emptyList()))
+                .naming(NamingStrategyEnum.NONE)
+                .cancelSupplier(() -> false)
+                .rowLimit(rowLimit)
+                .flushIntervalMs(5000L)
+                .fetchSize(1000)
+                .timeoutSeconds(60)
+                .progress(null)
+                .build();
+    }
+
+    /**
+     * Wraps the JDBC objects of one real pooled H2 connection and records, in call order, what the
+     * engine did to them. The real driver still executes everything; the trace only watches — and
+     * lets a test break things a healthy driver never does.
+     */
+    private static final class JdbcTrace {
+        final List<String> calls = Collections.synchronizedList(new ArrayList<String>());
+        /** The real pool behind the traced connections: it tells whether they were given back. */
+        HikariDataSource pool;
+        volatile boolean executeReturned;
+        volatile boolean executeThrew;
+        volatile int cancelCalls;
+        volatile String cancelThread;
+        volatile boolean cancelWhileInFlight;
+        /** The n-th call of next() fails without reaching the driver; 0 never fails. */
+        volatile int failOnNext;
+        volatile int nextCalls;
+        volatile Runnable beforeExecute;
+
+        private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+            }
+        }
+
+        Connection connection(final Connection real) {
+            return (Connection) Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
+                    new Class<?>[]{Connection.class}, (p, m, a) -> {
+                        String name = m.getName();
+                        if ("prepareStatement".equals(name)) {
+                            calls.add("conn.prepareStatement");
+                            return statement((PreparedStatement) invoke(real, m, a));
+                        }
+                        if ("setAutoCommit".equals(name) || "close".equals(name)
+                                || "commit".equals(name) || "rollback".equals(name)) {
+                            calls.add("conn." + name);
+                        }
+                        return invoke(real, m, a);
+                    });
+        }
+
+        private PreparedStatement statement(final PreparedStatement real) {
+            return (PreparedStatement) Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
+                    new Class<?>[]{PreparedStatement.class}, (p, m, a) -> {
+                        String name = m.getName();
+                        if ("cancel".equals(name)) {
+                            cancelCalls++;
+                            cancelThread = Thread.currentThread().getName();
+                            cancelWhileInFlight = !executeReturned && !executeThrew;
+                            calls.add("stmt.cancel");
+                            return invoke(real, m, a);
+                        }
+                        if ("execute".equals(name)) {
+                            calls.add("stmt.execute");
+                            Runnable hook = beforeExecute;
+                            if (null != hook) {
+                                hook.run();
+                            }
+                            try {
+                                Object result = invoke(real, m, a);
+                                executeReturned = true;
+                                calls.add("stmt.execute:return");
+                                return result;
+                            } catch (SQLException e) {
+                                executeThrew = true;
+                                calls.add("stmt.execute:threw");
+                                throw e;
+                            }
+                        }
+                        if ("close".equals(name)) {
+                            calls.add("stmt.close");
+                        }
+                        if ("getResultSet".equals(name)) {
+                            return rows((ResultSet) invoke(real, m, a));
+                        }
+                        return invoke(real, m, a);
+                    });
+        }
+
+        private ResultSet rows(final ResultSet real) {
+            return (ResultSet) Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
+                    new Class<?>[]{ResultSet.class}, (p, m, a) -> {
+                        String name = m.getName();
+                        if ("next".equals(name)) {
+                            nextCalls++;
+                            if (nextCalls == failOnNext) {
+                                calls.add("rs.next:threw");
+                                throw new SQLException("cursor lost mid-scan", "HY000");
+                            }
+                            calls.add("rs.next");
+                        }
+                        if ("close".equals(name)) {
+                            calls.add("rs.close");
+                        }
+                        return invoke(real, m, a);
+                    });
+        }
+    }
+
+    /** A datasource handing out traced connections of one real H2 pool. */
+    private HikariDataSource tracedPool(DataSourceEntity entity, JdbcTrace trace) throws Exception {
+        final HikariDataSource real = DataSourceUtils.createDataSource(entity, h2DriverDir());
+        openPools.add(real);
+        trace.pool = real;
+        return new HikariDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                return trace.connection(real.getConnection());
+            }
+        };
+    }
+
+    /** The calls appear in this relative order (others may lie between them). */
+    private static void assertInOrder(List<String> calls, String... names) {
+        int previous = -1;
+        for (String name : names) {
+            int at = calls.indexOf(name);
+            Assert.assertTrue("the call " + name + " never happened; trace: " + calls, at >= 0);
+            Assert.assertTrue(name + " at " + at + " must follow index " + previous + "; trace: " + calls,
+                    at > previous);
+            previous = at;
+        }
+    }
+
+    private static int indexOfCall(List<String> calls, String name) {
+        int index = calls.indexOf(name);
+        Assert.assertTrue("the call " + name + " never happened; trace: " + calls, index >= 0);
+        return index;
+    }
+
+    /**
+     * What "released" means for one statement of the row pipeline: the statement is closed, auto-commit
+     * is switched off before it and restored after it, the connection is the last thing touched — and
+     * the pool holds it again as idle instead of still counting it as in use. A leak here is what
+     * drains a connection pool over a day of scheduled runs.
+     */
+    private static void assertReleased(JdbcTrace trace) {
+        int statementClosed = indexOfCall(trace.calls, "stmt.close");
+        int restored = trace.calls.lastIndexOf("conn.setAutoCommit");
+        Assert.assertTrue("the statement is closed before auto-commit is restored: " + trace.calls,
+                statementClosed < restored);
+        assertConnectionReturned(trace);
+    }
+
+    /**
+     * The half of the contract that holds even when the driver refused to prepare the statement and
+     * no statement object ever existed: the transaction is ended and the connection given back.
+     */
+    private static void assertConnectionReturned(JdbcTrace trace) {
+        int switchedOff = indexOfCall(trace.calls, "conn.setAutoCommit");
+        int prepared = indexOfCall(trace.calls, "conn.prepareStatement");
+        int restored = trace.calls.lastIndexOf("conn.setAutoCommit");
+        int connectionClosed = indexOfCall(trace.calls, "conn.close");
+        Assert.assertTrue("auto-commit is switched off before the statement is prepared: " + trace.calls,
+                switchedOff < prepared);
+        Assert.assertEquals("exactly one restore", 2,
+                Collections.frequency(trace.calls, "conn.setAutoCommit"));
+        Assert.assertTrue(prepared < restored);
+        Assert.assertTrue("the restore happens before the connection goes back to the pool", restored < connectionClosed);
+        Assert.assertEquals("nothing touches the connection after it was given back: " + trace.calls,
+                trace.calls.size() - 1, connectionClosed);
+        Assert.assertNotNull(trace.pool.getHikariPoolMXBean());
+        Assert.assertEquals("no connection of this statement is still in use", 0,
+                trace.pool.getHikariPoolMXBean().getActiveConnections());
+        Assert.assertTrue("the connection is back in the pool, not merely dropped",
+                trace.pool.getHikariPoolMXBean().getIdleConnections() >= 1);
+    }
+
+    @Test
+    public void aFailingExecuteStillClosesTheStatementAndReturnsTheConnection() throws Exception {
+        DataSourceEntity entity = h2Entity(9402L, "dtRecoverExecute");
+        JdbcTrace trace = new JdbcTrace();
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = sqlEngine(jobDao, new ScriptedSink(), e -> tracedPool(entity, trace));
+        HikariDataSource dataSource = localEngine.loadDataSource(entity);
+
+        // a per-row evaluation error: H2 compiles a statement when it is prepared (an unknown table
+        // fails right there, before any statement object exists), this one only once it runs
+        try {
+            localEngine.streamQuery(h2Spec(dataSource, "SELECT X / (X - X) AS raw_a FROM SYSTEM_RANGE(1, 5)", 100L),
+                    new CaptureChannel());
+            Assert.fail("expected the statement to fail");
+        } catch (SQLException expected) {
+            Assert.assertTrue(expected.getMessage(), expected.getMessage().contains("Division by zero"));
+        }
+
+        // the failure is the driver's own; the cleanup around it is not optional
+        assertInOrder(trace.calls, "conn.prepareStatement", "stmt.execute", "stmt.execute:threw", "stmt.close");
+        assertReleased(trace);
+    }
+
+    @Test
+    public void aStatementTheDriverRejectsWhilePreparingStillReturnsTheConnection() throws Exception {
+        DataSourceEntity entity = h2Entity(9411L, "dtRecoverPrepare");
+        JdbcTrace trace = new JdbcTrace();
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = sqlEngine(jobDao, new ScriptedSink(), e -> tracedPool(entity, trace));
+        HikariDataSource dataSource = localEngine.loadDataSource(entity);
+
+        try {
+            localEngine.streamQuery(h2Spec(dataSource, "SELECT n AS raw_a FROM no_such_table", 100L),
+                    new CaptureChannel());
+            Assert.fail("expected the statement to fail");
+        } catch (SQLException expected) {
+            Assert.assertTrue(expected.getMessage(), expected.getMessage().contains("NO_SUCH_TABLE"));
+        }
+
+        // no statement ever existed, so there is none to close: transaction and connection still are
+        Assert.assertEquals(Arrays.asList("conn.setAutoCommit", "conn.prepareStatement", "conn.setAutoCommit", "conn.close"),
+                new ArrayList<>(trace.calls));
+        assertConnectionReturned(trace);
+    }
+
+    @Test
+    public void aFailureWhileIteratingClosesTheResultSetToo() throws Exception {
+        DataSourceEntity entity = h2Entity(9403L, "dtRecoverIterate");
+        JdbcTrace trace = new JdbcTrace();
+        trace.failOnNext = 2; // the first row is read, the cursor dies on the second
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = sqlEngine(jobDao, new ScriptedSink(), e -> tracedPool(entity, trace));
+        HikariDataSource dataSource = localEngine.loadDataSource(entity);
+
+        try {
+            localEngine.streamQuery(h2Spec(dataSource, "SELECT X AS raw_a FROM SYSTEM_RANGE(1, 5)", 100L),
+                    new CaptureChannel());
+            Assert.fail("expected the iteration to fail");
+        } catch (SQLException expected) {
+            Assert.assertEquals("cursor lost mid-scan", expected.getMessage());
+        }
+
+        // result set first, then the statement it belongs to, then the transaction and the connection
+        int cursorDied = indexOfCall(trace.calls, "rs.next:threw");
+        Assert.assertEquals("trace " + trace.calls, Arrays.asList("rs.close", "stmt.close"),
+                new ArrayList<>(trace.calls.subList(cursorDied + 1, cursorDied + 3)));
+        assertReleased(trace);
+    }
+
+    @Test
+    public void aSinkFailingMidScanReleasesEverythingUpToTheConnection() throws Exception {
+        DataSourceEntity entity = h2Entity(9404L, "dtRecoverSink");
+        JdbcTrace trace = new JdbcTrace();
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = sqlEngine(jobDao, new ScriptedSink(), e -> tracedPool(entity, trace));
+        HikariDataSource dataSource = localEngine.loadDataSource(entity);
+        DataTaskJobEngine.ResultChannel refusing = new DataTaskJobEngine.ResultChannel() {
+            @Override
+            public void start(List<String> columns, List<ColumnMetadata> metadata) {
+            }
+
+            @Override
+            public boolean batch(List<Object[]> rows) {
+                throw new IllegalStateException("delivery refused the batch");
+            }
+        };
+
+        try {
+            // row cap 2: the first batch is also the one the cap is reached on
+            localEngine.streamQuery(h2Spec(dataSource, "SELECT X AS raw_a FROM SYSTEM_RANGE(1, 5)", 2L), refusing);
+            Assert.fail("expected the sink failure to propagate");
+        } catch (IllegalStateException expected) {
+            Assert.assertEquals("delivery refused the batch", expected.getMessage());
+        }
+
+        Assert.assertTrue("the result set the sink failed on is closed", trace.calls.contains("rs.close"));
+        assertReleased(trace);
+    }
+
+    /**
+     * The cancel of a running job reaches a statement that is blocked in execute(): the lease task
+     * sees the flag and cancels the statement from its own thread. H2 stops a cold aggregate within
+     * about a millisecond of that call, where the statement on its own needs well over ten seconds
+     * (H2 answers the very same statement again on one session almost instantly, which is why the
+     * database here is created for this run alone and the statement is executed exactly once).
+     */
+    @Test
+    public void aCancelStopsTheBlockedStatementFromTheLeaseKeeperAndEndsTheJobCanceled() throws Exception {
+        final DataSourceEntity entity = h2Entity(9405L, "dtCancelBlocked");
+        DataTaskDefEntity def = h2Def(9405L, "SELECT SUM(a.X * b.X * c.X) AS raw_a FROM SYSTEM_RANGE(1, 600) a,"
+                + " SYSTEM_RANGE(1, 600) b, SYSTEM_RANGE(1, 600) c", 100L);
+        final JdbcTrace trace = new JdbcTrace();
+        // the cancel arrives while the statement is blocked, and is seen the way a fresh row read sees it
+        final java.util.concurrent.atomic.AtomicBoolean cancelRequested = new java.util.concurrent.atomic.AtomicBoolean();
+        final RecordingJobDao jobDao = new RecordingJobDao() {
+            @Override
+            public DataTaskJobEntity getById(Long id) {
+                DataTaskJobEntity row = super.getById(id);
+                if (null != row && cancelRequested.get()) {
+                    row.setCancelRequested(Boolean.TRUE);
+                }
+                return row;
+            }
+        };
+        jobDao.current = jobFor(def);
+        trace.beforeExecute = () -> cancelRequested.set(true);
+        final ScriptedSink sink = new ScriptedSink();
+        final DataTaskJobEngine localEngine = sqlEngine(jobDao, sink, e -> tracedPool(entity, trace));
+
+        final long started = System.nanoTime();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> runnerFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread runner = new Thread(() -> {
+            try {
+                localEngine.run(77L);
+            } catch (Throwable t) {
+                runnerFailure.set(t);
+            }
+        }, "dt-cancel-runner");
+        runner.setDaemon(true);
+        runner.start();
+        runner.join(TimeUnit.MINUTES.toMillis(3));
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+
+        Assert.assertFalse("the job did not end within three minutes", runner.isAlive());
+        Assert.assertNull(String.valueOf(runnerFailure.get()), runnerFailure.get());
+        Assert.assertTrue("cancelled after " + elapsedMs + " ms, far short of the statement's natural duration",
+                elapsedMs < 10000L);
+
+        // cancelled once, by the lease keeper, on the statement that was in flight
+        Assert.assertTrue("cancelled at least once, status " + jobDao.current.getStatus() + ", message "
+                + jobDao.failureMessage + ", elapsed " + elapsedMs + " ms, trace " + trace.calls,
+                trace.cancelCalls >= 1);
+        Assert.assertEquals(LEASE_KEEPER_THREAD_NAME, trace.cancelThread);
+        Assert.assertTrue("the statement had neither returned nor failed when it was cancelled",
+                trace.cancelWhileInFlight);
+        Assert.assertTrue("the driver ended the statement with a failure of its own", trace.executeThrew);
+        Assert.assertFalse(trace.executeReturned);
+        Assert.assertTrue("the lease was still renewed alongside the cancel: " + jobDao.leaseRenewals,
+                jobDao.leaseRenewals >= 1);
+
+        // and the cancel path releases exactly what the normal path releases, in the same order
+        int cancelled = indexOfCall(trace.calls, "stmt.cancel");
+        int executeThrew = indexOfCall(trace.calls, "stmt.execute:threw");
+        int statementClosed = indexOfCall(trace.calls, "stmt.close");
+        int restored = trace.calls.lastIndexOf("conn.setAutoCommit");
+        int connectionClosed = indexOfCall(trace.calls, "conn.close");
+        Assert.assertTrue(cancelled < executeThrew);
+        Assert.assertTrue(executeThrew < statementClosed);
+        Assert.assertTrue(statementClosed < restored);
+        Assert.assertTrue(restored < connectionClosed);
+        Assert.assertEquals(connectionClosed, trace.calls.size() - 1);
+        Assert.assertEquals("no connection stays in use", 0, trace.pool.getHikariPoolMXBean().getActiveConnections());
+
+        // the job is CANCELED, not FAILED: the record and the event agree
+        Assert.assertEquals(DataTaskStatus.CANCELED, jobDao.current.getStatus());
+        Assert.assertEquals(1, events.size());
+        Assert.assertEquals(DataTaskStatus.CANCELED, events.get(0).getStatus());
+        Assert.assertNull("nothing was delivered", jobDao.successRows);
+        Assert.assertTrue("no delivery session was ever opened", sink.requests.isEmpty());
+        Assert.assertTrue(String.valueOf(jobDao.failureMessage), jobDao.failureMessage.toLowerCase().contains("cancel"));
+    }
+
     // ---------------------------------------------------- which literal spelling is inlined
 
     /** Definition with two #{} parameters, a number and a text, submitted as the given JSON values. */

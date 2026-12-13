@@ -18,22 +18,28 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Types;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Locks the JDBC-level contract of {@link DataTaskJobEngine#streamQuery} using
  * proxy doubles: the single statement runs inside an explicit transaction so
  * PostgreSQL-family drivers honor the fetch size instead of buffering the whole
  * result set, DML is committed before the connection goes back to the pool, and
- * auto-commit is restored only when the engine flipped it.
+ * auto-commit is restored only when the engine flipped it. It also pins how a
+ * cooperative cancel reaches a statement the streaming thread is blocked on, and
+ * what happens when the driver cannot honor it.
  */
 public class DataTaskJobEngineStreamQueryTest {
 
     /** Shared state between the proxy doubles plus a sequential call log. */
     private static class Trace {
-        final List<String> calls = new ArrayList<>();
+        // written by the streaming thread and by the lease keeper alike
+        final List<String> calls = Collections.synchronizedList(new ArrayList<String>());
         final List<Integer> fetchSizes = new ArrayList<>();
         boolean autoCommit = true;
         boolean autoCommitAtExecute;
@@ -45,6 +51,15 @@ public class DataTaskJobEngineStreamQueryTest {
         int remainingRows;
         Object cellValue;
         String productName = "PostgreSQL";
+        /** The keeper asks the driver to stop the statement; these script how the driver answers. */
+        SQLException cancelFailure;
+        boolean cancelClosesConnection;
+        volatile boolean connectionBroken;
+        volatile int cancelCalls;
+        /** When set, execute() waits here first: the statement is the one in flight. */
+        volatile CountDownLatch executeGate;
+        /** When set, prepareStatement() waits here first: no statement is in flight yet. */
+        volatile CountDownLatch prepareGate;
     }
 
     private static class CaptureChannel implements DataTaskJobEngine.ResultChannel {
@@ -103,6 +118,7 @@ public class DataTaskJobEngineStreamQueryTest {
                     return null;
                 }
                 if ("prepareStatement".equals(name)) {
+                    await(trace.prepareGate);
                     return statementProxy((String) args[0], trace);
                 }
                 if ("getMetaData".equals(name)) {
@@ -134,7 +150,20 @@ public class DataTaskJobEngineStreamQueryTest {
                 if ("setObject".equals(name)) {
                     return null;
                 }
+                if ("cancel".equals(name)) {
+                    trace.cancelCalls++;
+                    if (null != trace.cancelFailure) {
+                        throw trace.cancelFailure;
+                    }
+                    // some drivers stop a statement by dropping the connection it runs on
+                    trace.connectionBroken = trace.cancelClosesConnection;
+                    return null;
+                }
                 if ("execute".equals(name)) {
+                    await(trace.executeGate);
+                    if (trace.connectionBroken) {
+                        throw new SQLException("Connection is closed", "08003");
+                    }
                     trace.executed = true;
                     trace.autoCommitAtExecute = trace.autoCommit;
                     return trace.rowset;
@@ -166,6 +195,9 @@ public class DataTaskJobEngineStreamQueryTest {
             public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
                 String name = method.getName();
                 trace.calls.add("rs." + name);
+                if (trace.connectionBroken) {
+                    throw new SQLException("Connection is closed", "08003");
+                }
                 if ("next".equals(name)) {
                     return trace.remainingRows-- > 0;
                 }
@@ -227,6 +259,19 @@ public class DataTaskJobEngineStreamQueryTest {
         return (DatabaseMetaData) Proxy.newProxyInstance(
                 DataTaskJobEngineStreamQueryTest.class.getClassLoader(),
                 new Class<?>[]{DatabaseMetaData.class}, handler);
+    }
+
+    /** Blocks the calling (streaming) thread on a keeper-controlled gate, if the test set one. */
+    private static void await(CountDownLatch gate) {
+        if (null == gate) {
+            return;
+        }
+        try {
+            Assert.assertTrue("the lease keeper never opened the gate", gate.await(10, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("interrupted while blocked in the driver", e);
+        }
     }
 
     private static Object scalarDefault(Class<?> type) {
@@ -325,6 +370,134 @@ public class DataTaskJobEngineStreamQueryTest {
         Assert.assertTrue("the commit lands after execute", committed > executed);
         Assert.assertTrue("but before the restore", committed < lastRestore);
         Assert.assertTrue("and the restore before the close", lastRestore < connectionClosed);
+    }
+
+    /** A row-pipeline spec whose lease task runs every {@code intervalMs}: cancel predicate, refresher and all. */
+    private static DataTaskJobEngine.StreamSpec keptSpec(HikariDataSource dataSource,
+                                                         java.util.function.BooleanSupplier cancelled,
+                                                         Runnable refresher, long intervalMs) {
+        return DataTaskJobEngine.StreamSpec.builder()
+                .dataSource(dataSource)
+                .product(ProductTypeEnum.POSTGRESQL)
+                .sqlMeta(new SqlMeta("SELECT c1 FROM t", Collections.<Object>emptyList()))
+                .naming(NamingStrategyEnum.NONE)
+                .cancelSupplier(cancelled)
+                .rowLimit(10L)
+                .flushIntervalMs(5000L)
+                .fetchSize(1000)
+                .timeoutSeconds(1800)
+                .progress(null)
+                .leaseRefresher(refresher)
+                .leaseIntervalMs(intervalMs)
+                .build();
+    }
+
+    private static final java.util.function.BooleanSupplier CANCELLED = () -> true;
+
+    /**
+     * The streaming thread is blocked in execute() and the cancel flag is set. The lease task asks the
+     * driver to stop the statement on every tick, the driver cannot — and that must cost nothing: the
+     * lease keeps being renewed while the statement blocks, and the cancel is then honored exactly
+     * where it was before, by the streaming thread at its next batch boundary.
+     */
+    @Test
+    public void aDriverThatCannotCancelKeepsTheLeaseAliveAndFallsBackToTheBatchBoundary() throws Exception {
+        Trace trace = new Trace();
+        trace.rowset = true;
+        trace.remainingRows = 1;
+        trace.cellValue = "v1";
+        trace.cancelFailure = new SQLException("cancel not supported by this driver");
+        // execute() returns only after two keeper ticks went by: the lease was renewed twice meanwhile
+        final CountDownLatch ticks = new CountDownLatch(2);
+        FakeJdbc jdbc = new FakeJdbc(trace);
+        trace.executeGate = ticks;
+        DataTaskJobEngine engine = new DataTaskJobEngine();
+        CaptureChannel channel = new CaptureChannel();
+
+        try {
+            engine.streamQuery(keptSpec(jdbc.dataSource, CANCELLED, ticks::countDown, 200L), channel);
+            Assert.fail("expected the batch boundary to notice the cancel");
+        } catch (DataTaskJobEngine.CancelledException expected) {
+            // the behavior the job had before the keeper could cancel a statement
+        }
+
+        Assert.assertTrue("the statement ran to its own end first", trace.executed);
+        Assert.assertEquals("one attempt per tick while the statement was in flight", 2, trace.cancelCalls);
+        Assert.assertTrue("every attempt precedes the batch boundary that noticed the cancel",
+                lastIndexOfRequired(trace.calls, "stmt.cancel") < indexOfRequired(trace.calls, "rs.next"));
+        Assert.assertEquals("off before the statement, and back on once after it: exactly two toggles",
+                2, count(trace.calls, "conn.setAutoCommit"));
+        Assert.assertTrue("the statement is still closed", contains(trace.calls, "stmt.close"));
+        Assert.assertTrue("and the connection still returned", trace.closed);
+    }
+
+    /**
+     * A driver that stops a statement by closing its connection: the failure it causes is handed to
+     * the caller as it is (the job records CANCELED, since its cancel flag is set) and every resource
+     * is released on the way out, as after any other SQLException.
+     */
+    @Test
+    public void aDriverThatDropsTheConnectionOnCancelSurfacesThatFailureWithEverythingReleased()
+            throws Exception {
+        Trace trace = new Trace();
+        trace.rowset = true;
+        trace.cancelClosesConnection = true;
+        final CountDownLatch ticks = new CountDownLatch(1);
+        FakeJdbc jdbc = new FakeJdbc(trace);
+        trace.executeGate = ticks;
+        DataTaskJobEngine engine = new DataTaskJobEngine();
+
+        try {
+            engine.streamQuery(keptSpec(jdbc.dataSource, CANCELLED, ticks::countDown, 200L), new CaptureChannel());
+            Assert.fail("expected the broken connection to fail the statement");
+        } catch (SQLException e) {
+            Assert.assertEquals("Connection is closed", e.getMessage());
+        }
+
+        Assert.assertEquals(1, trace.cancelCalls);
+        int cancelled = indexOfRequired(trace.calls, "stmt.cancel");
+        int statementClosed = indexOfRequired(trace.calls, "stmt.close");
+        int restored = lastIndexOfRequired(trace.calls, "conn.setAutoCommit");
+        int connectionClosed = indexOfRequired(trace.calls, "conn.close");
+        Assert.assertTrue("the statement is closed after the cancel landed", cancelled < statementClosed);
+        Assert.assertTrue("auto-commit is restored after the statement", statementClosed < restored);
+        Assert.assertTrue("and the connection returned last", restored < connectionClosed);
+    }
+
+    /**
+     * A cancel that lands before the driver even holds the statement is a no-op for most drivers, so
+     * the attempt is not spent on it: nothing is cancelled while no statement is in flight, and the
+     * next tick tries again once there is one.
+     */
+    @Test
+    public void cancelIsOnlyAttemptedOnceAStatementIsInFlightAndRetriedOnTheNextTick() throws Exception {
+        Trace trace = new Trace();
+        trace.rowset = false; // DML-shaped: no batch boundary at all, the keeper is the only chance
+        trace.updateCount = 1;
+        // tick 1 opens prepareStatement (no statement in flight yet), tick 2 lets execute() return
+        final CountDownLatch ticks = new CountDownLatch(2);
+        FakeJdbc jdbc = new FakeJdbc(trace);
+        trace.prepareGate = new CountDownLatch(1);
+        trace.executeGate = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger tick = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable refresher = () -> {
+            if (1 == tick.incrementAndGet()) {
+                trace.prepareGate.countDown();
+            } else {
+                trace.executeGate.countDown();
+            }
+            ticks.countDown();
+        };
+        DataTaskJobEngine engine = new DataTaskJobEngine();
+
+        DataTaskJobEngine.StreamResult result = engine.streamQuery(
+                keptSpec(jdbc.dataSource, CANCELLED, refresher, 200L), new CaptureChannel());
+
+        Assert.assertEquals(1, result.getUpdateCount());
+        Assert.assertEquals("exactly one attempt: the first tick had no statement to cancel", 1, trace.cancelCalls);
+        Assert.assertTrue("and it came once the statement was in flight",
+                indexOfRequired(trace.calls, "conn.prepareStatement") < indexOfRequired(trace.calls, "stmt.cancel"));
+        Assert.assertTrue(ticks.getCount() == 0L);
     }
 
     @Test

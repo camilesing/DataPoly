@@ -171,7 +171,8 @@ public class DataTaskService {
             return;
         }
         if (DataTaskStatus.RUNNING == job.getStatus()) {
-            // cooperative: the executing worker observes the flag at its progress ticks
+            // cooperative: the executing worker observes the flag at its progress ticks, and its
+            // lease task cancels the statement the worker may be blocked on
             dataTaskJobDao.markCancelRequested(jobId);
             return;
         }

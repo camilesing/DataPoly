@@ -37,7 +37,7 @@ caller                  manager                    executor worker
   │                       DATAPOLY_DATA_TASK_JOB (PENDING)
   │                                    │ claim inside a transaction via FOR UPDATE SKIP LOCKED → RUNNING
   │                                    │ render SQL → stream rows → reshape → sink session in batches
-  │                                    │ (periodic heartbeat: refresh total_rows / renew lease / check cancel)
+  │                                    │ (periodic heartbeat: refresh total_rows / renew lease / check cancel, cancel a blocked statement)
   │ GET /job/{id} ───────▶ SUCCESS + artifactUri ◀── sink.complete() reports the artifact
   │        (executor publishes DataTaskEvent on terminal states; wire push from there)
 ```
@@ -64,10 +64,15 @@ caller                  manager                    executor worker
 
 **State machine**: `PENDING → RUNNING → SUCCESS | FAILED | CANCELED` (the last three are terminal).
 
-- Cancelling a PENDING job takes effect immediately; cancelling a RUNNING job is **cooperative**: the request sets
-  `cancel_requested` and the worker aborts the delivery session at its next progress tick (≤ `flush-interval-ms`,
-  5 s by default), recording CANCELED.
-- Non-query statements (INSERT/UPDATE/DELETE) are supported too; the affected count lands in `artifact_info.updateCount`.
+- Cancelling a PENDING job takes effect immediately, and the node handling the cancel request (the manager) then
+  publishes the `CANCELED` `DataTaskEvent`. Cancelling a RUNNING job is **cooperative**: the request sets
+  `cancel_requested`; on the data-stream side the worker aborts the delivery session at its next progress tick
+  (≤ `flush-interval-ms`, 5 s by default), recording CANCELED — and a statement blocked inside `execute()`/`next()`
+  is stopped outright by the background lease task calling JDBC `Statement.cancel()` on it (checked every
+  `lease-seconds/3`, at least 1 s), without waiting for the next batch or the statement timeout. A driver that
+  cannot cancel (it throws, or drops the connection) falls back to the former behavior: the cancel is noticed at
+  the latest at the next batch boundary, and the failure a dropped connection causes is recorded as CANCELED too —
+  the job never turns FAILED over it. Statement sinks (Section 5) still can only be stopped before submission.
 
 **How you write the SQL**: the statement is still parsed as MyBatis dynamic SQL (dynamic tags and `#{}`/`${}`
 placeholders behave as before), but **XML/HTML escaping is not required** — comparison operators and `&` are written
@@ -409,7 +414,7 @@ variable in `application.yaml`):
 | `poll-interval-ms` | `5000` | claim polling cadence |
 | `reap-interval-ms` | `30000` | lost-worker reap cadence |
 | `lease-seconds` | `600` | run lease length, renewed via heartbeats; expired leases are reaped to FAILED |
-| `flush-interval-ms` | `5000` | minimum interval between progress/cancel-check/lease-renewal ticks |
+| `flush-interval-ms` | `5000` | minimum interval between progress ticks and the data-stream cancel check; lease renewal and the cancel of a blocked statement run on the background task every `lease-seconds/3` |
 | `fetch-size` | `1000` | per-fetch row bound: the engine executes the single statement in an explicit transaction (DML is committed afterwards) so PostgreSQL-family drivers (incl. Hologres) honor it and pull rows in bounded batches instead of buffering the whole result set under autocommit; MySQL dialects switch to streaming `Integer.MIN_VALUE` |
 | `query-timeout-seconds` | `1800` | statement-level timeout backstop |
 | `max-rows-default` | `1000000` | global row cap when a definition sets no `maxRows` (or ≤ 0) |
@@ -443,7 +448,8 @@ nodes; jobs of lost workers are marked FAILED once the lease expires and callers
 | FAILED with `datatask.sink.unknown` | the claiming node has no implementation for that `sinkType` on its classpath — deploy the extension jar on **every** executor and resubmit |
 | FAILED with `data task lease expired, executor lost` | the worker went missing (crash, long GC, network partition to the meta store) and the reaper collected the job; resubmit for one-offs, investigate executor stability or raise `lease-seconds` if frequent |
 | `artifactInfo.truncated=true` | output hit the row cap (definition `maxRows` or `max-rows-default`); raise the cap or split the SQL into batches for full extracts |
-| Cancellation is slow to take effect | cancelling a RUNNING job is cooperative and lands within ≤ `flush-interval-ms` (5 s by default); PENDING jobs cancel immediately |
+| Cancellation is slow to take effect | cancelling a RUNNING job is cooperative: on the data-stream side it lands at the next progress tick (≤ `flush-interval-ms`, 5 s by default); a statement blocked inside `execute()`/`next()` is stopped outright by the background lease task calling `Statement.cancel()`, checked every `lease-seconds/3` (about 200 s with the default 600 s lease, at least 1 s). A driver that cannot cancel falls back to the batch boundary or the `query-timeout-seconds` timeout. PENDING jobs cancel immediately |
+| Preview fails with a read-only refusal | the preview accepts a single `SELECT`/`WITH` query only: the definition SQL is an UPDATE/DELETE/INSERT/DDL, or what `${}` renders to starts with another keyword, or there is text after the first semicolon. The preview never runs a write — submit the job to execute one |
 | Preview works but the submitted job fails | preview never touches the sink — the failure is almost certainly on the delivery side (sink missing, invalid `sinkConfig`, target-side auth); check `errorMessage` and executor logs |
 | FAILED with `accepts no bind placeholders` | the host jars predate the `requiresInlinedParameters()` contract and did not inline `#{}` for that sink: upgrade host and extension jars, or rewrite the definition with `${param}` inlining plus the `dollarAllowed` switch |
 | FAILED with `not a scalar and cannot be inlined` | an array/object was bound to a single placeholder: expand arrays with `<foreach>` and reference object fields individually |
