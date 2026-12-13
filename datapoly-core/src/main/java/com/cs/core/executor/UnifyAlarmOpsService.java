@@ -14,6 +14,7 @@ import com.cs.persistence.entity.UnifyAlarmEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.text.StrSubstitutor;
+import org.springframework.beans.BeanUtils;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpStatusCodeException;
@@ -42,6 +43,39 @@ public class UnifyAlarmOpsService {
         return unifyAlarmDao.getUnifyAlarmConfig();
     }
 
+    /**
+     * The configuration for a reader who is not an administrator: a copy whose endpoint keeps only the
+     * address, the query string (where the webhook's own credential lives) is cut by
+     * {@link AlarmEndpointGuard#maskQuery}. The stored row is never touched.
+     */
+    public UnifyAlarmEntity getUnifyAlarmConfig(boolean maskEndpointQuery) {
+        UnifyAlarmEntity config = getUnifyAlarmConfig();
+        if (!maskEndpointQuery || null == config) {
+            return config;
+        }
+        UnifyAlarmEntity masked = new UnifyAlarmEntity();
+        BeanUtils.copyProperties(config, masked);
+        masked.setEndpoint(AlarmEndpointGuard.maskQuery(config.getEndpoint()));
+        return masked;
+    }
+
+    /**
+     * The endpoint a write or a test-send should really use. A non-administrator only ever sees the masked
+     * address, so the page hands the masked value back: when it is exactly the masked form of the stored
+     * address the stored one is meant and is used. Any other masked value names no real webhook and is
+     * refused — it must not be stored or called.
+     */
+    private String endpointToUse(String submitted) {
+        if (!AlarmEndpointGuard.isMasked(submitted)) {
+            return submitted;
+        }
+        UnifyAlarmEntity current = unifyAlarmDao.getUnifyAlarmConfig();
+        if (null != current && submitted.equals(AlarmEndpointGuard.maskQuery(current.getEndpoint()))) {
+            return current.getEndpoint();
+        }
+        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "alarm.endpoint.masked");
+    }
+
     public List<NameValueBaseResponse> getExampleDataModel() {
         Map<String, String> dataModel = AlarmModelUtils.getExampleModel();
         List<NameValueBaseResponse> lists = new ArrayList<>();
@@ -50,10 +84,11 @@ public class UnifyAlarmOpsService {
     }
 
     public void updateUnifyAlarmConfig(UpdateAlarmConfigRequest request) {
-        AlarmEndpointGuard.checkEndpointAllowed(request.getEndpoint());
+        String endpoint = endpointToUse(request.getEndpoint());
+        AlarmEndpointGuard.checkEndpointAllowed(endpoint);
         unifyAlarmDao.update(
                 request.getStatus(),
-                request.getEndpoint(),
+                endpoint,
                 request.getContentType(),
                 request.getInputTemplate());
     }
@@ -61,7 +96,7 @@ public class UnifyAlarmOpsService {
     public void testUnifyAlarmConfig(TestAlarmConfigRequest request) {
         UnifyAlarmEntity config = UnifyAlarmEntity.builder()
                 .status(OnOffEnum.ON)
-                .endpoint(request.getEndpoint())
+                .endpoint(endpointToUse(request.getEndpoint()))
                 .contentType(request.getContentType())
                 .inputTemplate(request.getInputTemplate())
                 .build();

@@ -424,6 +424,101 @@ public class UnifyAlarmOpsServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // masked endpoint (ordinary readers never see the webhook's query string)
+    // ------------------------------------------------------------------
+
+    /**
+     * DingTalk/Feishu webhooks carry their credential in the query string. A reader who is not an
+     * administrator gets a COPY with the query cut; the stored row and the unmasked read are untouched.
+     */
+    @Test
+    public void maskedReadCutsTheQueryStringOfACopyOnly() {
+        dao.config = config(OnOffEnum.ON, "https://oapi.dingtalk.com/robot/send?access_token=SECRET", "tpl");
+
+        UnifyAlarmEntity masked = service.getUnifyAlarmConfig(true);
+
+        assertEquals("https://oapi.dingtalk.com/robot/send?***", masked.getEndpoint());
+        assertEquals("tpl", masked.getInputTemplate());
+        assertEquals(OnOffEnum.ON, masked.getStatus());
+        assertEquals("the stored row keeps its credential",
+                "https://oapi.dingtalk.com/robot/send?access_token=SECRET", dao.config.getEndpoint());
+        assertEquals("the unmasked read still answers the stored address", dao.config, service.getUnifyAlarmConfig(false));
+        assertEquals("the plain read still answers the stored address", dao.config, service.getUnifyAlarmConfig());
+        dao.config = null;
+        assertNull(service.getUnifyAlarmConfig(true));
+    }
+
+    /**
+     * The alarm page hands back what it was shown. For an ordinary account that is the masked address:
+     * saving the form must keep the stored webhook instead of writing the mask, and the test button must
+     * post to the stored webhook. A masked value that matches nothing stored names no real address.
+     */
+    @Test
+    public void aSaveOrTestWithTheMaskedAddressMeansTheStoredOne() {
+        dao.config = config(OnOffEnum.ON, "https://oapi.dingtalk.com/robot/send?access_token=SECRET", "tpl");
+        UpdateAlarmConfigRequest save = new UpdateAlarmConfigRequest();
+        save.setEndpoint("https://oapi.dingtalk.com/robot/send?***");
+        save.setStatus(OnOffEnum.OFF);
+        save.setContentType("application/json");
+        save.setInputTemplate("new template");
+
+        service.updateUnifyAlarmConfig(save);
+
+        assertEquals(OnOffEnum.OFF, dao.updatedStatus);
+        assertEquals("the mask is never stored", "https://oapi.dingtalk.com/robot/send?access_token=SECRET",
+                dao.updatedEndpoint);
+        assertEquals("new template", dao.updatedTemplate);
+
+        TestAlarmConfigRequest test = new TestAlarmConfigRequest();
+        test.setEndpoint("https://oapi.dingtalk.com/robot/send?***");
+        test.setContentType("application/json");
+        test.setInputTemplate("hi");
+        service.testUnifyAlarmConfig(test);
+        assertEquals("the test post goes to the stored webhook",
+                "https://oapi.dingtalk.com/robot/send?access_token=SECRET", restTemplate.url);
+
+        // a mask that is not the masked form of the stored address must be neither stored nor called
+        TestAlarmConfigRequest stranger = new TestAlarmConfigRequest();
+        stranger.setEndpoint("https://evil.example/hook?***");
+        stranger.setContentType("application/json");
+        stranger.setInputTemplate("hi");
+        try {
+            service.testUnifyAlarmConfig(stranger);
+            fail("a masked value that matches nothing stored must be refused");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        UpdateAlarmConfigRequest strangerSave = new UpdateAlarmConfigRequest();
+        strangerSave.setEndpoint("https://evil.example/hook?***");
+        strangerSave.setStatus(OnOffEnum.ON);
+        strangerSave.setContentType("application/json");
+        strangerSave.setInputTemplate("x");
+        try {
+            service.updateUnifyAlarmConfig(strangerSave);
+            fail("a masked value that matches nothing stored must be refused on save too");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertEquals("refused before anything was written", 1, dao.updateCount);
+    }
+
+    @Test
+    public void maskingHandlesFragmentsPlainAddressesAndItsOwnOutput() {
+        assertEquals("https://hooks.example.com/a", com.cs.core.util.AlarmEndpointGuard.maskQuery("https://hooks.example.com/a"));
+        assertEquals("https://hooks.example.com/a?***", com.cs.core.util.AlarmEndpointGuard.maskQuery(
+                "https://hooks.example.com/a?access_token=x"));
+        assertEquals("https://hooks.example.com/a#***", com.cs.core.util.AlarmEndpointGuard.maskQuery(
+                "https://hooks.example.com/a#token=x"));
+        assertEquals("https://hooks.example.com/a?***", com.cs.core.util.AlarmEndpointGuard.maskQuery(
+                "https://hooks.example.com/a?access_token=x#frag"));
+        String once = com.cs.core.util.AlarmEndpointGuard.maskQuery("https://hooks.example.com/a?access_token=x");
+        assertEquals("masking is idempotent", once, com.cs.core.util.AlarmEndpointGuard.maskQuery(once));
+        assertFalse(com.cs.core.util.AlarmEndpointGuard.isMasked("https://hooks.example.com/a"));
+        assertTrue(com.cs.core.util.AlarmEndpointGuard.isMasked(once));
+        assertNull(com.cs.core.util.AlarmEndpointGuard.maskQuery(null));
+    }
+
+    // ------------------------------------------------------------------
     // trigger path
     // ------------------------------------------------------------------
 
@@ -532,6 +627,11 @@ public class UnifyAlarmOpsServiceTest {
                 errors.get(0).getThrowableProxy().getClassName().startsWith(HttpServerErrorException.class.getName()));
     }
 
+    /**
+     * A failing API under load used to post one webhook per failed request — burying the webhook
+     * target and, with a slow target, the alarm executor itself. One alarm per path per window now.
+     */
+    @Test
     public void triggerAlarmIsThrottledPerPathWithinTheWindow() {
         dao.config = config(OnOffEnum.ON, "https://hooks.example.com/a", "alert ${path}");
         Map<String, String> pathA = Collections.singletonMap("path", "/api/a");

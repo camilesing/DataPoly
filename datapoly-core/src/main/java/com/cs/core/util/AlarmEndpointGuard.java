@@ -69,6 +69,31 @@ public final class AlarmEndpointGuard {
         }
     }
 
+    /**
+     * The webhook address as a non-administrator gets to see it: everything from the query string on is
+     * cut. DingTalk/Feishu webhooks carry their credential in the query (`access_token=…`), and the alarm
+     * page used to hand the full URL to every account that could read the page — enough to post to that
+     * group. A value that was already masked is returned unchanged; an address without a query string or
+     * fragment has nothing to hide and is returned as it is.
+     */
+    public static String maskQuery(String endpoint) {
+        if (StringUtils.isBlank(endpoint) || isMasked(endpoint)) {
+            return endpoint;
+        }
+        int query = endpoint.indexOf('?');
+        int fragment = endpoint.indexOf('#');
+        int cut = query < 0 ? fragment : (fragment < 0 ? query : Math.min(query, fragment));
+        if (cut < 0) {
+            return endpoint;
+        }
+        return endpoint.substring(0, cut) + ('?' == endpoint.charAt(cut) ? "?***" : "#***");
+    }
+
+    /** Whether {@code endpoint} is the masked form {@link #maskQuery} produces — never a real webhook address. */
+    public static boolean isMasked(String endpoint) {
+        return StringUtils.isNotBlank(endpoint) && (endpoint.endsWith("?***") || endpoint.endsWith("#***"));
+    }
+
     /** The same verdict as {@link #checkEndpointAllowed}, without the exception — for hosts met later, e.g. on a redirect. */
     public static boolean isEndpointHostAllowed(String host) {
         return null != host && isHostAllowed(StringUtils.strip(host, "[]"));

@@ -9,9 +9,11 @@ import com.cs.manager.security.RequirePermission;
 import com.cs.common.dto.ResultEntity;
 import com.cs.core.dto.*;
 import com.cs.core.executor.UnifyAlarmOpsService;
+import com.cs.manager.service.PermissionService;
 import com.cs.persistence.entity.UnifyAlarmEntity;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.annotation.Resource;
@@ -26,10 +28,20 @@ public class UnifyAlarmController {
     @Resource
     private UnifyAlarmOpsService unifyAlarmOpsService;
 
+    @Resource
+    private PermissionService permissionService;
+
+    /**
+     * The webhook address carries its credential in the query string. An administrator gets it in full
+     * (the page offers the edit form); an ordinary account that may read the alarm page gets the address
+     * with the query cut — reading a configuration must not hand out the means to post to that group.
+     * The matrix cell stays R on purpose: the page itself is still readable.
+     */
     @RequirePermission(module = PermissionModule.ALARM, action = PermissionAction.R)
     @GetMapping(value = "/detail", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResultEntity<UnifyAlarmEntity> getUnifyAlarmConfig() {
-        return ResultEntity.success(unifyAlarmOpsService.getUnifyAlarmConfig());
+        boolean admin = permissionService.isAdmin(SecurityContextHolder.getContext().getAuthentication());
+        return ResultEntity.success(unifyAlarmOpsService.getUnifyAlarmConfig(!admin));
     }
 
     @RequirePermission(module = PermissionModule.ALARM, action = PermissionAction.R)

@@ -7,7 +7,12 @@ import com.cs.core.dto.NameValueBaseResponse;
 import com.cs.core.dto.TestAlarmConfigRequest;
 import com.cs.core.dto.UpdateAlarmConfigRequest;
 import com.cs.core.executor.UnifyAlarmOpsService;
+import com.cs.manager.service.PermissionService;
 import com.cs.persistence.entity.UnifyAlarmEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -30,6 +35,51 @@ public class UnifyAlarmControllerTest {
         service = new StubUnifyAlarmOpsService();
         controller = new UnifyAlarmController();
         DataTaskTestSupport.setField(controller, "unifyAlarmOpsService", service);
+        // every test starts as an administrator, which used to be the only reader
+        DataTaskTestSupport.setField(controller, "permissionService", new PermissionService() {
+            @Override
+            public boolean isAdmin(Authentication authentication) {
+                return true;
+            }
+        });
+    }
+
+    /**
+     * The detail call decides by the CALLER's role which form of the webhook address leaves the server:
+     * an administrator gets the stored row as it is (the service is asked for the unmasked form).
+     */
+    @Test
+    public void anAdministratorGetsTheDetailThroughTheUnmaskedRead() {
+        UnifyAlarmEntity entity = new UnifyAlarmEntity();
+        service.configResult = entity;
+        assertSame(entity, controller.getUnifyAlarmConfig().getData());
+        assertEquals("the administrator reads the stored address", 1, service.unmaskedReads);
+        assertEquals("and never the masked copy", 0, service.maskedReads);
+    }
+
+    /**
+     * A USER that may read the alarm page must not receive the query string of the webhook — on DingTalk
+     * and Feishu it carries the token that lets anyone post to that group. The page itself stays readable.
+     */
+    @Test
+    public void anOrdinaryReaderGetsTheMaskedRead() {
+        UnifyAlarmEntity masked = new UnifyAlarmEntity();
+        masked.setEndpoint("https://oapi.dingtalk.com/robot/send?***");
+        service.maskedResult = masked;
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "reader", "n/a", java.util.Collections.singletonList(
+                        new SimpleGrantedAuthority(com.cs.common.consts.UserRole.USER.authority()))));
+        DataTaskTestSupport.setField(controller, "permissionService", new PermissionService());
+        try {
+            ResultEntity<UnifyAlarmEntity> result = controller.getUnifyAlarmConfig();
+
+            assertSame(masked, result.getData());
+            assertEquals("https://oapi.dingtalk.com/robot/send?***", result.getData().getEndpoint());
+            assertEquals(1, service.maskedReads);
+            assertEquals("the real address is not even loaded for this caller", 0, service.unmaskedReads);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
@@ -66,13 +116,26 @@ public class UnifyAlarmControllerTest {
 
     private static class StubUnifyAlarmOpsService extends UnifyAlarmOpsService {
         UnifyAlarmEntity configResult;
+        UnifyAlarmEntity maskedResult;
+        int unmaskedReads;
+        int maskedReads;
         List<NameValueBaseResponse> exampleResult = Collections.emptyList();
 
         TestAlarmConfigRequest testRequest;
         UpdateAlarmConfigRequest updateRequest;
 
         @Override
+        public UnifyAlarmEntity getUnifyAlarmConfig(boolean maskEndpointQuery) {
+            if (maskEndpointQuery) {
+                maskedReads++;
+                return maskedResult;
+            }
+            return getUnifyAlarmConfig();
+        }
+
+        @Override
         public UnifyAlarmEntity getUnifyAlarmConfig() {
+            unmaskedReads++;
             return configResult;
         }
 
