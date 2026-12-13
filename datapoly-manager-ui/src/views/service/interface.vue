@@ -569,6 +569,9 @@ export default {
       } else {
         this.showDetail = false
         this.currentModuleId = data.value;
+        // another module is another result set: read it from its first page — the page the user
+        // happened to stand on can lie beyond its last row, and the table came back empty
+        this.currentPageNum = 1;
         this.reloadInterfaceList()
       }
     },
@@ -671,6 +674,8 @@ export default {
     },
     handleSizeChange: function (pageSize) {
       this.currentPageSize = pageSize;
+      // a smaller page size can leave the current page beyond the last row: back to page 1
+      this.currentPageNum = 1;
       this.reloadInterfaceList()
     },
     handleCurrentChange: function (currentPage) {
@@ -679,6 +684,8 @@ export default {
     },
     handleAccessSizeChange: function (pageSize) {
       this.currentAccessPageSize = pageSize;
+      // the same for the access log: its page the user stood on can lie beyond its last row
+      this.currentAccessPageNum = 1;
       this.reloadAccessLogList()
     },
     handleAccessCurrentChange: function (currentPage) {

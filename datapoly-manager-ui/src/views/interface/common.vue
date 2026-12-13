@@ -1251,6 +1251,13 @@ export default {
     },
     loadTreeData: function () {
       if (this.createParam.dataSourceId && this.createParam.dataSourceId > 0 && this.showTree) {
+        // The tree is rebuilt from its root here (another data source chosen, the metadata view
+        // reopened): the names it collected before belong to the tree that is gone. Expanding a
+        // schema of the same name in the new one appended them all a second time.
+        this.tableHints = {}
+        if (this.$refs.sqlEditors) {
+          this.$refs.sqlEditors.setTableHints(this.tableHints)
+        }
         this.treeData = []
         setTimeout(() => {
           this.$http({

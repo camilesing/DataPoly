@@ -259,6 +259,11 @@ export default {
           "/datapoly/manager/api/v1/group/delete/" + row.id
         ).then(res => {
           if (0 === res.data.code) {
+            // The row that was just removed was the last one on this page: that page no longer
+            // exists, and loading it again would come back empty
+            if (this.currentPageNum > 1 && this.tableData.length <= 1) {
+              this.currentPageNum--;
+            }
             this.loadData();
           } else {
             alert(this.$t('setting.deleteFailed') + res.data.message);

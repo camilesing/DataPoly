@@ -1,7 +1,7 @@
 // Use of this source code is governed by a BSD license
 import { describe, it, expect, vi } from 'vitest'
 import urlencode from 'urlencode'
-import { loadViewOptions } from './helpers/sfcScript'
+import { loadViewOptions, httpOf } from './helpers/sfcScript'
 
 const view = loadViewOptions('../../src/views/interface/common.vue', { urlencode })
 
@@ -71,5 +71,37 @@ describe('interface common: the metadata tree', () => {
     expect(page.$refs.sqlEditors.setTableHints).toHaveBeenCalledWith(page.tableHints)
     expect(resolve.mock.calls[0][0].map(node => node.label)).toEqual(['t_user'])
     expect(page.$alert).not.toHaveBeenCalled()
+  })
+
+  // Regression: the hints outlived the tree that collected them. Choosing another data source (or
+  // reopening the metadata view) rebuilt the tree, and expanding a schema of the same name appended
+  // its tables to the names still held from before — the completion offered every one twice
+  it('rebuilding the tree (another data source chosen) starts the hints over, in the editor too', async () => {
+    const page = treePage()
+    page.$http = httpOf(vi.fn(request => Promise.resolve(request.url.indexOf('/schemas/') !== -1
+      ? { data: { code: 0, data: ['demo'] } }
+      : { data: { code: 0, data: ['t_user'] } })))
+    page.tableHints = { demo: ['t_user'] }
+    page.treeData = [{ label: 'demo' }]
+    page.showTree = true
+    page.$refs = { sqlEditors: { setTableHints: vi.fn() } }
+
+    vi.useFakeTimers()
+    try {
+      page.createParam.dataSourceId = 6
+      view.methods.loadTreeData.call(page)
+      // gone with the tree they belonged to, before the new one is even asked for
+      expect(page.tableHints).toEqual({})
+      expect(page.$refs.sqlEditors.setTableHints).toHaveBeenLastCalledWith({})
+      vi.advanceTimersByTime(500)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flush()
+    expect(page.treeData.map(node => node.label)).toEqual(['demo'])
+
+    view.methods.loadTablesList.call(page, vi.fn(), 6, 'demo', 'TABLE')
+    await flush()
+    expect(page.tableHints.demo).toEqual(['t_user'])
   })
 })
