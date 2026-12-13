@@ -700,6 +700,18 @@ public class DataTaskServiceTest {
         } catch (CommonException e) {
             Assert.assertEquals("CommonException crosses unwrapped", ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, e.getCode());
         }
+
+        // the read-only refusal of the engine is an argument problem of this very request: it must
+        // reach the caller as what it is, not wrapped into an internal error
+        engine.failure = new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                "datatask.preview.query.only", "update");
+        try {
+            service.preview(DataTaskRunRequest.builder().defId(24L).build());
+            Assert.fail("expected CommonException");
+        } catch (CommonException e) {
+            Assert.assertEquals("the read-only refusal crosses unwrapped",
+                    ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
     }
 
     // ------------------------------------------------------- cancel / job views

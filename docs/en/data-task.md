@@ -73,6 +73,8 @@ caller                  manager                    executor worker
   cannot cancel (it throws, or drops the connection) falls back to the former behavior: the cancel is noticed at
   the latest at the next batch boundary, and the failure a dropped connection causes is recorded as CANCELED too —
   the job never turns FAILED over it. Statement sinks (Section 5) still can only be stopped before submission.
+- Non-query statements (INSERT/UPDATE/DELETE) are supported by a **submitted run**; the affected count lands in
+  `artifact_info.updateCount`. The preview is read-only — see ④ in Section 4.
 
 **How you write the SQL**: the statement is still parsed as MyBatis dynamic SQL (dynamic tags and `#{}`/`${}`
 placeholders behave as before), but **XML/HTML escaping is not required** — comparison operators and `&` are written
@@ -193,7 +195,10 @@ Notes:
   (see [Section 5](#5-authoring-and-registering-a-sink)).
 - Defaults: `namingStrategy=CAMEL_CASE`, `dollarAllowed=false`, `enabled=true`.
 
-**④ Dry-run preview** (executes synchronously and returns the shaped headers plus up to N rows; no job row, no sink):
+**④ Dry-run preview** (executes synchronously and returns the shaped headers plus up to N rows; no job row, no sink;
+**read-only** — it accepts a single statement starting with `SELECT` or `WITH` only. UPDATE/DELETE/INSERT/DDL, and
+text with anything after the first semicolon, are refused with `ERROR_INVALID_ARGUMENT` before the business
+datasource is even connected to; to run a write, submit it — see ⑤):
 
 ```bash
 curl -s -X POST $BASE/preview -H "$AUTH" -H 'Content-Type: application/json' -d '{

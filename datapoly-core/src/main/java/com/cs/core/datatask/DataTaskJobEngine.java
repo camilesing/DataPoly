@@ -398,7 +398,6 @@ public class DataTaskJobEngine {
                 .build();
     }
 
-    /** Manager-side synchronous preview: no job record, no sink involvement. */
     /**
      * How an inlined {@code #{}} value is spelled, by the product type of the definition's datasource
      * (the same type the row pipeline's spec is built with): MaxCompute reads backslashes as escapes
@@ -409,6 +408,11 @@ public class DataTaskJobEngine {
         return ProductTypeEnum.ODPS == product ? new SqlLiteralInliner.MaxCompute() : new SqlLiteralInliner();
     }
 
+    /**
+     * Manager-side synchronous preview: no job record, no sink involvement — and no write either: only
+     * a single read-only query gets through {@link DataTaskPreviewGuard}, before the datasource pool is
+     * even opened.
+     */
     public Map<String, Object> debugPreview(DataTaskDefEntity def, Map<String, Object> boundParams, int limit)
             throws Exception {
         DataSourceEntity dsEntity = dataSourceDao.getById(def.getDatasourceId());
@@ -416,12 +420,15 @@ public class DataTaskJobEngine {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
                     "common.datasource.not.found", def.getDatasourceId());
         }
-        File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
-        HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
 
+        // judged as rendered: the dynamic tags and ${} decide what the statement actually starts with
         XmlSqlTemplate template = new XmlSqlTemplate(def.getSqlText());
         SqlMeta sqlMeta = template.process(boundParams, Boolean.TRUE.equals(def.getDollarAllowed()));
+        DataTaskPreviewGuard.requireReadOnlyQuery(sqlMeta.getSql());
         log.info("ExecuteSQL [data task preview {}]:{}\n{}", def.getName(), sqlMeta.getSql(), sqlMeta.getParameter());
+
+        File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
+        HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
 
         PreviewChannel channel = new PreviewChannel(def);
         StreamSpec spec = StreamSpec.builder()

@@ -139,7 +139,9 @@ public class DataTaskService {
 
     /**
      * Synchronous preview without creating a job or touching delivery providers —
-     * frontends use it to shape SQL and output profile before submitting real runs.
+     * frontends use it to shape SQL and output profile before submitting real runs. It is a dry
+     * run in the read-only sense too: only a single SELECT/WITH query is ever executed
+     * ({@link DataTaskPreviewGuard}); a write is refused before the datasource is opened.
      */
     public Map<String, Object> preview(DataTaskRunRequest request) {
         DataTaskDefEntity def = requireEnabledDef(request.getDefId());

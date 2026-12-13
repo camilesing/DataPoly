@@ -64,6 +64,8 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
   由后台续租任务直接调用 JDBC `Statement.cancel()`（检查间隔为 `lease-seconds/3`，最小 1 秒），不必等到下一个
   批次或语句超时。驱动不支持取消（抛异常或断开连接）时退回原有行为：最迟在下一个批次边界识别，断连导致的失败
   也记为 CANCELED，任务不会因此变成 FAILED。语句型投递（见第 5 节）的取消仍只在提交前拦得住。
+- 非查询语句（INSERT/UPDATE/DELETE）在**提交执行**时同样支持，影响行数记入 `artifact_info.updateCount`；
+  预览（试运行）是只读的，见第 4 节④。
 
 **SQL 怎么写**：定义里的 SQL 仍按 MyBatis 动态 SQL 解析（动态标签、`#{}`/`${}` 占位符都照旧），但**不要求 XML/HTML 转义**——比较符与 `&` 照 SQL 的样子直接写：`amount <= 100`、`dt >= #{dt}`、`status <> 1`、`name like 'A&B%'`。算标记的只有动态标签，名字是固定的九个（`trim`、`where`、`set`、`foreach`、`if`、`choose`、`when`、`otherwise`、`bind`）、区分大小写、必须成对闭合；名字写错或没闭合会在保存/解析时指名报错（`</iff>`、`<IF>` 都在消息里）。转义只发生在交给解析器的那一步：**真正下发的语句就是你写的样子**，保存也不改写你的文本——编辑器里看到什么，库里就存什么。存量按转义写法保存的定义照常可用（`&lt;=`、`&gt;=`、`<![CDATA[ < ]]>` 与裸写法解析结果完全一致），要不要改成裸写由你决定。唯一需要转义的是字符串字面量里出现了标签名本身（`where tag = '<if>'` 写成 `where tag = '&lt;if>'`），SQL 注释里的 `<`、`&` 直接写即可。同一套规则也适用于接口配置的 SQL 与 Groovy 脚本的 `db` 模块。
 
@@ -162,7 +164,9 @@ curl -s -X POST $BASE/create -H "$AUTH" -H 'Content-Type: application/json' -d '
 - `sinkConfig` 是**字符串形式的 JSON**，结构由对应 sink 自定义，原样透传（见[第 5 节](#5编写并注册投递目的地sink)）。
 - 默认值：`namingStrategy=CAMEL_CASE`、`dollarAllowed=false`、`enabled=true`。
 
-**④ 试运行**（dry-run：同步执行并返回整形后的列与前 N 行，不建任务、不触碰 sink）：
+**④ 试运行**（dry-run：同步执行并返回整形后的列与前 N 行，不建任务、不触碰 sink；**只读**——只接受单条以
+`SELECT` 或 `WITH` 开头的查询，UPDATE/DELETE/INSERT/DDL，以及第一个分号之后还有内容的文本，都在连接业务数据源
+之前被拒绝并返回 `ERROR_INVALID_ARGUMENT`；要执行写语句请走 ⑤ 提交执行）：
 
 ```bash
 curl -s -X POST $BASE/preview -H "$AUTH" -H 'Content-Type: application/json' -d '{

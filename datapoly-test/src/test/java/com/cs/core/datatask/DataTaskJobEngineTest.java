@@ -1675,25 +1675,37 @@ public class DataTaskJobEngineTest {
         Assert.assertEquals(3, ((List<?>) view.get("rows")).size());
     }
 
+    /**
+     * Used to assert the opposite — that a preview of an UPDATE runs it and reports its update count.
+     * A preview is a dry run: it only ever reads now, and this is where a write used to be committed.
+     */
     @Test
-    public void debugPreviewOfAnUpdateReportsUpdateCount() throws Exception {
+    public void debugPreviewRefusesAnUpdateInsteadOfRunningIt() throws Exception {
         String db = "dtPreviewUpdate";
         DataSourceEntity entity = h2Entity(9003L, db);
         h2Exec(entity,
                 "CREATE TABLE t_preview (\"raw_a\" VARCHAR(64), \"raw_b\" INT)",
                 "INSERT INTO t_preview VALUES ('a1', 1), ('a2', 2), ('a3', 3)");
-        DataTaskDefEntity def = previewDefinition(9003L, "UPDATE t_preview SET \"raw_b\" = \"raw_b\"");
+        DataTaskDefEntity def = previewDefinition(9003L, "UPDATE t_preview SET \"raw_b\" = 99");
 
+        try {
+            previewEngine(entity).debugPreview(def, Collections.emptyMap(), 10);
+            Assert.fail("expected CommonException");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        } catch (Exception e) {
+            Assert.fail("unexpected " + e);
+        }
+
+        // nothing ran and nothing was committed: the next read sees the original rows
         Map<String, Object> view = previewEngine(entity).debugPreview(
-                def, Collections.emptyMap(), 10);
-
-        Assert.assertEquals(Integer.valueOf(3), view.get("updateCount"));
-        Assert.assertEquals(0L, view.get("totalPreviewed"));
-        Assert.assertTrue(((List<?>) view.get("rows")).isEmpty());
-        Assert.assertTrue(((List<?>) view.get("columns")).isEmpty());
-        Assert.assertEquals(Boolean.FALSE, view.get("truncated"));
+                previewDefinition(9003L, "SELECT \"raw_b\" FROM t_preview ORDER BY \"raw_b\""),
+                Collections.emptyMap(), 10);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) view.get("rows");
+        Assert.assertEquals(Arrays.asList(1, 2, 3), Arrays.asList(
+                rows.get(0).get("B"), rows.get(1).get("B"), rows.get(2).get("B")));
     }
-
     @Test
     public void debugPreviewCamelCasesColumnsByDefault() throws Exception {
         String db = "dtPreviewCamel";
@@ -3226,4 +3238,128 @@ public class DataTaskJobEngineTest {
         Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
     }
 
+    // ------------------------------------------------ the preview gate at the engine's entry
+
+    private DataSourceEntity previewTable(long id, String db) throws Exception {
+        DataSourceEntity entity = h2Entity(id, db);
+        h2Exec(entity,
+                "CREATE TABLE t_preview (\"raw_a\" VARCHAR(64), \"raw_b\" INT)",
+                "INSERT INTO t_preview VALUES ('a1', 1), ('a2', 2), ('a3', 3)");
+        return entity;
+    }
+
+    /** The raw_b values of t_preview as a later, allowed preview reads them back (aliased to B). */
+    private List<Object> storedRawB(DataSourceEntity entity) throws Exception {
+        Map<String, Object> view = previewEngine(entity).debugPreview(
+                previewDefinition(entity.getId(), "SELECT \"raw_a\", \"raw_b\" FROM t_preview ORDER BY \"raw_b\""),
+                Collections.emptyMap(), 10);
+        List<Object> values = new ArrayList<>();
+        for (Map<String, Object> row : (List<Map<String, Object>>) view.get("rows")) {
+            values.add(row.get("B"));
+        }
+        return values;
+    }
+
+    private void expectPreviewRefused(DataSourceEntity entity, DataTaskDefEntity def, Map<String, Object> params) {
+        try {
+            previewEngine(entity).debugPreview(def, params, 10);
+            Assert.fail("expected the preview to refuse: " + def.getSqlText());
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        } catch (Exception e) {
+            Assert.fail("unexpected " + e);
+        }
+    }
+
+    @Test
+    public void thePreviewRefusesAnUpdateBeforeTheDatasourceIsEvenOpened() throws Exception {
+        DataSourceEntity entity = previewTable(9406L, "dtPreviewRefused");
+
+        expectPreviewRefused(entity, previewDefinition(9406L, "UPDATE t_preview SET \"raw_b\" = 99"),
+                Collections.emptyMap());
+
+        // the business database was not touched at all: no pool was opened, and the rows are as they were
+        Assert.assertFalse("the datasource pool is opened only after the verdict",
+                DataSourceUtils.getAllDataSourceIdSet().contains(9406L));
+        Assert.assertEquals(Arrays.<Object>asList(1, 2, 3), storedRawB(entity));
+    }
+
+    @Test
+    public void thePreviewRefusesEveryOtherStatementTypeAndStackedText() throws Exception {
+        DataSourceEntity entity = previewTable(9407L, "dtPreviewWrites");
+        String[] refused = {
+            "DELETE FROM t_preview",
+            "INSERT INTO t_preview VALUES ('x', 9)",
+            "TRUNCATE TABLE t_preview",
+            "DROP TABLE t_preview",
+            "CREATE TABLE z (a INT)",
+            "select 1; delete from t_preview",
+            "select * from t_preview; -- nothing to see\n drop table t_preview",
+            "select 'never closed",
+        };
+        for (String sql : refused) {
+            expectPreviewRefused(entity, previewDefinition(9407L, sql), Collections.emptyMap());
+        }
+
+        // nothing of the business database changed through any of them
+        Assert.assertEquals(Arrays.<Object>asList(1, 2, 3), storedRawB(entity));
+    }
+
+    @Test
+    public void thePreviewLetsReadQueriesThroughInEveryAcceptedShape() throws Exception {
+        DataSourceEntity entity = previewTable(9408L, "dtPreviewQueries");
+        String[] accepted = {
+            "SELECT \"raw_b\" FROM t_preview ORDER BY \"raw_b\"",
+            "SeLeCt \"raw_b\" FROM t_preview",
+            "WITH a AS (SELECT \"raw_b\" FROM t_preview) SELECT \"raw_b\" FROM a ORDER BY 1",
+            "-- header\n/* and a block */ SELECT \"raw_b\" FROM t_preview ORDER BY \"raw_b\"",
+            "(SELECT \"raw_b\" FROM t_preview ORDER BY \"raw_b\")",
+            "SELECT 'a;b' AS \"raw_b\" FROM t_preview; -- a trailing semicolon and comment are fine",
+        };
+        for (String sql : accepted) {
+            Map<String, Object> view = previewEngine(entity).debugPreview(
+                    previewDefinition(9408L, sql), Collections.emptyMap(), 10);
+            Assert.assertEquals("statement: " + sql, Boolean.FALSE, view.get("truncated"));
+            Assert.assertEquals("statement: " + sql, 3L, view.get("totalPreviewed"));
+        }
+    }
+
+    @Test
+    public void thePreviewJudgesTheStatementAsRenderedNotAsAuthored() throws Exception {
+        DataSourceEntity entity = previewTable(9409L, "dtPreviewRendered");
+        // the authored text is a bare dollar substitution: only what it renders to can be judged
+        DataTaskDefEntity injected = previewDefinition(9409L, "$" + "{stmt}");
+        injected.setDollarAllowed(Boolean.TRUE);
+        Map<String, Object> params = new HashMap<>();
+        params.put("stmt", "UPDATE t_preview SET \"raw_b\" = 99");
+
+        expectPreviewRefused(entity, injected, params);
+        Assert.assertEquals(Arrays.<Object>asList(1, 2, 3), storedRawB(entity));
+
+        // the same definition renders a query, and then it previews like any other
+        DataTaskDefEntity stacked = previewDefinition(9409L, "SELECT 1 AS \"raw_b\"; " + "$" + "{more}");
+        stacked.setDollarAllowed(Boolean.TRUE);
+        Map<String, Object> tail = new HashMap<>();
+        tail.put("more", "delete from t_preview");
+        expectPreviewRefused(entity, stacked, tail);
+    }
+
+    /**
+     * The gate is the preview's alone: a real run of the very definition the preview refuses still
+     * executes its statement and commits it, with the affected count on the record.
+     */
+    @Test
+    public void aRealRunStillExecutesAndCommitsNonQueryStatements() throws Exception {
+        DataSourceEntity entity = previewTable(9410L, "dtRunNonQuery");
+        final RecordingJobDao jobDao = new RecordingJobDao();
+        jobDao.current = jobFor(h2Def(9410L, "UPDATE t_preview SET \"raw_b\" = 99", 100L));
+
+        realSqlEngine(jobDao, new ScriptedSink(), entity).run(77L);
+
+        Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
+        Assert.assertTrue(jobDao.successInfoJson.contains("\"updateCount\":3"));
+        Assert.assertEquals(Long.valueOf(0L), jobDao.successRows);
+        // committed by the run, and visible to the next connection
+        Assert.assertEquals(Arrays.<Object>asList(99, 99, 99), storedRawB(entity));
+    }
 }
