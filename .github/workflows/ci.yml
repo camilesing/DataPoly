@@ -32,3 +32,32 @@ jobs:
           mvn -B -ntp test
           -pl datapoly-test
           -am
+
+  ui:
+    name: Front-end tests & build (Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # 与 Maven job 并行：datapoly-manager-ui 非 Maven 模块，前端单测与生产构建在这里单独跑
+        working-directory: datapoly-manager-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: datapoly-manager-ui/package-lock.json
+
+      - name: Install dependencies
+        # 与 build-ui.sh / 根 Dockerfile 同为 Node 24；--no-audit --no-fund 只为少噪声。lock 文件在 Node 24 / npm 11 下
+        # 无需 --legacy-peer-deps 即可干净安装（node:24-alpine 实测）
+        run: npm ci --no-audit --no-fund
+
+      - name: Run unit tests
+        run: npx vitest run
+
+      - name: Production build
+        run: npm run build

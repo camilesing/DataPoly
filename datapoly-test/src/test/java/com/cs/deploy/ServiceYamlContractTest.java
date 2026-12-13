@@ -284,6 +284,20 @@ public class ServiceYamlContractTest {
     }
 
     // ------------------------------------------------------------------
+    // CI
+    // ------------------------------------------------------------------
+
+    @Test
+    public void ciRunsTheFrontEndNextToTheUnchangedMavenJob() throws IOException {
+        String workflow = ConfigFiles.read(".github/workflows/ci.yml");
+        assertTrue(workflow, workflow.contains("mvn -B -ntp test\n          -pl datapoly-test\n          -am"));
+        for (String step : Arrays.asList("node-version: '24'", "run: npm ci", "run: npx vitest run",
+                "run: npm run build", "cache: npm")) {
+            assertTrue("missing in ci.yml: " + step, workflow.contains(step));
+        }
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 
