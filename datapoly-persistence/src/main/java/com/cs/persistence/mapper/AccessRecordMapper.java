@@ -198,19 +198,28 @@ public interface AccessRecordMapper extends BaseMapper<AccessRecordEntity> {
     List<HourCount> getApiHourlyTrend(@Param("apiId") Long apiId, @Param("date") String date);
 
     /**
-     * Removes rows older than the given number of days. Timestamps are compared
-     * directly (sargable, backed by idx_access_record_create_time); the PostgreSQL
-     * variant previously had the comparison inverted, deleting the newest rows.
+     * Removes rows older than the given number of days in bounded batches. One unbounded
+     * {@code DELETE ... WHERE create_time < ?} held its locks and grew the undo log for as long
+     * as the table was large — the access record is the largest table and the first sweep after a
+     * long gap is the worst case. A call deletes at most {@code batchSize} rows and returns how
+     * many it removed; the caller loops until a batch comes back smaller than the limit.
+     * Timestamps are compared directly (sargable, backed by idx_access_record_create_time); the
+     * PostgreSQL variant previously had the comparison inverted, deleting the newest rows.
+     * PostgreSQL has no {@code DELETE ... LIMIT}, so its batch is selected by a subquery on the
+     * primary key.
      */
     @Delete("<script>"
             + "<if test='_databaseId == \"mysql\" '>"
             + "DELETE FROM DATAPOLY_ACCESS_RECORD "
             + "WHERE create_time <![CDATA[ <  ]]> DATE_SUB( CURDATE(), INTERVAL #{days} DAY ) + INTERVAL 1 DAY "
+            + "LIMIT #{batchSize} "
             + "</if>"
             + "<if test='_databaseId == \"postgresql\" '>"
             + "DELETE FROM DATAPOLY_ACCESS_RECORD "
+            + "WHERE id IN (SELECT id FROM DATAPOLY_ACCESS_RECORD "
             + "WHERE create_time &lt; CURRENT_DATE - (#{days} * INTERVAL '1 day') + INTERVAL '1 day' "
+            + "LIMIT #{batchSize}) "
             + "</if>"
             + "</script>")
-    void deleteHistoryBeforeDays(@Param("days") Integer days);
+    int deleteHistoryBatch(@Param("days") Integer days, @Param("batchSize") Integer batchSize);
 }

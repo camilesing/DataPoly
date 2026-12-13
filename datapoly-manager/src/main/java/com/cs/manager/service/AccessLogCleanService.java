@@ -16,8 +16,19 @@ import jakarta.annotation.Resource;
 @Service
 public class AccessLogCleanService {
 
+    /** Rows per delete statement when the configured batch size is unusable (missing, zero, negative). */
+    static final int DEFAULT_BATCH_SIZE = 5000;
+
     @Value("${access.log.clean.days:30}")
     private Integer cleanJobLogDays;
+
+    /**
+     * Rows removed per statement. The access record is the largest table and a single unbounded
+     * delete held its locks and grew the undo log for the whole first sweep; bounded batches keep
+     * each statement short, and a sweep interrupted halfway keeps what it already removed.
+     */
+    @Value("${access.log.clean.batch-size:5000}")
+    private Integer cleanBatchSize;
 
     @Resource
     private AccessRecordMapper accessRecordMapper;
@@ -34,10 +45,30 @@ public class AccessLogCleanService {
 
     private void doCleanHistoryLog() {
         try {
-            accessRecordMapper.deleteHistoryBeforeDays(cleanJobLogDays);
-            log.info("Success to clean history access log for {} days", cleanJobLogDays);
+            long removed = sweepInBatches();
+            log.info("Success to clean history access log for {} days, {} rows removed", cleanJobLogDays, removed);
         } catch (Throwable t) {
             log.error("Failed to clean history access log,", t);
+        }
+    }
+
+    /**
+     * Deletes batch after batch until one removes fewer rows than the limit: nothing inserts rows
+     * older than the cutoff, so a short batch means the matching set is empty. Each statement is
+     * its own committed unit — a failure after a few batches leaves the table smaller, not locked.
+     */
+    long sweepInBatches() {
+        int batchSize = (null == cleanBatchSize || cleanBatchSize <= 0) ? DEFAULT_BATCH_SIZE : cleanBatchSize;
+        long removed = 0L;
+        while (true) {
+            int deleted = accessRecordMapper.deleteHistoryBatch(cleanJobLogDays, batchSize);
+            if (deleted <= 0) {
+                return removed;
+            }
+            removed += deleted;
+            if (deleted < batchSize) {
+                return removed;
+            }
         }
     }
 }
