@@ -198,6 +198,13 @@ curl -s $BASE/job/1001 -H "$AUTH"
 （存在 PENDING/RUNNING 任务时拒绝删除）、`POST /update`、`POST /jobs/search`
 （`{defId?, status?, page, size}`）、`POST /job/{id}/cancel`。
 
+**分页约定**：`POST /list` 与 `POST /jobs/search` 都是分页接口，一次请求最多返回一页。`/jobs/search` 的页窗口与
+总数都在数据库里解析：省略 `page`/`size`（或传 ≤0）时取默认值 `{page: 1, size: 1000}`，`size` 上限 1000，
+`pagination.total` 始终是符合条件的真实总数，最后一页只返回余下的记录。`/list` 在省略 `enabled` 时同样如此
+（默认 `{1, 1000}`）；带上 `enabled` 时先查询再在内存里过滤、之后才分页，此时省略 `page`/`size` 会返回全部匹配项
+（`{page: 0, size: 0}`）。需要拿到全部记录（例如导出）的调用方必须按页循环，直到取满 `total`——接口不会一次
+返回超过一页的数据。
+
 ## 5、编写并注册投递目的地（Sink）
 
 投递组件是一个放在 executor classpath 上的 jar，实现两个接口。契约：

@@ -232,6 +232,15 @@ Remaining endpoints: `POST /list` (paged definitions, `{page, size, searchText}`
 `DELETE /delete/{id}` (refused while PENDING/RUNNING jobs exist), `POST /update`, `POST /jobs/search`
 (`{defId?, status?, page, size}`), `POST /job/{id}/cancel`.
 
+**Paging contract**: `POST /list` and `POST /jobs/search` are paged — one request never returns more than one
+page. For `/jobs/search` both the page window and the total are resolved in the database: an omitted `page`/`size`
+(or a non-positive one) takes the defaults `{page: 1, size: 1000}`, `size` is capped at 1000,
+`pagination.total` is always the real number of matching records, and the last page carries only the remainder.
+`/list` behaves the same when `enabled` is omitted (defaults `{1, 1000}`); with `enabled` given, the query runs
+first and the flag is filtered in memory before paging, so an omitted `page`/`size` then returns every match
+(`{page: 0, size: 0}`). A caller that needs every record (an export, say) must loop over pages until it has
+`total` records — these endpoints do not hand out more than one page at a time.
+
 ## 5. Authoring and registering a sink
 
 A delivery provider is a jar on the executor classpath implementing two interfaces. The contract:

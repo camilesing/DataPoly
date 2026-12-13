@@ -937,6 +937,51 @@ public class DataTaskServiceTest {
         Assert.assertEquals(Integer.valueOf(1000), jobDao.searchLimit);
     }
 
+    /**
+     * Paging is the contract of the job list: the window handed to the database is the page that was
+     * asked for, and a last page carries only the remainder while the total stays the real count.
+     */
+    @Test
+    public void jobViewsLastPageCarriesTheRemainderWithTheRealTotal() {
+        List<DataTaskJobEntity> remainder = new ArrayList<>();
+        for (long id = 25; id >= 21; id--) {
+            remainder.add(DataTaskJobEntity.builder().id(id).defId(5L).defName("t")
+                    .status(DataTaskStatus.SUCCESS).build());
+        }
+        jobDao.searchResult = remainder;
+        jobDao.searchTotal = 25L; // 25 records: page 2 of size 20 can only hold the last 5
+
+        DataTaskJobSearchRequest request = new DataTaskJobSearchRequest();
+        request.setPage(2);
+        request.setSize(20);
+        PageResult<DataTaskJobView> page = service.jobViews(request);
+
+        Assert.assertEquals(Long.valueOf(20L), jobDao.searchOffset);
+        Assert.assertEquals(Integer.valueOf(20), jobDao.searchLimit);
+        Assert.assertEquals(5, page.getData().size());
+        Assert.assertEquals(Long.valueOf(25L), page.getData().get(0).getId());
+        Assert.assertEquals(Long.valueOf(21L), page.getData().get(4).getId());
+        Assert.assertEquals(25, page.getPagination().getTotal());
+        Assert.assertEquals(2, page.getPagination().getPage());
+        Assert.assertEquals(20, page.getPagination().getSize());
+    }
+
+    @Test
+    public void jobViewsPageBeyondTheEndIsEmptyButKeepsTheRealTotal() {
+        jobDao.searchResult = Collections.emptyList();
+        jobDao.searchTotal = 25L;
+
+        DataTaskJobSearchRequest request = new DataTaskJobSearchRequest();
+        request.setPage(4);
+        request.setSize(20);
+        PageResult<DataTaskJobView> page = service.jobViews(request);
+
+        Assert.assertEquals(Long.valueOf(60L), jobDao.searchOffset);
+        Assert.assertTrue(page.getData().isEmpty());
+        // the total is what tells a caller looping over pages where to stop
+        Assert.assertEquals(25, page.getPagination().getTotal());
+    }
+
     @Test
     public void submitRejectsMissingDefinitionId() {
         expectInvalid(new Runnable() {
