@@ -3,9 +3,16 @@ package com.cs.manager.exception;
 
 import com.cs.common.dto.ResultEntity;
 import com.cs.common.exception.CommonException;
+import com.cs.common.consts.PermissionAction;
+import com.cs.common.consts.PermissionModule;
+import com.cs.common.consts.UserRole;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.manager.EnglishMessages;
 import com.cs.manager.WarnLogCapture;
+import com.cs.manager.service.PermissionService;
+import com.cs.persistence.dao.UserPermissionDao;
+import com.cs.persistence.entity.UserPermissionEntity;
 import com.cs.template.XmlSqlTemplate;
 import com.fasterxml.jackson.core.JsonParseException;
 import jakarta.validation.ConstraintViolation;
@@ -21,6 +28,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
@@ -32,6 +44,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -417,6 +430,154 @@ public class ExceptionControllerTest {
                 new FieldError("ids", "", "must not be empty"))));
         assertBodyCode(ResponseErrorCode.ERROR_PATH_NOT_EXISTS.getCode(), controller.noResourceFoundException(
                 new NoResourceFoundException(HttpMethod.GET, "static/nope.js")));
+    }
+
+    // ------------------------------------------------------------------
+    // Method-level denials: @RequirePermission / @RequireAdmin
+    // ------------------------------------------------------------------
+
+    /** A signed-in USER; the thread-bound SecurityContext is cleared by the callers. */
+    private static UsernamePasswordAuthenticationToken user(String name) {
+        return new UsernamePasswordAuthenticationToken(name, "n/a",
+                Collections.singletonList(new SimpleGrantedAuthority(UserRole.USER.authority())));
+    }
+
+    /**
+     * What the {@code @RequirePermission} advisor lets out of a controller method, built by the real
+     * judge: {@code alice} holds exactly {@code grantedActions} on {@code module} and asks for
+     * {@code action}. (The row lookup is the only thing faked; the decision and its text are real.)
+     */
+    private static AuthorizationDeniedException matrixDenial(PermissionModule module, PermissionAction action,
+                                                             String grantedActions) {
+        PermissionService permissionService = new PermissionService();
+        DataTaskTestSupport.setField(permissionService, "userPermissionDao", new UserPermissionDao() {
+            @Override
+            public UserPermissionEntity findByUsernameAndModule(String username, String moduleName) {
+                return UserPermissionEntity.builder()
+                        .username(username).module(moduleName).actions(grantedActions).build();
+            }
+        });
+        SecurityContextHolder.getContext().setAuthentication(user("alice"));
+        try {
+            permissionService.checkCurrent(module, action);
+            throw new AssertionError("alice holds only " + grantedActions + " on " + module
+                    + ": " + action + " must be denied");
+        } catch (AuthorizationDeniedException e) {
+            return e;
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** What the {@code @RequireAdmin} advisor lets out for a USER: denied whatever the matrix says. */
+    private static AuthorizationDeniedException adminOnlyDenial() {
+        SecurityContextHolder.getContext().setAuthentication(user("alice"));
+        try {
+            new PermissionService().checkAdminCurrent();
+            throw new AssertionError("a USER must not pass an admin-only endpoint");
+        } catch (AuthorizationDeniedException e) {
+            return e;
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void assertForbidden(ResponseEntity<ResultEntity> response) {
+        Assert.assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        ResultEntity body = response.getBody();
+        Assert.assertNotNull(body);
+        Assert.assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_ACCESS_FORBIDDEN.getCode()), body.getCode());
+    }
+
+    /**
+     * A missing permission is refused by an advisor around the controller method, so it reaches the
+     * advice as Spring Security's AuthorizationDeniedException (an AccessDeniedException). The advice
+     * also owns a catch-all for Throwable that answers 500: which handler Spring picks for the denial
+     * is the whole difference between a 403 and a 500 for the caller.
+     */
+    @Test
+    public void permissionMatrixDenialIsA403IntheResultEntityShape() {
+        // the judge localizes the detail when it throws: the bundles have to be behind I18nUtils then
+        AuthorizationDeniedException denial = EnglishMessages.in(
+                () -> matrixDenial(PermissionModule.DATASOURCE, PermissionAction.C, "R"));
+
+        Method chosen = new ExceptionHandlerMethodResolver(ExceptionController.class)
+                .resolveMethodByThrowable(denial);
+        Assert.assertNotNull(chosen);
+        Assert.assertEquals("the dedicated handler, not errorHandler(Throwable)", "accessDeniedException",
+                chosen.getName());
+
+        ResponseEntity<ResultEntity> response = EnglishMessages.in(() -> controller.accessDeniedException(denial));
+
+        assertForbidden(response);
+        // the detail is already localized by the judge, with {0} filled in; the code's text leads
+        Assert.assertEquals("access forbidden,No Permission to access: DATASOURCE/C",
+                response.getBody().getMessage());
+    }
+
+    /** {@code @RequireAdmin} is the same path with the other text; the answer is the same 403. */
+    @Test
+    public void adminOnlyDenialIsA403InTheSameShape() {
+        AuthorizationDeniedException denial = EnglishMessages.in(ExceptionControllerTest::adminOnlyDenial);
+
+        Assert.assertEquals("accessDeniedException", new ExceptionHandlerMethodResolver(ExceptionController.class)
+                .resolveMethodByThrowable(denial).getName());
+
+        ResponseEntity<ResultEntity> response = EnglishMessages.in(() -> controller.accessDeniedException(denial));
+
+        assertForbidden(response);
+        Assert.assertEquals("access forbidden,Only an administrator may perform this action",
+                response.getBody().getMessage());
+    }
+
+    /**
+     * Spring Security's own AccessDeniedException, the parent class of the method-security one, takes
+     * the same handler — whatever raised it.
+     */
+    @Test
+    public void plainAccessDeniedExceptionIsA403Too() {
+        AccessDeniedException denial = new AccessDeniedException("Access is denied");
+
+        Assert.assertEquals("accessDeniedException", new ExceptionHandlerMethodResolver(ExceptionController.class)
+                .resolveMethodByThrowable(denial).getName());
+
+        ResponseEntity<ResultEntity> response = EnglishMessages.in(() -> controller.accessDeniedException(denial));
+
+        assertForbidden(response);
+        Assert.assertEquals("access forbidden,Access is denied", response.getBody().getMessage());
+    }
+
+    /**
+     * The selection is by the type of what was thrown, outermost first: the catch-all keeps an
+     * unrelated failure, as it should. (A denial wrapped inside another exception is answered by
+     * the type of the wrapper, i.e. as an internal error — which is why the tests above build it
+     * the way the advisor throws it, unwrapped.)
+     */
+    @Test
+    public void theCatchAllStillAnswersEverythingThatIsNotADenial() {
+        ExceptionHandlerMethodResolver resolver = new ExceptionHandlerMethodResolver(ExceptionController.class);
+
+        Assert.assertEquals("errorHandler",
+                resolver.resolveMethodByThrowable(new IllegalStateException("boom")).getName());
+        Assert.assertEquals("errorHandler",
+                resolver.resolveMethodByThrowable(new RuntimeException("wrapped",
+                        new AuthorizationDeniedException("nested"))).getName());
+    }
+
+    /**
+     * Status mapping off (the legacy built-in frontend): the denials answer HTTP 200 like every other
+     * error, with ERROR_ACCESS_FORBIDDEN — and the detail — in the body.
+     */
+    @Test
+    public void methodLevelDenialsAnswerHttp200WhenStatusMappingIsDisabled() throws Exception {
+        Field flag = ExceptionController.class.getDeclaredField("httpStatusMappingEnabled");
+        flag.setAccessible(true);
+        flag.set(controller, false);
+
+        int forbidden = ResponseErrorCode.ERROR_ACCESS_FORBIDDEN.getCode();
+        assertBodyCode(forbidden, EnglishMessages.in(() -> controller.accessDeniedException(
+                matrixDenial(PermissionModule.API, PermissionAction.U, "R"))));
+        assertBodyCode(forbidden, controller.accessDeniedException(adminOnlyDenial()));
     }
 
     /** What MVC raises when the body parameter of the export handler violates a constraint. */

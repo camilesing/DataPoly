@@ -101,4 +101,93 @@ public class I18nMessageFormatTest {
         String zh = source.getMessage("auth.no.permission", new Object[]{"数据源/C"}, Locale.SIMPLIFIED_CHINESE);
         Assert.assertTrue(zh, zh.contains("数据源/C") && !zh.contains("{0}"));
     }
+    // ------------------------------------------------------------------
+    // The {0} fill-in through I18nUtils itself, with the real bundles behind it
+    // ------------------------------------------------------------------
+
+    /** What I18nUtils answers for {@code key} in {@code locale} for an explicit argument array. */
+    private static String message(Locale locale, String key, Object[] args) {
+        return BundleMessages.in(locale, () -> I18nUtils.getMessage(key, args));
+    }
+
+    /**
+     * The trap this class is named for, at the entry point every caller uses. Java picks the most
+     * specific overload that fits: a bare String is the {@code defaultMessage} of
+     * {@code getMessage(key, defaultMessage, args)}, the argument list stays empty, and the caller is
+     * shown "{0}" — the text of a denial, an alarm or an error with the one thing it had to say
+     * missing. The call that was meant hands over an explicit array.
+     */
+    @Test
+    public void aBareStringArgumentBindsToTheDefaultMessageAndLeavesThePlaceholderUnfilled() {
+        BundleMessages.in(Locale.US, () -> {
+            // wrong: one String argument, taken as the default message
+            Assert.assertEquals("No Permission to access: {0}",
+                    I18nUtils.getMessage("auth.no.permission", "API_GROUP/C"));
+            // right: the argument inside an explicit array
+            Assert.assertEquals("No Permission to access: API_GROUP/C",
+                    I18nUtils.getMessage("auth.no.permission", new Object[]{"API_GROUP/C"}));
+
+            // several bare Strings land the same way, shifted by one: the first is the default
+            // message, the others are the arguments — {0} gets "abc", {1} nothing
+            Assert.assertEquals("Invalid response format for abc: [{1}]",
+                    I18nUtils.getMessage("api.response.format.invalid", "TIMESTAMP", "abc"));
+            Assert.assertEquals("Invalid response format for TIMESTAMP: [abc]",
+                    I18nUtils.getMessage("api.response.format.invalid", new Object[]{"TIMESTAMP", "abc"}));
+            return null;
+        });
+    }
+
+    /** Both placeholders, in the bundle of the caller's language — and the default bundle's for anyone else. */
+    @Test
+    public void argumentsFillEveryPlaceholderInTheBundleThatAnswers() {
+        Object[] args = {"TIMESTAMP", "abc"};
+        Assert.assertEquals("Invalid response format for TIMESTAMP: [abc]",
+                message(Locale.US, "api.response.format.invalid", args));
+        Assert.assertEquals("Invalid response format for TIMESTAMP: [abc]",
+                message(Locale.ENGLISH, "api.response.format.invalid", args));
+        Assert.assertEquals("响应格式配置无效 TIMESTAMP：[abc]",
+                message(Locale.SIMPLIFIED_CHINESE, "api.response.format.invalid", args));
+        // a locale without a bundle of its own falls back to the default bundle
+        Assert.assertEquals("Invalid response format for TIMESTAMP: [abc]",
+                message(Locale.JAPAN, "api.response.format.invalid", args));
+
+        // the other two-argument key, and numbers
+        Assert.assertEquals("Request parameter [id] has an invalid value, expected type [Long]",
+                message(Locale.US, "common.request.param.type.mismatch", new Object[]{"id", "Long"}));
+        // a number argument, and the same placeholder translated
+        Assert.assertEquals("Alarm webhook answered HTTP 503",
+                message(Locale.US, "alarm.test.failed", new Object[]{503}));
+        Assert.assertEquals("告警 Webhook 返回 HTTP 503",
+                message(Locale.SIMPLIFIED_CHINESE, "alarm.test.failed", new Object[]{503}));
+    }
+
+    /**
+     * An unknown key is not an error on the request path: the key itself answers, so that the log
+     * line and the answer still name it (its arguments are dropped with it). Given a default
+     * message, that default answers instead.
+     */
+    @Test
+    public void anUnknownKeyAnswersTheKeyItselfOrTheDefaultMessage() {
+        BundleMessages.in(Locale.SIMPLIFIED_CHINESE, () -> {
+            Assert.assertEquals("no.such.key", I18nUtils.getMessage("no.such.key", new Object[]{"x"}));
+            Assert.assertEquals("no.such.key",
+                    I18nUtils.getMessage("no.such.key", Locale.US, new Object[]{"x"}));
+            Assert.assertEquals("fallback",
+                    I18nUtils.getMessage("no.such.key", "fallback", new Object[]{"x"}));
+            return null;
+        });
+    }
+
+    /**
+     * A null argument is not skipped: inside the argument array it is formatted as "null", and the
+     * sentence still reads. A null argument list is something else — nothing is formatted at all
+     * and the placeholders stay in the text.
+     */
+    @Test
+    public void aNullArgumentIsFormattedAsNullWhileANullArgumentListLeavesThePlaceholders() {
+        Assert.assertEquals("datasource[id=null] not exist!",
+                message(Locale.US, "common.datasource.not.found", new Object[]{null}));
+        Assert.assertEquals("No Permission to access: {0}",
+                message(Locale.US, "auth.no.permission", null));
+    }
 }
