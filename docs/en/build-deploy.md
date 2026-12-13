@@ -134,6 +134,22 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 >   context that does not pass through `GatewaySourceFilter`, and the probing source need not be in
 >   `DATAPOLY_EXECUTOR_GATEWAY_TRUSTED_CIDRS` either.
 
+> **CORS is off by default (manager and gateway, upgrade note)**: the origin whitelist `DATAPOLY_CORS_ALLOWED_ORIGINS`
+> defaults to empty, i.e. CORS is disabled — until origins are configured, neither the manager nor the gateway allows any
+> origin: preflight requests are rejected (403) and other cross-origin requests carry no `Access-Control-Allow-Origin`
+> (on the gateway they are answered with 403 as well), so the browser refuses. Same-origin access (the built-in UI through
+> gateway port 8091) is unaffected. The previous default was `*` (any origin allowed): **deployments that relied on it must
+> configure origins before upgrading**. For a cross-origin integration (a third-party front end calling DataPoly APIs
+> directly) set:
+>
+> ```
+> # comma-separated exact origins (scheme + host + port)
+> DATAPOLY_CORS_ALLOWED_ORIGINS=https://console.example.com,https://bi.example.com:8443
+> ```
+>
+> The manager, the gateway and the executor all read this variable and allow the same whitelist once it is set; an explicit
+> `*` is what re-enables every origin. Browser cross-origin requests all pass through the gateway, which rejects them while
+> no origin is configured — they never reach the executor behind it.
 
 (3) Bare-metal deployment:
 
@@ -146,6 +162,7 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 > The database session timezone must match the application: set `default-time-zone='+08:00'` on MySQL
 > (`timezone = 'Asia/Shanghai'` on PostgreSQL), aligned with the JDBC `serverTimezone=Asia/Shanghai` (the default; change it
 > through the environment variable `MYSQLDB_SERVER_TIMEZONE`) as Beijing time.
+
 
 - Step 2: Modify the `datapoly-release-x.x.x/conf/config.ini` configuration file
 

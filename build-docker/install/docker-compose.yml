@@ -155,6 +155,10 @@ services:
       # 与 executor 的 DATAPOLY_EXECUTOR_GATEWAY_AUTH_TOKEN 保持一致（S2）
       # gateway 的 AddRequestHeader 不允许空值，未设置密钥时注入哨兵 UNSET（executor 未配置 auth-token 时忽略该头）
       DATAPOLY_GATEWAY_TOKEN: ${DATAPOLY_GATEWAY_TOKEN:-UNSET}
+      # CORS 缺省关闭：浏览器跨源集成须经 .env 配置来源（逗号分隔的精确 origin），留空即跨源请求一律 403
+      DATAPOLY_CORS_ALLOWED_ORIGINS: ${DATAPOLY_CORS_ALLOWED_ORIGINS:-}
+      # JVM 参数（堆等）覆盖：非空时整体替换镜像内的缺省堆参数，留空用缺省；写法见 docs/zh/build-deploy.md
+      JAVA_OPTS: ${JAVA_OPTS:-}
     ports:
       - 8091:8091
     depends_on:

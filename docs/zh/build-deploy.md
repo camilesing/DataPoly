@@ -120,6 +120,18 @@ sh build-docker/build_and_push_image.sh
 > - executor 的探活不再需要 `X-DATAPOLY-Gateway-Token` 请求头：管理端口是独立的子上下文，不经过
 >   `GatewaySourceFilter`，探测来源也不必加进 `DATAPOLY_EXECUTOR_GATEWAY_TRUSTED_CIDRS`。
 
+> **CORS 缺省关闭（manager 与 gateway，升级注意）**：来源白名单 `DATAPOLY_CORS_ALLOWED_ORIGINS` 缺省为空，即 CORS 关闭——未配置来源
+> 前，manager 与 gateway 都不放行任何来源：预检请求被拒绝（403），其余跨源请求也拿不到 `Access-Control-Allow-Origin`
+> （在 gateway 上同样直接 403），浏览器因此拒绝；同源访问（经网关 8091 使用内置管理端）不受影响。此前缺省是 `*`
+> （任意来源放行），**依赖该缺省的部署升级前必须先配置来源**。需要跨源集成（第三方页面前端直连 DataPoly 接口）时设置：
+>
+> ```
+> # 逗号分隔的精确 origin（协议 + 主机 + 端口）
+> DATAPOLY_CORS_ALLOWED_ORIGINS=https://console.example.com,https://bi.example.com:8443
+> ```
+>
+> manager、gateway 与 executor 都读这个变量，设置后三处按同一份白名单放行；显式配置 `*` 才是放开全部来源。
+> 浏览器的跨源请求都经网关：未配置来源时在 gateway 就被拒绝，到不了后面的 executor。
 
 (3) 物理机方式部署
 
@@ -132,6 +144,7 @@ sh build-docker/build_and_push_image.sh
 > 数据库会话时区需要与应用保持一致：MySQL 设置 `default-time-zone='+08:00'`（PostgreSQL 设置
 > `timezone = 'Asia/Shanghai'`），与 JDBC 接口 `serverTimezone=Asia/Shanghai`（缺省值，改它用环境变量
 > `MYSQLDB_SERVER_TIMEZONE`）对齐为北京时间。
+
 
 - 步骤2：修改datapoly-release-x.x.x/conf/config.ini配置文件
 
