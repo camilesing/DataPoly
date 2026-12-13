@@ -89,12 +89,14 @@ Frontends poll the job record endpoint for terminal status and the artifact refe
 | --- | --- |
 | Definition | one SQL statement (MyBatis dynamic tags + `#{}` placeholders), input parameter declarations (`ItemParam`, same model as API assignments), output rules (naming strategy / column alias / column order / type formats / stringify cells), delivery target (`sinkType` + opaque `sinkConfig`) |
 | Job | one row per submission; the definition content is **snapshotted** at submit time so later edits never mutate queued work; carries status, row counter, cancel flag and the artifact URI |
-| Worker | switchable role inside executor: claims PENDING rows inside a transaction using `FOR UPDATE SKIP LOCKED`, refreshes rows/lease while scanning; RUNNING jobs of lost workers are reaped via `lease_expire_at` |
+| Worker | switchable role inside executor: claims PENDING rows by flipping them to RUNNING inside a transaction (only the rows actually flipped; no `FOR UPDATE SKIP LOCKED` needed), refreshes the row count while scanning, renews the lease and cancels a blocked statement from a background task; RUNNING jobs of lost workers are reaped via `lease_expire_at` |
 | Sink | external extension implementing `com.cs.common.datatask.DataTaskSink`, registered either as Spring bean or via `META-INF/services`; definitions select one by `sinkType` |
 
 State machine: `PENDING → RUNNING → SUCCESS | FAILED | CANCELED`. Queued jobs cancel
-directly; running ones are cancelled cooperatively (the worker honours `cancel_requested`
-at its progress ticks).
+directly (the manager publishes the `CANCELED` event); running ones are cancelled cooperatively
+(the worker honours `cancel_requested` at its progress ticks, and the background lease task
+calls `Statement.cancel()` on a statement blocked in `execute()`/`next()` every `lease-seconds/3`;
+a driver that cannot cancel falls back to the batch boundary).
 
 ### REST surface
 
@@ -105,11 +107,11 @@ manager login token:
 | --- | --- | --- |
 | POST | `/parse?sql=...` | list SQL parameters (reuses the API-assignment capability) |
 | POST | `/create` `/update` · GET `/detail/{id}` · DELETE `/delete/{id}` | definition CRUD |
-| POST | `/list` | paged definition search (`page/size/searchText`) |
-| POST | `/preview` | **dry-run**: executes synchronously and returns shaped headers plus up to N rows (default 50, max 200); no job row is created and sinks are untouched |
+| POST | `/list` | paged definition search (`page/size/searchText`; defaults `{1, 1000}` when `page/size` and `enabled` are omitted) |
+| POST | `/preview` | **dry-run**: executes synchronously and returns shaped headers plus up to N rows (default 50, max 200); no job row is created and sinks are untouched; **read-only** — a single `SELECT`/`WITH` query only, writes and multi-statement text are refused |
 | POST | `/submit` | `{defId, params}` → `jobId`; required checks & converters match API assignments |
 | GET | `/job/{id}` | job detail — frontends poll this for status and `artifactUri` |
-| POST | `/jobs/search` | paged records `{defId?, status?}` |
+| POST | `/jobs/search` | paged records `{defId?, status?}`: `{1, 1000}` when `page/size` are omitted, size capped at 1000, `total` is the real count; loop over pages to fetch every record |
 | POST | `/job/{id}/cancel` | cancellation |
 
 ### Worker configuration (executor side, `datapoly.data-task.*`)
@@ -291,7 +293,11 @@ prefixes are served by `/datapoly/manager/api/v1/mcp/client/endpoint`):
   HTTP 200 + a JSON-RPC error (unknown tool `-32602`, unknown method `-32601`).
 - `/mcp/sse` and `/mcp/admin/sse` are the old HTTP+SSE transport (protocol `2024-11-05`,
   deprecated by the spec) kept only for existing clients; new integrations should always
-  use the single endpoint above.
+  use the single endpoint above. A missing or invalid token is refused with 401 at connect
+  as well, and once a session is open **every message re-validates the token that opened
+  it**: a token that was deleted (or, on the admin endpoint, lost its manage scope) gets
+  401 on its next message and the session is closed, so nothing more is delivered on
+  that stream.
 
 ### Admin MCP server (letting agents operate DataPoly)
 

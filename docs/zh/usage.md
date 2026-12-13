@@ -75,11 +75,11 @@ xlsx 并上传对象存储、写入消息队列等。框架只负责定义、调
 | --- | --- |
 | 任务定义 definition | 一条 SQL（支持 MyBatis 动态标签与 `#{}` 占位）、入参声明（`ItemParam`，与 API 配置同一套模型）、出参调整规则（命名策略/列别名/列顺序/类型格式化/是否字符串单元格）、投递目标（`sinkType` + 私有配置 `sinkConfig`）|
 | 执行记录 job | 提交一次产生一行；提交时对定义内容做**快照**，之后编辑/删除定义不影响已在排队的任务；包含状态、行数、取消标记、产物地址等 |
-| worker | executor 进程内可开关的后台角色：事务内 `FOR UPDATE SKIP LOCKED` 抢占 PENDING 记录，执行期间周期刷新行数与租约；worker 失联后其 RUNNING 任务由 reaper 按 `lease_expire_at` 记为 FAILED |
+| worker | executor 进程内可开关的后台角色：事务内把 PENDING 记录条件翻转为 RUNNING（只认领翻转成功的行，不依赖 `FOR UPDATE SKIP LOCKED`），执行期间周期刷新行数、由后台任务续租并对阻塞中的语句发起取消；worker 失联后其 RUNNING 任务由 reaper 按 `lease_expire_at` 记为 FAILED |
 | 投递实现 sink | 外部扩展实现 `com.cs.common.datatask.DataTaskSink`，以 Spring Bean 或 `META-INF/services` 注册，任务定义按 `sinkType` 选择 |
 
-状态机：`PENDING → RUNNING → SUCCESS | FAILED | CANCELED`。排队中的任务可直接取消；
-运行中的取消是协作式的（worker 在进度心跳点识别 `cancel_requested` 后中止投递会话并记 CANCELED）。
+状态机：`PENDING → RUNNING → SUCCESS | FAILED | CANCELED`。排队中的任务可直接取消（由 manager 发布 `CANCELED` 事件）；
+运行中的取消是协作式的（worker 在进度心跳点识别 `cancel_requested` 后中止投递会话并记 CANCELED；阻塞在 `execute()`/`next()` 里的语句由后台续租任务直接 `Statement.cancel()`，间隔 `lease-seconds/3`，驱动不支持时退回批次边界）。
 
 ### REST 接口
 
@@ -90,11 +90,11 @@ xlsx 并上传对象存储、写入消息队列等。框架只负责定义、调
 | POST | `/parse?sql=...` | 解析 SQL 入参列表（复用 API 配置同款能力）|
 | POST | `/create` `/update` | 定义 CRUD |
 | GET | `/detail/{id}` · DELETE `/delete/{id}` | |
-| POST | `/list` | 定义分页搜索（`page/size/searchText`）|
-| POST | `/preview` | **试运行**：同步执行并返回整形后的列名与前 N 行（默认 50、上限 200），不创建任务、不触碰投递组件 |
+| POST | `/list` | 定义分页搜索（`page/size/searchText`；省略 `page/size` 且未带 `enabled` 时默认 `{1, 1000}`）|
+| POST | `/preview` | **试运行**：同步执行并返回整形后的列名与前 N 行（默认 50、上限 200），不创建任务、不触碰投递组件；**只读**——仅接受单条 `SELECT`/`WITH` 查询，写语句与多语句文本直接拒绝 |
 | POST | `/submit` | `{defId, params}` → `jobId`；入参缺省校验、类型转换与 API 配置一致 |
 | GET | `/job/{id}` | 执行记录详情（前端轮询此接口拿状态与 `artifactUri`）|
-| POST | `/jobs/search` | `{defId?, status?, page/size}` 分页 |
+| POST | `/jobs/search` | `{defId?, status?, page/size}` 分页：省略 `page/size` 默认 `{1, 1000}`、`size` 上限 1000，`total` 为真实总数；需要全部记录须按页循环 |
 | POST | `/job/{id}/cancel` | 取消 |
 
 典型时序：
@@ -103,7 +103,7 @@ xlsx 并上传对象存储、写入消息队列等。框架只负责定义、调
 前端                    manager                     executor worker
  │ POST /submit ───────▶ 校验+参数绑定+快照 ──▶ DATAPOLY_DATA_TASK_JOB(PENDING)
  │ ◀── jobId ───────────                              │
- │                          ▶ … FOR UPDATE SKIP LOCKED 抢占为 RUNNING
+ │                          ▶ … 事务内条件翻转 PENDING→RUNNING（只认领翻转成功的行）
  │                                          渲染 SqlMeta → 流式读取 → 列整形 → sink 会话批量投递
  │                                          （心跳刷新 total_rows/lease）
  │ GET /job/{id} ───────▶ SUCCESS(+artifactUri) ◀──── sink.complete() 回传产物描述
