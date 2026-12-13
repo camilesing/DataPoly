@@ -170,6 +170,9 @@ public class DataTaskService {
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                         "datatask.cancel.state", job.getStatus().name());
             }
+            // the row is final and no worker will ever run it, so the executor-side announcement of
+            // run() never comes: publish it here or a listener is never told this job ended
+            dataTaskJobEngine.announceTerminal(job, DataTaskStatus.CANCELED);
             return;
         }
         if (DataTaskStatus.RUNNING == job.getStatus()) {

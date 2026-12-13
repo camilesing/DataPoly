@@ -24,8 +24,10 @@ space:
 - **Pluggable destinations**: delivery logic lives outside the framework; deployers extend it per destination without
   touching each other.
 - **Consistent with the deployment model**: manager owns definition/record CRUD, executor executes, and **no new HTTP
-  connection is introduced** between them — workers claim jobs by polling the meta store (`FOR UPDATE SKIP LOCKED`),
-  so multiple executors share load naturally and never double-deliver.
+  connection is introduced** between them — workers claim jobs by polling the meta store (a conditional
+  `PENDING → RUNNING` flip inside a transaction; only the rows a worker actually flipped are its claims, no
+  `FOR UPDATE SKIP LOCKED` needed, so MySQL 5.7 works), so multiple executors share load naturally and never
+  double-deliver.
 - **Reliability backstops**: run lease + lost-worker reaping, row caps, statement timeout, cooperative cancellation.
 
 End-to-end sequence:
@@ -35,11 +37,11 @@ caller                  manager                    executor worker
   │ POST /submit ───────▶ validate + bind params + snapshot definition
   │ ◀── jobId ──────────        │
   │                       DATAPOLY_DATA_TASK_JOB (PENDING)
-  │                                    │ claim inside a transaction via FOR UPDATE SKIP LOCKED → RUNNING
+  │                                    │ conditional PENDING → RUNNING flip inside a transaction (only rows actually flipped)
   │                                    │ render SQL → stream rows → reshape → sink session in batches
   │                                    │ (periodic heartbeat: refresh total_rows / renew lease / check cancel, cancel a blocked statement)
   │ GET /job/{id} ───────▶ SUCCESS + artifactUri ◀── sink.complete() reports the artifact
-  │        (executor publishes DataTaskEvent on terminal states; wire push from there)
+  │        (DataTaskEvent on terminal states: by the executor that ran the job, or by the manager for a queued cancel)
 ```
 
 ## 2. Prerequisites
@@ -59,7 +61,7 @@ caller                  manager                    executor worker
 | --- | --- |
 | Definition | one SQL statement (MyBatis dynamic tags + `#{}` placeholders), input parameter declarations (same `ItemParam` model as API assignments), output reshaping rules, and the delivery target (`sinkType` + opaque `sinkConfig`); names are unique; definitions can be enabled/disabled |
 | Job | one row per submission; the definition content is **snapshotted** at submit time so later edits — even deletion — never affect queued or running work; carries status, delivered-row counter, cancel flag, artifact URI, failure reason, executing node |
-| Worker | switchable role inside executor: claims PENDING rows inside a transaction using `FOR UPDATE SKIP LOCKED` (multi-node safe, one job per node), refreshes rows and renews the lease every `flush-interval-ms`; RUNNING jobs of lost workers (crash/network partition) are marked FAILED by the reaper once `lease_expire_at` passes |
+| Worker | switchable role inside executor: claims PENDING rows by flipping them to RUNNING inside a transaction (`UPDATE … WHERE status = 'PENDING'`; only the rows a worker actually flipped are its claims — multi-node safe, one job per node, and no `FOR UPDATE SKIP LOCKED` required), refreshes the row count every `flush-interval-ms`, and a background task renews the lease every `lease-seconds/3`; RUNNING jobs of lost workers (crash/network partition) are marked FAILED by the reaper once `lease_expire_at` passes |
 | Sink | external extension implementing `com.cs.common.datatask.DataTaskSink`, registered as a Spring bean or via `META-INF/services`; definitions select one by `sinkType` |
 
 **State machine**: `PENDING → RUNNING → SUCCESS | FAILED | CANCELED` (the last three are terminal).
@@ -330,10 +332,15 @@ Two auxiliary extension points:
 - **Per-cell processing**: implement `com.cs.common.datatask.CellDecorator`
   (`decorate(column, columnIndex, value)`) as a Spring bean; it runs after reshaping and before delivery — put
   masking, unit conversion or enrichment here instead of repeating it inside every sink.
-- **Completion push**: when a job reaches a terminal state, the executor node that ran it publishes the Spring event
-  `com.cs.core.datatask.DataTaskEvent` (fields: `jobId/defId/defName/status/totalRows/artifactUri/errorMessage/sinkType`).
-  Listen for it in the host application to wire WebSocket/SSE/webhooks; the default interaction remains frontend
-  polling of `/job/{id}`.
+- **Completion push**: when a job reaches a terminal state the Spring event
+  `com.cs.core.datatask.DataTaskEvent` (fields: `jobId/defId/defName/status/totalRows/artifactUri/errorMessage/sinkType`)
+  is published — by **the executor node that ran it**, or, for a job **cancelled while still queued**, by the node
+  that handled the cancel request (the manager), which no executor ever saw: a listener deployed on the executors
+  alone does not receive that one. A job the **reaper** collected (lease expired) is announced by **the node that
+  reaped it**, with a `FAILED` event whose `errorMessage` is the reap reason: reaping flips each job by its own guarded
+  statement (`UPDATE … WHERE id = ? AND status = 'RUNNING' AND lease_expire_at < NOW()`), so when several nodes reap at
+  once only the one whose flip succeeded announces — one event per job. Listen for the event in the host application
+  to wire WebSocket/SSE/webhooks; the default interaction remains frontend polling of `/job/{id}`.
 
 ### Statement sinks (server-side exports)
 
@@ -424,8 +431,9 @@ variable in `application.yaml`):
 | `query-timeout-seconds` | `1800` | statement-level timeout backstop |
 | `max-rows-default` | `1000000` | global row cap when a definition sets no `maxRows` (or ≤ 0) |
 
-Multi-node semantics: claiming happens inside a meta-store transaction with `FOR UPDATE SKIP LOCKED`, which
-distributes PENDING jobs across executors without duplication; scaling out is just more executor instances with the
+Multi-node semantics: claiming happens inside a meta-store transaction through a conditional flip
+(`UPDATE … WHERE status = 'PENDING'`; only the rows a worker actually flipped are its claims — no
+`FOR UPDATE SKIP LOCKED`, so MySQL 5.7 works), which distributes PENDING jobs across executors without duplication; scaling out is just more executor instances with the
 worker enabled. A job executes on a **single** node only — the engine does not resume partial deliveries across
 nodes; jobs of lost workers are marked FAILED once the lease expires and callers resubmit.
 
@@ -460,7 +468,7 @@ nodes; jobs of lost workers are marked FAILED once the lease expires and callers
 | FAILED with `not a scalar and cannot be inlined` | an array/object was bound to a single placeholder: expand arrays with `<foreach>` and reference object fields individually |
 | FAILED with `EntityNotExist.Role` | MaxCompute lacks the role it needs to write the bucket: run the project's one-key authorization (which creates `AliyunODPSDefaultRole`), or create a RAM role trusted by MaxCompute and name its ARN in `odps.role-arn` (`ODPS_ROLE_ARN`) / the task's `sinkConfig.roleArn`; the OSS endpoint inside the `UNLOAD ... LOCATION` is MaxCompute's, so the platform process's own OSS keys do not authorize this write |
 | FAILED with `Java heap space` / executor repeated `GC overhead limit exceeded` | first check executor heap vs host memory overcommit (the release script `datapolyctl.sh` defaults to a 4G heap per service — leave headroom when co-locating); the engine now keeps PostgreSQL-family drivers fetching in `fetch-size` batches, while the row cap (`maxRows`) and the sink's own memory behavior stay under your control |
-| Duplicate deliveries after deploying multiple executors? | Not possible: claiming is an atomic `FOR UPDATE SKIP LOCKED` operation in the meta store — a job is RUNNING on at most one node |
+| Duplicate deliveries after deploying multiple executors? | Not possible: claiming is a conditional update in a meta-store transaction (`UPDATE … WHERE status = 'PENDING'`) — only the one node whose flip succeeded owns the job, so it is RUNNING on at most one node |
 | A server-side ODPS export succeeded but `totalRows=0` | the row count comes from a `COUNT(1)` probe, so read `artifactInfo` first: a `countError` means the probe was refused, timed out or answered with nothing (the export is still SUCCESS and keeps every other artifact key), while a missing `countSql` means the probe was switched off — server-side `odps.count-rows=false`, or the task's `sinkConfig.countRows=false`; host jars older than the `SinkOutcome.rowCount` contract cannot land the value on the record either |
 | A downloaded export CSV has **columns shifted** (rows whose values hold a comma carry extra fields, rows whose values hold a line break are cut into several lines) | the extension jar predates this fix: MaxCompute's text handlers add **no quotes by default**, so a separator or a line break inside a value pushes every later column aside (a break also ends the record early). The fixed statement always carries `'odps.text.option.use.quote'='true'` in its SERDEPROPERTIES (RFC 4180 quoting, the same rules the streaming CSV delivery writes), and a `format=TEXTFILE` export is written by the built-in `TextStorageHandler` instead — the open-format `STORED AS TEXTFILE` flavour accepts those text options and ignores them. Self-check: does `artifactInfo.unloadSql` carry the key; rebuild the extension jar (`build-extension.sh`) and re-run |
 | Clicking Download does nothing: `/export/files/{id}/link` answers normally with an `http://…` link, and curl fetches that very URL | the link is the presigned URL minted when the export finished, and **its scheme is the scheme of the extension's `oss.yaml` `endpoint`**: the OSS SDK resolves a scheme-less endpoint to `http`, and a browser blocks such a download from an https page as mixed content (nothing downloads, the tab opens and closes, one console warning, the server side never fails — curl gets 206 with `Content-Disposition: attachment` over either scheme). Write the endpoint with its scheme (`https://oss-cn-shenzhen.aliyuncs.com`) or inject a non-blank `OSS_ENDPOINT=https://…`; newer extension builds qualify a scheme-less presigning endpoint as https with a WARN and leave the upload endpoint as configured, and an explicit `http://` still wins. Links already recorded are returned as they are — never rewritten — and a presigned URL expires after 7 days, so re-run the export |

@@ -19,7 +19,8 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
   sink 拿到的永远是"最终形态"的列头与单元格。
 - **目的地可插拔**：投递逻辑不在框架里，由部署方按需扩展，互不干扰。
 - **与现有部署模型一致**：manager 负责定义与记录 CRUD，executor 负责执行，两者之间**不新增任何 HTTP
-  直连**——worker 直接轮询元库抢占任务（`FOR UPDATE SKIP LOCKED`），多 executor 天然分担且不会重复投递。
+  直连**——worker 直接轮询元库抢占任务（事务内把 PENDING 行条件翻转为 RUNNING，只认领翻转成功的行；
+  不依赖 `FOR UPDATE SKIP LOCKED`，MySQL 5.7 也可用），多 executor 天然分担且不会重复投递。
 - **可靠性兜底**：运行租约 + 失联回收（reaper）、行数上限、语句超时、协作式取消。
 
 整体时序：
@@ -29,11 +30,11 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
   │ POST /submit ───────▶ 校验 + 参数绑定 + 定义快照
   │ ◀── jobId ──────────        │
   │                       DATAPOLY_DATA_TASK_JOB (PENDING)
-  │                                    │ 事务内 FOR UPDATE SKIP LOCKED 抢占 → RUNNING
+  │                                    │ 事务内条件翻转 PENDING → RUNNING（只认领翻转成功的行）
   │                                    │ 渲染 SQL → 流式读取 → 列整形 → sink 会话分批投递
   │                                    │ （周期心跳：刷新 total_rows / 续租 / 检查取消，阻塞中的语句直接 cancel）
   │ GET /job/{id} ───────▶ SUCCESS + artifactUri ◀── sink.complete() 回传产物描述
-  │        （终态时 executor 发布 DataTaskEvent，可接入推送）
+  │        （终态时发布 DataTaskEvent：执行它的 executor，或排队中被取消时处理取消的 manager）
 ```
 
 ## 2、前置条件
@@ -53,7 +54,7 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
 | --- | --- |
 | 任务定义 definition | 一条 SQL（单语句，支持 MyBatis 动态标签与 `#{}` 占位符）、入参声明（与 API 配置同一套 `ItemParam` 模型）、出参整形规则、投递目标（`sinkType` + 私有配置 `sinkConfig`）；名称唯一，可启用/停用 |
 | 执行记录 job | 每次提交产生一行；提交时对定义内容做**快照**，之后编辑甚至删除定义都不影响已排队/运行中的任务；记录状态、已投递行数、取消标记、产物地址、失败原因、执行节点等 |
-| worker | executor 进程内可开关的后台角色：事务内 `FOR UPDATE SKIP LOCKED` 抢占 PENDING 记录（多节点安全，一个任务只被一个节点执行），执行期间按 `flush-interval-ms` 心跳刷新行数并续租；worker 失联（崩溃/网络分区）后，reaper 按 `lease_expire_at` 到期把其 RUNNING 任务记为 FAILED |
+| worker | executor 进程内可开关的后台角色：事务内把 PENDING 记录条件翻转为 RUNNING（`UPDATE … WHERE status = 'PENDING'`，只认领翻转成功的行；多节点安全，一个任务只被一个节点执行，不依赖 `FOR UPDATE SKIP LOCKED`），执行期间按 `flush-interval-ms` 心跳刷新行数，并由后台续租任务按 `lease-seconds/3` 续租；worker 失联（崩溃/网络分区）后，reaper 按 `lease_expire_at` 到期把其 RUNNING 任务记为 FAILED |
 | 投递实现 sink | 实现 `com.cs.common.datatask.DataTaskSink` 的外部扩展，以 Spring Bean 或 `META-INF/services` 注册，任务定义按 `sinkType` 选择 |
 
 **状态机**：`PENDING → RUNNING → SUCCESS | FAILED | CANCELED`，后三者为终态。
@@ -293,8 +294,12 @@ public class CsvFileSink implements DataTaskSink {
 
 - **逐格加工**：实现 `com.cs.common.datatask.CellDecorator`（`decorate(column, columnIndex, value)`）注册为
   Spring Bean，作用于列整形之后、投递之前——脱敏、单位换算、富化等横切需求放这里，不必侵入每个 sink。
-- **完成推送**：任务到达终态时，**执行它的 executor 节点**会发布 Spring 事件
-  `com.cs.core.datatask.DataTaskEvent`（字段：`jobId/defId/defName/status/totalRows/artifactUri/errorMessage/sinkType`）。
+- **完成推送**：任务到达终态时会发布 Spring 事件 `com.cs.core.datatask.DataTaskEvent`
+  （字段：`jobId/defId/defName/status/totalRows/artifactUri/errorMessage/sinkType`）。由 worker 执行的任务在**执行它的
+  executor 节点**上发布；**排队中被取消**的任务没有执行节点，改由处理取消请求的节点（manager）发布同样的
+  `CANCELED` 事件——只部署在 executor 上的监听器收不到这一条。被 reaper 回收（租约过期）的任务由**执行回收的节点**
+  逐个发布 `FAILED` 事件（`errorMessage` 即回收原因）：回收是逐条条件翻转（`UPDATE … WHERE id = ? AND status = 'RUNNING'
+  AND lease_expire_at < NOW()`），多个节点同时回收时只有翻转成功的那个节点发布，一个任务只会有一条事件。
   在宿主应用监听即可对接 WebSocket/SSE/Webhook；默认交互仍是前端轮询 `/job/{id}`。
 
 ### 语句型投递（服务端导出）
@@ -373,8 +378,8 @@ executor 侧前缀 `datapoly.data-task.*`（`application.yaml` 均可用 `DATAPO
 | `query-timeout-seconds` | `1800` | 语句级超时兜底 |
 | `max-rows-default` | `1000000` | 定义未显式设置 `maxRows`（或 ≤0）时生效的全局行数上限 |
 
-多节点语义：认领在元库事务内 `FOR UPDATE SKIP LOCKED` 完成，天然把 PENDING 任务分发给不同 executor 且
-不重复；横向扩容只需加 executor 实例并保持 worker 开启。任务只会在**单个**节点上执行——引擎不做跨节点
+多节点语义：认领在元库事务内以条件翻转（`UPDATE … WHERE status = 'PENDING'`，只认领翻转成功的行）完成，
+不依赖 `FOR UPDATE SKIP LOCKED`（MySQL 5.7 可用），天然把 PENDING 任务分发给不同 executor 且不重复；横向扩容只需加 executor 实例并保持 worker 开启。任务只会在**单个**节点上执行——引擎不做跨节点
 断点续投，节点失联的任务按租约超时记 FAILED 后由调用方重新提交。
 
 ## 7、安全与运维约束
@@ -406,7 +411,7 @@ executor 侧前缀 `datapoly.data-task.*`（`application.yaml` 均可用 `DATAPO
 | FAILED，错误含 `not a scalar and cannot be inlined` | 数组/对象整体绑定到了单个占位符：数组用 `<foreach>` 展开成多个 `#{}`，对象按子字段分别引用 |
 | FAILED，错误含 `EntityNotExist.Role` | MaxCompute 写 OSS 的角色授权缺失：给项目做「一键授权」（生成 `AliyunODPSDefaultRole`），或创建受信于 MaxCompute 的 RAM 角色并在 `odps.role-arn`（`ODPS_ROLE_ARN`）/ 任务 `sinkConfig.roleArn` 指定其 ARN；注意 UNLOAD 的 `LOCATION` 里出现的是 MaxCompute 侧的 OSS endpoint，与平台进程用哪对 AK 无关 |
 | FAILED，`Java heap space` / executor 反复 `GC overhead limit exceeded` | 先核对 executor 堆与宿主内存是否超配（发行脚本 `datapolyctl.sh` 默认每服务 4G 堆，同机多服务需留余量）；引擎已保证 PostgreSQL 系驱动按 `fetch-size` 分批拉取，行数上限（`maxRows`）与 sink 自身内存行为仍需控制 |
-| 多 executor 部署后任务重复投递？ | 不会。认领是元库事务内 `FOR UPDATE SKIP LOCKED` 原子操作，一条任务只会被一个节点置为 RUNNING |
+| 多 executor 部署后任务重复投递？ | 不会。认领是元库事务内的条件更新（`UPDATE … WHERE status = 'PENDING'`），只有翻转成功的那一个节点拿到任务，一条任务只会被一个节点置为 RUNNING |
 | ODPS 服务端导出成功但 `totalRows=0` | 行数由 `COUNT(1)` 探针给出，先看 `artifactInfo`：有 `countError` 说明探针被拒、超时或没返回可用的值（导出本身仍是 SUCCESS，记录里保有行数之外的其余产物信息）；没有 `countSql` 则说明探针被关掉了——服务端 `odps.count-rows=false` 或任务 `sinkConfig.countRows=false`；宿主 jar 早于 `SinkOutcome.rowCount` 契约时该值也不会落到记录上 |
 | 下载到的导出 CSV **列错位 / 字段漂移**（值里带逗号的记录多出列、带换行的记录被劈成几行） | 扩展 jar 早于本次修复：MaxCompute 的文本处理器**默认不给字段加引号**，值里的分隔符或换行会把后面的列顶开（换行连行边界都破坏）。修复后的语句在 SERDEPROPERTIES 里固定带 `'odps.text.option.use.quote'='true'`（规范 RFC 4180 引号，与流式产物同一套规则），`format=TEXTFILE` 也改由内置 `TextStorageHandler` 写出——开源 SERDE 的 `STORED AS TEXTFILE` 写法会原样接受这些文本选项却不生效。自查：`artifactInfo.unloadSql` 里有没有这一条；重建扩展 jar（`build-extension.sh`）并重跑即可 |
 | 点「下载」没反应：`/export/files/{id}/link` 正常返回、链接是 `http://…`，curl 同一个 URL 也能下 | 链接是导出完成时生成的预签名 URL，**它的 scheme 取自扩展 `oss.yaml` 的 `endpoint`**：只写主机名时 OSS SDK 按 `http` 生成，而浏览器在 https 页面上按混合内容拦掉这种下载（现象就是点了没反应、标签页一闪即关、控制台一条 mixed content 拦截，服务端一切正常——curl 走 http/https 都能拿到 206 + `Content-Disposition: attachment`）。修法：`endpoint` 写成带 scheme 的地址（`https://oss-cn-shenzhen.aliyuncs.com`），或注入非空 `OSS_ENDPOINT=https://…`；扩展新版本对预签名按 https 兜底并打 WARN，上传端点不受影响，明确写 `http://` 的仍按所写值。**存量记录里的链接按原样返回、不会被改写**，且预签名 7 天过期，重跑一次导出即得新链接 |

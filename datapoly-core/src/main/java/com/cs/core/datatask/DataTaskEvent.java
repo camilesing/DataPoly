@@ -6,10 +6,14 @@ import lombok.Getter;
 import org.springframework.context.ApplicationEvent;
 
 /**
- * Published on the executor node through the standard Spring event mechanism when a
- * job reaches a terminal state. Extensions wanting push-style frontend notification
- * (websocket/SSE/webhook) listen for this event with a plain @EventListener and may
- * filter on {@link #getSinkType()}.
+ * Published through the standard Spring event mechanism when a job reaches a terminal
+ * state. Extensions wanting push-style frontend notification (websocket/SSE/webhook)
+ * listen for this event with a plain @EventListener and may filter on
+ * {@link #getSinkType()}.
+ *
+ * <p>It is raised on the node that recorded the terminal state: the executor that ran the
+ * job, except for a job cancelled while still queued, which no executor ever saw — that
+ * one is published by the manager node handling the cancel request.</p>
  */
 @Getter
 public class DataTaskEvent extends ApplicationEvent {

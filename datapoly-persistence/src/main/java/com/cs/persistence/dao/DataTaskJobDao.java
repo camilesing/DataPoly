@@ -161,6 +161,25 @@ public class DataTaskJobDao {
         return dataTaskJobMapper.failExpiredLeases(message);
     }
 
+    /**
+     * Fails every RUNNING job whose lease expired and returns the jobs it actually reaped, as their rows
+     * stand afterwards — the caller publishes one terminal event per job. Each job is flipped by its own
+     * guarded statement, so a worker that renewed the lease in the meantime, or a second reaper racing
+     * this one, never produces a second announcement: a job that was not reaped simply does not appear.
+     */
+    public List<DataTaskJobEntity> reapExpiredReturning(String message) {
+        List<DataTaskJobEntity> reaped = new ArrayList<>();
+        for (Long id : dataTaskJobMapper.selectExpiredLeaseIds()) {
+            if (dataTaskJobMapper.failExpiredLease(id, message) > 0) {
+                DataTaskJobEntity job = dataTaskJobMapper.selectById(id);
+                if (null != job) {
+                    reaped.add(job);
+                }
+            }
+        }
+        return reaped;
+    }
+
     public boolean hasActiveByDef(Long defId) {
         QueryWrapper<DataTaskJobEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.lambda().eq(DataTaskJobEntity::getDefId, defId)

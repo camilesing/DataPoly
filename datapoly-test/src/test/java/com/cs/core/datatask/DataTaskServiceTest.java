@@ -206,6 +206,16 @@ public class DataTaskServiceTest {
             }
             return result;
         }
+
+        /** Rows the service finalized itself and asked the engine to announce, with their state. */
+        final List<DataTaskJobEntity> announced = new ArrayList<>();
+        final List<DataTaskStatus> announcedStates = new ArrayList<>();
+
+        @Override
+        public void announceTerminal(DataTaskJobEntity job, DataTaskStatus status) {
+            announced.add(job);
+            announcedStates.add(status);
+        }
     }
 
     private RecordingEngine engine;
@@ -738,6 +748,44 @@ public class DataTaskServiceTest {
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
+    }
+
+    @Test
+    public void cancellingAQueuedJobAnnouncesTheTerminalState() {
+        seedDef(32L, "task-announce-queued", true);
+        Long jobId = service.submit(DataTaskRunRequest.builder().defId(32L).build(), "bob");
+
+        service.cancel(jobId);
+
+        // no worker will ever run this job, so the executor-side announcement never comes: the
+        // service has the engine publish the terminal event for the row it just finalized
+        Assert.assertEquals(1, engine.announced.size());
+        Assert.assertSame(jobDao.getById(jobId), engine.announced.get(0));
+        Assert.assertEquals(DataTaskStatus.CANCELED, engine.announcedStates.get(0));
+    }
+
+    @Test
+    public void onlyAQueuedCancelThatWonTheRowIsAnnounced() {
+        seedDef(33L, "task-announce-running", true);
+        Long running = service.submit(DataTaskRunRequest.builder().defId(33L).build(), "bob");
+        jobDao.getById(running).setStatus(DataTaskStatus.RUNNING);
+
+        service.cancel(running);
+
+        Assert.assertEquals("a running job is cancelled cooperatively: its executor announces the end",
+                0, engine.announced.size());
+
+        seedDef(34L, "task-announce-lost", true);
+        Long lost = service.submit(DataTaskRunRequest.builder().defId(34L).build(), "bob");
+        jobDao.cancelIfPendingResult = false; // claimed by a worker between the read and the cancel
+        try {
+            service.cancel(lost);
+            Assert.fail("expected CommonException");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertEquals("a cancel that flipped no row finalized nothing: nothing to announce",
+                0, engine.announced.size());
     }
 
     @Test

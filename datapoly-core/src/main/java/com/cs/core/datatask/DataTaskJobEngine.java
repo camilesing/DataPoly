@@ -117,12 +117,36 @@ public class DataTaskJobEngine {
         return ids.isEmpty() ? null : ids.get(0);
     }
 
-    /** Reaper entry-point for jobs whose worker vanished; safe from any host instance. */
+    /**
+     * Reaper entry-point for jobs whose worker vanished; safe from any host instance. Every job it
+     * really reaped gets its FAILED event — like a job that failed on a worker — so a listener is told
+     * about the terminal state instead of having to reconcile the table. The per-job flip is what makes
+     * the announcement exact: two reapers never both reap, and so never both announce, one job.
+     */
     public void reapLost(String message) {
-        int reaped = dataTaskJobDao.reapExpired(message);
-        if (reaped > 0) {
-            log.warn("Reaped {} expired-lease data task jobs", reaped);
+        List<DataTaskJobEntity> reaped = dataTaskJobDao.reapExpiredReturning(message);
+        if (reaped.isEmpty()) {
+            return;
         }
+        log.warn("Reaped {} expired-lease data task jobs", reaped.size());
+        for (DataTaskJobEntity job : reaped) {
+            announceTerminal(job, DataTaskStatus.FAILED);
+        }
+    }
+
+    /**
+     * Announces a terminal state that was recorded outside {@link #run} — a queued job cancelled before
+     * any worker picked it up — through the one publisher every terminal path uses, so a listener is
+     * told about it instead of having to reconcile the table. The row is already final when this is
+     * called: the event repeats what is stored, the same fields {@link #run} fills from its own record.
+     *
+     * <p>It is published on the node that wrote the row, which for a queued cancel is the manager: a
+     * listener deployed on the executors alone does not receive it.</p>
+     */
+    public void announceTerminal(DataTaskJobEntity job, DataTaskStatus status) {
+        publish(new DataTaskEvent(job.getId(), job.getDefId(), job.getDefName(), status,
+                null == job.getTotalRows() ? 0L : job.getTotalRows(), job.getArtifactUri(),
+                job.getErrorMessage(), snapshotSinkType(job.getSnapshot())));
     }
 
     /**
@@ -958,6 +982,20 @@ public class DataTaskJobEngine {
             } catch (Exception e) {
                 log.warn("Failed to publish DataTaskEvent for job {}: {}", event.getJobId(), e.getMessage());
             }
+        }
+    }
+
+    /**
+     * The sink type a job was submitted with, read from its snapshot the way {@link #run} reads it.
+     * Unknown — empty — when the snapshot cannot be parsed: an announcement must not fail over it.
+     */
+    private static String snapshotSinkType(String snapshotJson) {
+        try {
+            DataTaskDefEntity snapshot = JsonUtils.toBeanObject(snapshotJson, DataTaskDefEntity.class);
+            return null == snapshot ? "" : StringUtils.defaultString(snapshot.getSinkType());
+        } catch (Exception e) {
+            log.warn("Sink type of a data task job could not be read from its snapshot: {}", e.getMessage());
+            return "";
         }
     }
 

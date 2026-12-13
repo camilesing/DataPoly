@@ -220,6 +220,31 @@ public class DataTaskJobDaoTest {
         assertFalse(dao.hasActiveByDef(2L));
     }
 
+    /**
+     * The reaper has to know WHICH jobs it reaped to announce them: only the jobs whose guarded flip
+     * succeeded come back, each as the row the event is built from. A job whose lease was renewed between
+     * the scan and the flip answers 0 and is neither read back nor announced.
+     */
+    @Test
+    public void testReapExpiredReturningKeepsOnlyTheJobsItFlipped() {
+        recorder.stub("selectExpiredLeaseIds", Arrays.asList(1L, 2L, 3L));
+        recorder.stub("failExpiredLease", 1, 0, 1);
+        recorder.stub("selectById",
+                DataTaskJobEntity.builder().id(1L).build(),
+                DataTaskJobEntity.builder().id(3L).build());
+
+        List<DataTaskJobEntity> reaped = dao.reapExpiredReturning("lease lost");
+
+        assertEquals(2, reaped.size());
+        assertEquals(Long.valueOf(1L), reaped.get(0).getId());
+        assertEquals(Long.valueOf(3L), reaped.get(1).getId());
+        assertEquals(3, recorder.count("failExpiredLease"));
+        Object[] firstFlip = recorder.argsOf("failExpiredLease");
+        assertEquals(Long.valueOf(1L), firstFlip[0]);
+        assertEquals("lease lost", firstFlip[1]);
+        assertEquals("the job that slipped away is not read back", 2, recorder.count("selectById"));
+    }
+
     @Test
     public void testSearchPushesThePageWindowDownAndReadsOnlyViewColumns() {
         DataTaskJobEntity entity = DataTaskJobEntity.builder().id(1L).build();

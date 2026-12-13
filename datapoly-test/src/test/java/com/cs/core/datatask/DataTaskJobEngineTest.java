@@ -194,6 +194,8 @@ public class DataTaskJobEngineTest {
         List<Long> claimPendingResult = Collections.emptyList();
         int reapExpiredResult;
         String reapedMessage;
+        /** what {@link #reapExpiredReturning} answers: the jobs the reaper really flipped */
+        List<DataTaskJobEntity> reapedRows = Collections.emptyList();
         /** Simulates the row vanishing between the pickup read and the RUNNING check. */
         boolean getByIdVanishesAfterFirst;
         private int getByIdCalls;
@@ -252,6 +254,12 @@ public class DataTaskJobEngineTest {
         public int reapExpired(String message) {
             reapedMessage = message;
             return reapExpiredResult;
+        }
+
+        @Override
+        public List<DataTaskJobEntity> reapExpiredReturning(String message) {
+            reapedMessage = message;
+            return reapedRows;
         }
 
         @Override
@@ -1084,18 +1092,36 @@ public class DataTaskJobEngineTest {
         Assert.assertEquals(Long.valueOf(5L), localEngine.claimNext("worker-1"));
     }
 
+    /**
+     * A reaped job must reach listeners like any other terminal state: the reaper announces one FAILED
+     * event per job it really flipped, carrying the reap reason, and nothing when there was nothing to
+     * reap — a listener that only reconciles events would otherwise never learn that the job is over.
+     */
     @Test
-    public void reapLostDelegatesToTheDao() {
+    public void reapLostAnnouncesEveryJobItReaped() {
         RecordingJobDao jobDao = new RecordingJobDao();
         DataTaskJobEngine localEngine = engine(jobDao, new StubSink(), mustNotStream());
 
-        jobDao.reapExpiredResult = 0;
+        jobDao.reapedRows = Collections.emptyList();
         localEngine.reapLost("worker died");
         Assert.assertEquals("worker died", jobDao.reapedMessage);
+        Assert.assertEquals("nothing reaped, nothing announced", 0, events.size());
 
-        jobDao.reapExpiredResult = 3;
+        DataTaskJobEntity lost = DataTaskJobEntity.builder().id(11L).defId(4L).defName("nightly")
+                .totalRows(900L).errorMessage("worker died").build();
+        DataTaskJobEntity lostToo = DataTaskJobEntity.builder().id(12L).defId(4L).defName("nightly")
+                .totalRows(0L).errorMessage("worker died").build();
+        jobDao.reapedRows = Arrays.asList(lost, lostToo);
+
         localEngine.reapLost("worker died");
-        Assert.assertEquals("worker died", jobDao.reapedMessage);
+
+        Assert.assertEquals(2, events.size());
+        Assert.assertEquals(11L, events.get(0).getJobId().longValue());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(0).getStatus());
+        Assert.assertEquals("worker died", events.get(0).getErrorMessage());
+        Assert.assertEquals(900L, events.get(0).getTotalRows());
+        Assert.assertEquals(12L, events.get(1).getJobId().longValue());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(1).getStatus());
     }
 
     // ------------------------------------------------------------- run() early exits and failures
@@ -3236,6 +3262,49 @@ public class DataTaskJobEngineTest {
         // byte for byte what this path produced before the standard inliner existed
         Assert.assertEquals("SELECT raw_a, raw_b FROM demo WHERE name = 'O\\'Reilly' AND path = 'C:\\\\dir' AND x >= 10", sink.executed.get(0).getSql());
         Assert.assertEquals(DataTaskStatus.SUCCESS, events.get(0).getStatus());
+    }
+
+    // ------------------------------------------------ terminal states recorded outside run()
+
+    @Test
+    public void announcingATerminalStatePublishesWhatTheRowSays() {
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = engine(jobDao, new StubSink(), mustNotStream());
+        DataTaskJobEntity queued = jobFor(definition());
+        queued.setTotalRows(0L);
+
+        localEngine.announceTerminal(queued, DataTaskStatus.CANCELED);
+
+        Assert.assertEquals(1, events.size());
+        DataTaskEvent event = events.get(0);
+        Assert.assertEquals(Long.valueOf(77L), event.getJobId());
+        Assert.assertEquals(Long.valueOf(9L), event.getDefId());
+        Assert.assertEquals("demo-task", event.getDefName());
+        Assert.assertEquals(DataTaskStatus.CANCELED, event.getStatus());
+        Assert.assertEquals(0L, event.getTotalRows());
+        Assert.assertNull("nothing was delivered by a job that never ran", event.getArtifactUri());
+        Assert.assertNull("a queued cancel records no error, and the event says the same", event.getErrorMessage());
+        Assert.assertEquals("the sink type comes from the snapshot, as it does for a run", "stub", event.getSinkType());
+    }
+
+    @Test
+    public void announcingSurvivesARowWithoutAReadableSnapshot() {
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = engine(jobDao, new StubSink(), mustNotStream());
+
+        DataTaskJobEntity noSnapshot = jobFor(definition());
+        noSnapshot.setSnapshot(null);
+        DataTaskJobEntity badSnapshot = jobFor(definition());
+        badSnapshot.setSnapshot("{not json");
+
+        localEngine.announceTerminal(noSnapshot, DataTaskStatus.CANCELED);
+        localEngine.announceTerminal(badSnapshot, DataTaskStatus.FAILED);
+
+        // the announcement is a courtesy that must never fail over a field it cannot read
+        Assert.assertEquals(2, events.size());
+        Assert.assertEquals("", events.get(0).getSinkType());
+        Assert.assertEquals("", events.get(1).getSinkType());
+        Assert.assertEquals(DataTaskStatus.FAILED, events.get(1).getStatus());
     }
 
     // ------------------------------------------------ the preview gate at the engine's entry
