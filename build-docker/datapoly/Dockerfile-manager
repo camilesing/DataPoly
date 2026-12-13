@@ -20,8 +20,11 @@ RUN mkdir -p run && chmod u+x bin/datapolyctl.sh
 
 EXPOSE      8090
 
-# 容器内自检（manager 的 /actuator/health 已收窄为 health,info）
+# 容器内自检打 actuator 管理端口：/actuator/** 已整体迁到该端口（manager 缺省 18090，见 conf/manager/application.yaml
+# 的 management.server.port），服务端口 8090 上不再有 /actuator。管理端口无鉴权、只在内网探活，故不加进 EXPOSE
+# （docker run -P 会把 EXPOSE 的端口全部发布到宿主）。shell 形式 CMD 由容器内 /bin/sh 在运行期展开：
+# DATAPOLY_HEALTH_PORT > DATAPOLY_MANAGEMENT_PORT（JVM 的管理端口，改了它探活自动跟随）> 18090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=10 \
-  CMD curl -fsS http://localhost:8090/actuator/health || exit 1
+  CMD curl -fsS http://localhost:${DATAPOLY_HEALTH_PORT:-${DATAPOLY_MANAGEMENT_PORT:-18090}}/actuator/health || exit 1
 
 CMD  ["/datapoly-release/bin/datapolyctl.sh","manager"]

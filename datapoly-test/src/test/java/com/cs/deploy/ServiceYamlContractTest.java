@@ -79,6 +79,103 @@ public class ServiceYamlContractTest {
     }
 
     // ------------------------------------------------------------------
+    // management port
+    // ------------------------------------------------------------------
+
+    @Test
+    public void eachServiceOwnsADistinctManagementPortAndPublishesItWithItsEurekaInstance() throws IOException {
+        Map<String, String> defaults = new LinkedHashMap<>();
+        defaults.put("datapoly-manager", "18090");
+        defaults.put("datapoly-gateway", "18091");
+        defaults.put("datapoly-executor", "18092");
+
+        for (String service : SERVICES) {
+            String file = ConfigFiles.applicationYaml(service);
+            String expected = defaults.get(service);
+            Map<String, Object> yaml = ConfigFiles.yaml(file);
+
+            assertEquals(service + " management.server.port", "${DATAPOLY_MANAGEMENT_PORT:" + expected + "}",
+                    String.valueOf(yaml.get("management.server.port")));
+            // the topology page reads the metrics; nothing beyond health and info is exposed
+            assertEquals(service + " exposure", "health,info,metrics",
+                    yaml.get("management.endpoints.web.exposure.include"));
+            // the published port references the setting itself: an override moves both together
+            assertEquals(service + " published management port", "${management.server.port}",
+                    String.valueOf(yaml.get("eureka.instance.metadata-map.management.port")));
+
+            Map<String, Object> byDefault = ConfigFiles.resolvedYaml(file, ConfigFiles.noEnv());
+            assertEquals(service + " default port", expected,
+                    String.valueOf(byDefault.get("eureka.instance.metadata-map.management.port")));
+
+            Map<String, Object> overridden = ConfigFiles.resolvedYaml(file, ConfigFiles.env("DATAPOLY_MANAGEMENT_PORT", "19099"));
+            assertEquals(service + " overridden port", "19099", String.valueOf(overridden.get("management.server.port")));
+            assertEquals(service + " overridden published port", "19099",
+                    String.valueOf(overridden.get("eureka.instance.metadata-map.management.port")));
+        }
+        // the three JVMs of a single-host or devcontainer deployment must not clash
+        assertEquals(3, new HashSet<>(defaults.values()).size());
+    }
+
+    // ------------------------------------------------------------------
+    // probes and network exposure
+    // ------------------------------------------------------------------
+
+    @Test
+    public void composeProbesTheManagementPortAndNeverPublishesIt() throws IOException {
+        Map<?, ?> services = map(yamlMap(COMPOSE).get("services"));
+
+        String[][] expectations = {{"manager", "18090"}, {"executor", "18092"}, {"gateway", "18091"}};
+        for (String[] expectation : expectations) {
+            String command = list(map(map(services.get(expectation[0])).get("healthcheck")).get("test")).toString();
+            assertTrue(expectation[0] + " healthcheck: " + command,
+                    command.contains("http://localhost:" + expectation[1] + "/actuator/health"));
+            assertFalse(expectation[0] + " still probes its service port: " + command,
+                    SERVICE_PORT_PROBE.matcher(command).find());
+            // the management context has no source filter: the gateway token header is not needed
+            assertFalse(expectation[0] + " healthcheck still sends the gateway token: " + command,
+                    command.contains("X-DATAPOLY-Gateway-Token"));
+        }
+
+        // only the gateway publishes a port, and it is 8091 — never a management port
+        for (Map.Entry<?, ?> entry : services.entrySet()) {
+            Object ports = map(entry.getValue()).get("ports");
+            if ("gateway".equals(entry.getKey())) {
+                assertEquals(Arrays.asList("8091:8091"), ports);
+            } else {
+                assertNull(entry.getKey() + " must not publish ports: " + ports, ports);
+            }
+            if (ports != null) {
+                for (Object mapping : list(ports)) {
+                    assertFalse("management port published: " + mapping, String.valueOf(mapping).contains("1809"));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void imageHealthchecksTargetTheManagementPortAndItIsNotExposed() throws IOException {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("build-docker/datapoly/Dockerfile-manager", "18090");
+        expected.put("build-docker/datapoly/Dockerfile-gateway", "18091");
+        expected.put("build-docker/datapoly/Dockerfile-executor", "18092");
+        expected.put("Dockerfile", "18090");
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            String dockerfile = ConfigFiles.read(entry.getKey());
+            assertTrue(entry.getKey(), dockerfile.contains("/actuator/health"));
+            // follows DATAPOLY_MANAGEMENT_PORT, falling back to the default of that service
+            assertTrue(entry.getKey(), dockerfile.contains("DATAPOLY_MANAGEMENT_PORT:-" + entry.getValue() + "}"));
+            assertFalse(entry.getKey() + " still probes a service port",
+                    SERVICE_PORT_PROBE.matcher(dockerfile).find());
+            for (String line : dockerfile.split("\n")) {
+                if (line.startsWith("EXPOSE")) {
+                    // docker run -P publishes every EXPOSEd port to the host
+                    assertFalse(entry.getKey() + " exposes the management port: " + line, line.contains("1809"));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 

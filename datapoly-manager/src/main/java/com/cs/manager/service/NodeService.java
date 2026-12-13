@@ -1,4 +1,3 @@
-// Copyright tang.  All rights reserved.
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.service;
 
@@ -16,12 +15,22 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
 
 import jakarta.annotation.Resource;
-import java.lang.management.*;
 import java.util.*;
 
+/**
+ * Cluster topology: every Eureka instance of the deployment with the node metrics its actuator
+ * publishes (memory / CPU / disk usage and the health status).
+ */
 @Slf4j
 @Service
 public class NodeService {
+
+    /**
+     * Eureka metadata key under which each service publishes its actuator management port
+     * ({@code eureka.instance.metadata-map.management.port} in the services' application.yaml).
+     * Package-private so the tests bind the instances they register to the very same key.
+     */
+     static final String MANAGEMENT_PORT_METADATA_KEY = "management.port";
 
     private static final RestTemplate restTemplate = new RestTemplate(new AlarmHttpRequestFactory());
 
@@ -69,13 +78,37 @@ public class NodeService {
      * Fetch node metrics.
      */
     private NodeMetrics fetchNodeMetrics(ServiceInstance instance) {
-        String baseUrl = String.format("http://%s:%d", instance.getHost(), instance.getPort());
-        try {
-            return fetchMetricsFromActuator(baseUrl);
-        } catch (Exception e) {
-            log.warn("Failed to fetch metrics from actuator for {}: {}", baseUrl, e.getMessage());
-            return fetchLocalMetrics();
+        // Every probe in fetchMetricsFromActuator catches its own failure (health → warning, each
+        // metric → 0), so an unreachable or misbehaving node cannot throw out of here
+        String baseUrl = String.format("http://%s:%d", instance.getHost(), managementPort(instance));
+        return fetchMetricsFromActuator(baseUrl);
+    }
+
+    /**
+     * Port the actuator of the instance listens on. The actuator lives on a dedicated management
+     * port ({@code management.server.port}), not on the service port any more, and every instance
+     * publishes that port in its Eureka metadata. An instance without a usable entry — a node still
+     * on the previous version, where the actuator answered on the service port — is probed on its
+     * service port, which is exactly what used to happen, so a mixed-version cluster keeps working.
+     */
+    static int managementPort(ServiceInstance instance) {
+        Map<String, String> metadata = instance.getMetadata();
+        if (metadata != null) {
+            String published = metadata.get(MANAGEMENT_PORT_METADATA_KEY);
+            if (published != null) {
+                try {
+                    int port = Integer.parseInt(published.trim());
+                    if (port > 0 && port <= 65535) {
+                        return port;
+                    }
+                } catch (NumberFormatException e) {
+                    // not a port number: fall through to the service port
+                }
+                log.debug("Ignoring {}={} of instance {}, not a usable port", MANAGEMENT_PORT_METADATA_KEY,
+                        published, instance.getInstanceId());
+            }
         }
+        return instance.getPort();
     }
 
     /**
@@ -217,39 +250,6 @@ public class NodeService {
             log.debug("Failed to fetch metric {}: {}", metricName, e.getMessage());
         }
         return null;
-    }
-
-    /**
-     * Fetch local (this JVM) metrics as a fallback.
-     */
-    private NodeMetrics fetchLocalMetrics() {
-        Runtime runtime = Runtime.getRuntime();
-        long totalMemory = runtime.totalMemory();
-        long freeMemory = runtime.freeMemory();
-        long usedMemory = totalMemory - freeMemory;
-        long maxMemory = runtime.maxMemory();
-
-        int memoryUsage = maxMemory > 0 ? (int) ((usedMemory * 100) / maxMemory) : 0;
-
-        OperatingSystemMXBean osBean = ManagementFactory.getOperatingSystemMXBean();
-        int cpuUsage = 0;
-        if (osBean instanceof com.sun.management.OperatingSystemMXBean) {
-            cpuUsage = (int) (((com.sun.management.OperatingSystemMXBean) osBean).getSystemCpuLoad() * 100);
-        }
-
-        java.io.File file = new java.io.File(".");
-        long totalSpace = file.getTotalSpace();
-        long freeSpace = file.getFreeSpace();
-        int diskUsage = totalSpace > 0 ? (int) (((totalSpace - freeSpace) * 100) / totalSpace) : 0;
-
-        NodeStatusEnum status = (memoryUsage > 90 || cpuUsage > 90) ? NodeStatusEnum.warning : NodeStatusEnum.normal;
-
-        return NodeMetrics.builder()
-                .memory(memoryUsage)
-                .cpu(cpuUsage)
-                .disk(diskUsage)
-                .status(status)
-                .build();
     }
 
     /**

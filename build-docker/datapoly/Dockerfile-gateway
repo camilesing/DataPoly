@@ -20,8 +20,11 @@ RUN mkdir -p run && chmod u+x bin/datapolyctl.sh
 
 EXPOSE      8091
 
-# 容器内自检（gateway 为 webflux actuator，无自定义鉴权拦截）
+# 容器内自检打 actuator 管理端口：/actuator/** 已整体迁到该端口（gateway 缺省 18091，见 conf/gateway/application.yaml
+# 的 management.server.port），服务端口 8091 上不再有 /actuator，也不经过 ClientAddressFilter 等全局过滤器。
+# 管理端口无鉴权、只在内网探活，故不加进 EXPOSE（docker run -P 会把 EXPOSE 的端口全部发布到宿主）。
+# shell 形式 CMD 由容器内 /bin/sh 在运行期展开：DATAPOLY_HEALTH_PORT > DATAPOLY_MANAGEMENT_PORT > 18091
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=10 \
-  CMD curl -fsS http://localhost:8091/actuator/health || exit 1
+  CMD curl -fsS http://localhost:${DATAPOLY_HEALTH_PORT:-${DATAPOLY_MANAGEMENT_PORT:-18091}}/actuator/health || exit 1
 
 CMD  ["/datapoly-release/bin/datapolyctl.sh","gateway"]

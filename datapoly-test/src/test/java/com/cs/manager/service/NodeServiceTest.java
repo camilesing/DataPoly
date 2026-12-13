@@ -3,6 +3,7 @@ package com.cs.manager.service;
 
 import com.cs.common.enums.NodeStatusEnum;
 import com.cs.core.dto.TopologyNodeResponse;
+import com.cs.deploy.ConfigFiles;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -19,20 +20,29 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
 /**
  * Cluster topology assembly for {@link NodeService}. The actuator metrics are
- * served by a local {@link HttpServer} so the parsing and fallback branches of
+ * served by local {@link HttpServer}s so the parsing and fallback branches of
  * the HTTP probes are exercised for real; the discovery client and the url
  * resolver are stubs.
+ *
+ * <p>The actuator lives on a dedicated management port and each instance
+ * publishes that port in its Eureka metadata. Two servers model the two ports of
+ * a node: the requests must go to the published management port, and to the
+ * service port only when an instance publishes nothing usable.
  */
 public class NodeServiceTest {
 
     private StubDiscoveryClient discoveryClient;
-    private HttpServer actuator;
-    private String mode = "up";
+    private HttpServer servicePort;
+    private HttpServer managementPort;
+    private final AtomicInteger serviceHits = new AtomicInteger();
+    private final AtomicInteger managementHits = new AtomicInteger();
+    private volatile String mode = "up";
     private NodeService service;
 
     @Before
@@ -42,15 +52,28 @@ public class NodeServiceTest {
         inject("discoveryClient", discoveryClient);
         inject("serviceUrlResolver", new FixedGatewayResolver());
 
-        actuator = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        actuator.createContext("/", new ActuatorHandler());
-        actuator.start();
+        // both servers answer actuator requests: which one is probed is the point under test
+        servicePort = start(serviceHits);
+        managementPort = start(managementHits);
+    }
+
+    private HttpServer start(AtomicInteger hits) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            hits.incrementAndGet();
+            new ActuatorHandler().handle(exchange);
+        });
+        server.start();
+        return server;
     }
 
     @After
     public void tearDown() {
-        if (actuator != null) {
-            actuator.stop(0);
+        if (servicePort != null) {
+            servicePort.stop(0);
+        }
+        if (managementPort != null) {
+            managementPort.stop(0);
         }
     }
 
@@ -134,6 +157,50 @@ public class NodeServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // management port resolution
+    // ------------------------------------------------------------------
+
+    @Test
+    public void managementPortIsReadFromTheEurekaMetadata() {
+        assertEquals(18092, NodeService.managementPort(instance("datapoly-executor", "exec-1", "10.0.0.3", 8092,
+                Collections.singletonMap(NodeService.MANAGEMENT_PORT_METADATA_KEY, "18092"))));
+        // surrounding whitespace is tolerated
+        assertEquals(18091, NodeService.managementPort(instance("datapoly-gateway", "gw-1", "10.0.0.4", 8091,
+                Collections.singletonMap(NodeService.MANAGEMENT_PORT_METADATA_KEY, " 18091 "))));
+    }
+
+    @Test
+    public void unusableMetadataFallsBackToTheServicePort() {
+        // a node on the previous version publishes nothing: its actuator still answers on the service port
+        assertEquals(8092, NodeService.managementPort(instance("datapoly-executor", "exec-1", "10.0.0.3", 8092,
+                Collections.emptyMap())));
+        for (String unusable : Arrays.asList("", "   ", "abc", "0", "-1", "70000", "8092x")) {
+            assertEquals("metadata value [" + unusable + "]", 8092,
+                    NodeService.managementPort(instance("datapoly-executor", "exec-1", "10.0.0.3", 8092,
+                            Collections.singletonMap(NodeService.MANAGEMENT_PORT_METADATA_KEY, unusable))));
+        }
+    }
+
+    @Test
+    public void everyServicePublishesTheManagementPortUnderTheKeyThisServiceReads() throws Exception {
+        // the key read above and the YAML of the three services are one contract
+        Map<String, String> defaults = new HashMap<>();
+        defaults.put("datapoly-manager", "18090");
+        defaults.put("datapoly-gateway", "18091");
+        defaults.put("datapoly-executor", "18092");
+        for (Map.Entry<String, String> service : defaults.entrySet()) {
+            String file = service.getKey() + "/src/main/resources/application.yaml";
+            assertEquals(service.getKey() + " management.server.port",
+                    "${DATAPOLY_MANAGEMENT_PORT:" + service.getValue() + "}",
+                    String.valueOf(ConfigFiles.yaml(file).get("management.server.port")));
+            assertEquals(service.getKey() + " published " + NodeService.MANAGEMENT_PORT_METADATA_KEY,
+                    service.getValue(),
+                    String.valueOf(ConfigFiles.resolvedYaml(file, ConfigFiles.noEnv())
+                            .get("eureka.instance.metadata-map." + NodeService.MANAGEMENT_PORT_METADATA_KEY)));
+        }
+    }
+
+    // ------------------------------------------------------------------
     // resolver delegation
     // ------------------------------------------------------------------
 
@@ -163,8 +230,8 @@ public class NodeServiceTest {
     }
 
     @Test
-    public void healthyActuatorMetricsAreMappedOntoTheNode() {
-        registerLocalInstance("datapoly-executor", "exec-1");
+    public void publishedManagementPortIsProbedAndTheServicePortIsLeftAlone() {
+        registerInstance("datapoly-executor", "exec-1");
 
         List<TopologyNodeResponse> nodes = service.getNodesTopology();
 
@@ -173,18 +240,53 @@ public class NodeServiceTest {
         assertEquals("datapoly-executor", node.getServiceId());
         assertEquals("exec-1", node.getInstanceId());
         assertEquals("127.0.0.1", node.getHost());
-        assertEquals(Integer.valueOf(actuator.getAddress().getPort()), node.getPort());
+        // the topology still reports the service port; only the probe target moved
+        assertEquals(Integer.valueOf(servicePortPort()), node.getPort());
         // used 25 / max 100, cpu 0.5, (total 100 - free 25) / total 100
         assertEquals(Integer.valueOf(25), node.getMemory());
         assertEquals(Integer.valueOf(50), node.getCpu());
         assertEquals(Integer.valueOf(75), node.getDisk());
         assertEquals(NodeStatusEnum.normal, node.getStatus());
+        // one health probe + five metric probes, all against the management port
+        assertTrue("management port probes: " + managementHits.get(), managementHits.get() >= 6);
+        assertEquals("the service port must not be probed once the management port is published", 0, serviceHits.get());
+    }
+
+    @Test
+    public void instanceWithoutPublishedPortIsProbedOnItsServicePort() {
+        // previous-version node: no metadata at all, actuator on the service port
+        registerLegacyInstance("datapoly-manager", "mgr-1");
+
+        TopologyNodeResponse node = service.getNodesTopology().get(0);
+
+        assertEquals(NodeStatusEnum.normal, node.getStatus());
+        assertEquals(Integer.valueOf(25), node.getMemory());
+        assertEquals(Integer.valueOf(50), node.getCpu());
+        assertEquals(Integer.valueOf(75), node.getDisk());
+        assertTrue(serviceHits.get() >= 6);
+        assertEquals(0, managementHits.get());
+    }
+
+    @Test
+    public void unusablePublishedPortFallsBackToTheServicePort() {
+        Map<String, String> metadata = new HashMap<>();
+        metadata.put(NodeService.MANAGEMENT_PORT_METADATA_KEY, "not-a-port");
+        discoveryClient.services.add("datapoly-manager");
+        discoveryClient.instancesByService.put("datapoly-manager", Collections.singletonList(
+                instance("datapoly-manager", "mgr-1", "127.0.0.1", servicePortPort(), metadata)));
+
+        TopologyNodeResponse node = service.getNodesTopology().get(0);
+
+        assertEquals(NodeStatusEnum.normal, node.getStatus());
+        assertEquals(Integer.valueOf(25), node.getMemory());
+        assertTrue(serviceHits.get() >= 6);
+        assertEquals(0, managementHits.get());
     }
 
     @Test
     public void downHealthMarksTheNodeWarningButKeepsMetrics() {
         mode = "down";
-        registerLocalInstance("datapoly-gateway", "gw-1");
+        registerInstance("datapoly-gateway", "gw-1");
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -197,7 +299,7 @@ public class NodeServiceTest {
     @Test
     public void nonNumericMeasurementValuesFallBackToZero() {
         mode = "garbage";
-        registerLocalInstance("datapoly-executor", "exec-1");
+        registerInstance("datapoly-executor", "exec-1");
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -210,7 +312,7 @@ public class NodeServiceTest {
     @Test
     public void emptyMeasurementListYieldsNullMetricAndZeroUsage() {
         mode = "empty";
-        registerLocalInstance("datapoly-executor", "exec-1");
+        registerInstance("datapoly-executor", "exec-1");
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -223,7 +325,7 @@ public class NodeServiceTest {
     @Test
     public void missingBodiesKeepTheNodeUsableWithZeros() {
         mode = "nocontent";
-        registerLocalInstance("datapoly-executor", "exec-1");
+        registerInstance("datapoly-executor", "exec-1");
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -237,7 +339,7 @@ public class NodeServiceTest {
     @Test
     public void zeroDenominatorIsReportedAsZeroUsage() {
         mode = "zeromax";
-        registerLocalInstance("datapoly-executor", "exec-1");
+        registerInstance("datapoly-executor", "exec-1");
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -249,14 +351,18 @@ public class NodeServiceTest {
     }
 
     @Test
-    public void unreachableInstanceIsReportedAsWarningWithZeroMetrics() throws Exception {
+    public void unreachableManagementPortIsReportedAsWarningWithZeroMetrics() throws Exception {
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
             closedPort = socket.getLocalPort();
         }
+        // the service port itself answers fine: the node is still flagged, because the published
+        // (dead) management port is the one probed — the service port is not a second attempt
         discoveryClient.services.add("datapoly-manager");
+        Map<String, String> metadata = new HashMap<>();
+        metadata.put(NodeService.MANAGEMENT_PORT_METADATA_KEY, String.valueOf(closedPort));
         discoveryClient.instancesByService.put("datapoly-manager",
-                Collections.singletonList(instance("datapoly-manager", "mgr-1", "127.0.0.1", closedPort)));
+                Collections.singletonList(instance("datapoly-manager", "mgr-1", "127.0.0.1", servicePortPort(), metadata)));
 
         TopologyNodeResponse node = service.getNodesTopology().get(0);
 
@@ -265,14 +371,15 @@ public class NodeServiceTest {
         assertEquals(Integer.valueOf(0), node.getCpu());
         assertEquals(Integer.valueOf(0), node.getDisk());
         assertEquals("mgr-1", node.getInstanceId());
+        assertEquals(0, serviceHits.get());
     }
 
     @Test
     public void everyDiscoveredInstanceBecomesANode() {
         discoveryClient.services.addAll(Arrays.asList("datapoly-gateway", "datapoly-manager"));
-        registerLocalInstance("datapoly-gateway", "gw-1");
-        registerLocalInstance("datapoly-gateway", "gw-2");
-        registerLocalInstance("datapoly-manager", "mgr-1");
+        registerInstance("datapoly-gateway", "gw-1");
+        registerInstance("datapoly-gateway", "gw-2");
+        registerInstance("datapoly-manager", "mgr-1");
 
         List<TopologyNodeResponse> nodes = service.getNodesTopology();
 
@@ -286,17 +393,57 @@ public class NodeServiceTest {
                 "datapoly-gateway/gw-1", "datapoly-gateway/gw-2", "datapoly-manager/mgr-1")), instanceIds);
     }
 
+    @Test
+    public void mixedVersionClusterIsProbedOnTheRightPortPerInstance() {
+        registerInstance("datapoly-executor", "exec-new");
+        registerLegacyInstance("datapoly-executor", "exec-old");
+
+        List<TopologyNodeResponse> nodes = service.getNodesTopology();
+
+        assertEquals(2, nodes.size());
+        for (TopologyNodeResponse node : nodes) {
+            assertEquals(NodeStatusEnum.normal, node.getStatus());
+            assertEquals(Integer.valueOf(25), node.getMemory());
+        }
+        // each instance was probed on exactly one port, its own
+        assertTrue(managementHits.get() >= 6);
+        assertTrue(serviceHits.get() >= 6);
+    }
+
     // ------------------------------------------------------------------
     // fakes & helpers
     // ------------------------------------------------------------------
 
-    private void registerLocalInstance(String serviceId, String instanceId) {
+    private void addService(String serviceId) {
         if (!discoveryClient.services.contains(serviceId)) {
             discoveryClient.services.add(serviceId);
         }
+    }
+
+    private int servicePortPort() {
+        return servicePort.getAddress().getPort();
+    }
+
+    private int managementPortPort() {
+        return managementPort.getAddress().getPort();
+    }
+
+    /** A current-version instance: service port = the "service" server, management port published. */
+    private void registerInstance(String serviceId, String instanceId) {
+        Map<String, String> metadata = new HashMap<>();
+        metadata.put(NodeService.MANAGEMENT_PORT_METADATA_KEY, String.valueOf(managementPortPort()));
+        addService(serviceId);
         discoveryClient.instancesByService
                 .computeIfAbsent(serviceId, key -> new ArrayList<>())
-                .add(instance(serviceId, instanceId, "127.0.0.1", actuator.getAddress().getPort()));
+                .add(instance(serviceId, instanceId, "127.0.0.1", servicePortPort(), metadata));
+    }
+
+    /** A previous-version instance: no metadata, its actuator still lives on the service port. */
+    private void registerLegacyInstance(String serviceId, String instanceId) {
+        addService(serviceId);
+        discoveryClient.instancesByService
+                .computeIfAbsent(serviceId, key -> new ArrayList<>())
+                .add(instance(serviceId, instanceId, "127.0.0.1", servicePortPort(), Collections.emptyMap()));
     }
 
     private void inject(String name, Object value) throws Exception {
@@ -305,7 +452,9 @@ public class NodeServiceTest {
         field.set(service, value);
     }
 
-    private static ServiceInstance instance(String serviceId, String instanceId, String host, int port) {
+    private static ServiceInstance instance(String serviceId, String instanceId, String host, int port,
+                                            Map<String, String> metadata) {
+        Map<String, String> publishedMetadata = new HashMap<>(metadata);
         return new ServiceInstance() {
             @Override
             public String getServiceId() {
@@ -339,7 +488,7 @@ public class NodeServiceTest {
 
             @Override
             public Map<String, String> getMetadata() {
-                return Collections.emptyMap();
+                return publishedMetadata;
             }
         };
     }

@@ -117,6 +117,23 @@ to build the images yourself). See: [build-docker/install/README.md](../../build
 > MyBatis both send them one by one), so the upgrade is not affected. compose does not forward these two variables by
 > default; add them to the services' `environment` in an override file when they really need to change.
 
+> **Management port (actuator, upgrade note)**: each service has a dedicated actuator management port — manager `18090`,
+> gateway `18091`, executor `18092` (`management.server.port` in each service's `application.yaml`; the environment variable
+> `DATAPOLY_MANAGEMENT_PORT` overrides it per service — on one host the values must differ per service).
+>
+> - It serves `health` / `info` / `metrics` **without authentication**, for exactly two purposes: the manager topology page
+>   reads each node's CPU/memory/disk metrics through it (every service publishes its management port with its Eureka
+>   registration), and container / K8s liveness and readiness probes.
+> - **It must stay internal**: never publish it through a load balancer, ingress or gateway route. compose publishes only
+>   gateway port 8091, and the image's `EXPOSE` does not include the management port.
+> - **Upgrade note**: `/actuator/**` moved to the management port as a whole and no longer exists on the service ports
+>   (8090/8091/8092). Container / K8s probes and metrics scrapers that used
+>   `http://<host>:<service-port>/actuator/health` must target `http://<host>:<management-port>/actuator/health`
+>   instead (executor: `18092`).
+> - The executor probe no longer needs the `X-DATAPOLY-Gateway-Token` header: the management port is a separate child
+>   context that does not pass through `GatewaySourceFilter`, and the probing source need not be in
+>   `DATAPOLY_EXECUTOR_GATEWAY_TRUSTED_CIDRS` either.
+
 
 (3) Bare-metal deployment:
 

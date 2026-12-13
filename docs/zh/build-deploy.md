@@ -106,6 +106,20 @@ sh build-docker/build_and_push_image.sh
 > JDBC URL 不再带 `allowMultiQueries`：元库上只执行单条语句（Liquibase 与 MyBatis 都逐条下发），升级不受影响。
 > compose 默认不透传这两个变量，确需修改时在覆盖文件里给服务的 `environment` 加上。
 
+> **管理端口（actuator，升级注意）**：三个服务各有一个独立的 actuator 管理端口——manager `18090`、gateway `18091`、
+> executor `18092`（各服务 `application.yaml` 的 `management.server.port`；环境变量 `DATAPOLY_MANAGEMENT_PORT` 可按服务
+> 覆盖，同一台机器跑多个服务时各服务的取值必须不同）。
+>
+> - 它提供 `health` / `info` / `metrics` 且**无鉴权**，用途只有两个：manager 拓扑页经它探测各节点的 CPU/内存/磁盘
+>   指标（每个服务把自己的管理端口随 Eureka 实例注册），以及容器 / K8s 的存活与就绪探针。
+> - **只应在内网可达**：不要经负载均衡、ingress 或网关路由把它发布出去。compose 只发布 gateway 的 8091，镜像的
+>   `EXPOSE` 也不含管理端口。
+> - **升级注意**：`/actuator/**` 已整体迁到管理端口，服务端口（8090/8091/8092）上不再存在。原来探测
+>   `http://<主机>:<服务端口>/actuator/health` 的容器 / K8s 探针与监控抓取，必须改成
+>   `http://<主机>:<管理端口>/actuator/health`（例：executor 为 `18092`）。
+> - executor 的探活不再需要 `X-DATAPOLY-Gateway-Token` 请求头：管理端口是独立的子上下文，不经过
+>   `GatewaySourceFilter`，探测来源也不必加进 `DATAPOLY_EXECUTOR_GATEWAY_TRUSTED_CIDRS`。
+
 
 (3) 物理机方式部署
 

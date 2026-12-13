@@ -93,6 +93,10 @@ eureka:
     non-secure-port-enabled: true
     lease-renewal-interval-in-seconds: 5
     lease-expiration-duration-in-seconds: 10
+    # 随实例注册 actuator 管理端口（引用 management.server.port，覆盖后两者不会漂移）：拓扑页的 NodeService
+    # 读这个键去各节点取指标；实例未带该键（旧版本节点）才回退探测服务端口
+    metadata-map:
+      management.port: ${management.server.port}
   client:
     registry-fetch-interval-seconds: 5
     register-with-eureka: true
@@ -101,10 +105,17 @@ eureka:
       defaultZone: http://${MANAGER_HOST}:${MANAGER_PORT}/eureka/
 
 management:
+  server:
+    # actuator 独立管理端口（仅内网）：设置后 /actuator/** 整体迁到该端口，服务端口上不再存在；
+    # manager 18090 / gateway 18091 / executor 18092，同机多进程缺省互不冲突，经 DATAPOLY_MANAGEMENT_PORT
+    # 按服务覆盖（同机各服务取值须不同）。该端口无鉴权，只供 manager 拓扑探测与基础设施探针，
+    # 不得经负载均衡/ingress/网关路由对外发布
+    port: ${DATAPOLY_MANAGEMENT_PORT:18090}
   endpoints:
     web:
       exposure:
-        include: health,info
+        # health,info 之外为拓扑页加开 metrics（CPU/内存/磁盘），其余端点不暴露
+        include: health,info,metrics
 
 datasource:
   driver:
