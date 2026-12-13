@@ -117,6 +117,65 @@ public class ServiceYamlContractTest {
     }
 
     // ------------------------------------------------------------------
+    // dead configuration removed
+    // ------------------------------------------------------------------
+
+    @Test
+    public void gatewayKeepsOnlyConfigurationItsContextReads() throws IOException {
+        Map<String, Object> yaml = ConfigFiles.yaml(GATEWAY);
+
+        // the Eureka dashboard is switched off on the manager: forwarding /dashboard/** is a permanent 404
+        List<String> ids = new ArrayList<>();
+        List<String> predicates = new ArrayList<>();
+        for (Object route : list(yaml, "spring.cloud.gateway.routes")) {
+            Map<?, ?> routeMap = (Map<?, ?>) route;
+            ids.add(String.valueOf(routeMap.get("id")));
+            predicates.add(String.valueOf(routeMap.get("predicates[0]")));
+        }
+        assertEquals("the live routes", Arrays.asList("api_executor_route", "api_token_executor_route",
+                "api_doc_executor_route", "user_manager_route", "manager_route", "manager_ui_route"), ids);
+        assertFalse(predicates.toString(), predicates.toString().contains("/dashboard/**"));
+
+        // datapoly.datasource.* and datapoly.cache.* have no reader in the gateway context
+        for (String key : yaml.keySet()) {
+            assertFalse("dead key is back: " + key,
+                    key.startsWith("datapoly.datasource.") || key.startsWith("datapoly.cache."));
+        }
+
+        // ... while everything that is read is still there
+        for (String key : Arrays.asList("mybatis.configuration.map-underscore-to-camel-case",
+                "datapoly.gateway.token-rate-limit-per-minute", "datapoly.gateway.firewall.retry-backoff-millis",
+                "eureka.client.service-url.defaultZone", "eureka.instance.metadata-map.management.port", "logging.config")) {
+            assertTrue("live key is gone: " + key, yaml.containsKey(key));
+        }
+        assertEquals(Arrays.asList("RemoveRequestHeader=X-DATAPOLY-Gateway-Token",
+                "AddRequestHeader=X-DATAPOLY-Gateway-Token, ${DATAPOLY_GATEWAY_TOKEN:UNSET}"),
+                list(yaml, "spring.cloud.gateway.default-filters"));
+        // CORS is off until origins are configured (GatewayCorsDefaultTest runs the requests)
+        Map<String, Object> resolved = ConfigFiles.resolvedYaml(GATEWAY, ConfigFiles.noEnv());
+        assertEquals("${DATAPOLY_CORS_ALLOWED_ORIGINS:}", ConfigFiles.yaml(GATEWAY)
+                .get("spring.cloud.gateway.globalcors.cors-configurations[/**].allowed-origins"));
+        assertEquals("no origin is allowed by default", "",
+                resolved.get("spring.cloud.gateway.globalcors.cors-configurations[/**].allowed-origins"));
+        assertEquals("*", resolved.get("spring.cloud.gateway.globalcors.cors-configurations[/**].allowed-methods"));
+    }
+
+    @Test
+    public void managerDropsTheNeverAppliedStaticPathPatternAndCarriesTheNewSecurityKeys() throws IOException {
+        Map<String, Object> yaml = ConfigFiles.yaml(MANAGER);
+
+        // @EnableWebMvc on McpServerConfiguration makes Boot's WebMvcAutoConfiguration back off: the key
+        // was never applied; the built-in UI is served by ManagerWebConfiguration
+        assertFalse("spring.mvc.* is dead in the manager", yaml.containsKey("spring.mvc.static-path-pattern"));
+
+        assertEquals("${DATAPOLY_TRUSTED_PROXY_CIDRS:}", String.valueOf(yaml.get("datapoly.security.trusted-proxy-cidrs")));
+        assertEquals("${DATAPOLY_SECURITY_LOGIN_TOKEN_TTL_SECONDS:604800}",
+                String.valueOf(yaml.get("datapoly.security.login-token-ttl-seconds")));
+        // CORS is off until origins are configured
+        assertEquals("${DATAPOLY_CORS_ALLOWED_ORIGINS:}", String.valueOf(yaml.get("datapoly.cors.allowed-origins")));
+    }
+
+    // ------------------------------------------------------------------
     // probes and network exposure
     // ------------------------------------------------------------------
 

@@ -208,8 +208,9 @@ DATAPOLY_DS_ENCRYPT=false
 # DATAPOLY_SECURITY_LOGIN_TOKEN_TTL_SECONDS=604800
 ```
 
-> datapoly的缓存支持使用分布式的hazelcast或者redis，在conf/{manager,gateway,executor}/目录下的application.yml配
-> 置文件中，可通过如下调整配置实用redis缓存，默认为使用hazelcast缓存(注意:manager/gateway/executor三者的缓存配置要一致)。
+> datapoly的缓存支持使用分布式的hazelcast或者redis，在conf/{manager,executor}/目录下的application.yml配
+> 置文件中，可通过如下调整配置实用redis缓存，默认为使用hazelcast缓存(注意:manager与executor两者的缓存配置要一致；
+> gateway的上下文不含缓存bean，conf/gateway/application.yaml没有这组配置)。
 
 ```
 datapoly:

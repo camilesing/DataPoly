@@ -229,8 +229,9 @@ DATAPOLY_DS_ENCRYPT=false
 ```
 
 > DataPoly's cache supports distributed Hazelcast or Redis. In the `application.yml` configuration file under
-`conf/{manager,gateway,executor}/`, you can configure Redis caching as follows. The default is Hazelcast (note: the
-> cache configuration must be consistent across manager, gateway, and executor).
+> `conf/{manager,executor}/`, you can configure Redis caching as follows. The default is Hazelcast (note: the cache
+> configuration must be consistent between manager and executor; the gateway context has no cache beans, so
+> `conf/gateway/application.yaml` carries no cache settings).
 
 ```
 datapoly:

@@ -194,7 +194,7 @@ manager 的会话拦截器（`datapoly-manager/src/main/java/com/cs/manager/conf
   不带令牌，会被第 1 步判成 401。宿主目前没有供扩展追加豁免路径的配置项或钩子，这几个端点如何不依赖会话，
   由提供方自行设计。
 - **网关只转发固定前缀**：对外只有 gateway（默认 `8091`），转给 manager 的前缀只有 `/user/**`、
-  `/datapoly/manager/**`、`/dashboard/**` 与静态资源。落在这些前缀之外的提供方端点从浏览器访问不到，要开放就得
+  `/datapoly/manager/**` 与静态资源（`/dashboard/**` 路由已删除：manager 关闭了 Eureka 控制台，该前缀下没有任何处理者）。落在这些前缀之外的提供方端点从浏览器访问不到，要开放就得
   在网关新增路由，属于宿主改动。
 
 ### 3.4 失效
@@ -258,7 +258,7 @@ manager 的会话拦截器（`datapoly-manager/src/main/java/com/cs/manager/conf
 | `code:401`「Token不存在或已经失效，请重新登录」 | 会话行已被删除（登出、改口令）或已过期，重新登录 |
 | `code:403`「Token所使用的认证用户不存在」 | 账号行被删除；提供方若是首次登录自动开通，重新登录即可 |
 | `code:403`「Token所使用的认证用户已经被锁定」 | 账号行 `locked` 被置位；宿主没有解锁接口，改元库该行的 `locked` 列 |
-| 经网关访问提供方端点，网关不转发 | 端点不在网关转给 manager 的前缀下（`/user/**`、`/datapoly/manager/**`、`/dashboard/**`），见 [3.3](#33-会话拦截器与可达路径) |
+| 经网关访问提供方端点，网关不转发 | 端点不在网关转给 manager 的前缀下（`/user/**`、`/datapoly/manager/**`），见 [3.3](#33-会话拦截器与可达路径) |
 | 飞书入口不显示 | `DATAPOLY_FEISHU_*` 缺项或开关为 `false`：compose 看 `install/.env`，发行版看 `conf/config.ini` |
 | 飞书授权后跳到失败页 | `DATAPOLY_FEISHU_REDIRECT_URI` 未配置，或与开发者后台「安全设置 → 重定向 URL」的登记值不一致 |
 

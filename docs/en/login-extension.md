@@ -219,8 +219,8 @@ Two points concern providers directly:
   without a token and are turned away with a 401 by step 1. The host currently offers no setting or hook for an
   extension to add exempt paths; how those endpoints avoid depending on a session is for the provider to design.
 - **The gateway forwards fixed prefixes only.** The gateway (port `8091` by default) is the only externally reachable
-  entry, and the prefixes it forwards to manager are `/user/**`, `/datapoly/manager/**`, `/dashboard/**` and the
-  static resources. A provider endpoint outside those prefixes cannot be reached from a browser; exposing one means
+  entry, and the prefixes it forwards to manager are `/user/**`, `/datapoly/manager/**` and the
+  static resources (the `/dashboard/**` route is gone: the manager switches the Eureka dashboard off, so nothing answers under that prefix). A provider endpoint outside those prefixes cannot be reached from a browser; exposing one means
   adding a gateway route, which is a host change.
 
 ### 3.4 Invalidation
@@ -295,7 +295,7 @@ binding of the boolean switch).
 | `code:401` "Token does not exist or has expired, please login again" | The session row was deleted (logout, password change) or has expired; sign in again |
 | `code:403` "The authenticated user for this token does not exist" | The account row was deleted; if the provider provisions on first sign-in, signing in again recreates it |
 | `code:403` "The authenticated user for this token has been locked" | The account's `locked` flag is set; the host has no unlock endpoint, so clear the row's `locked` column in the metadata database |
-| A provider endpoint reached through the gateway is not forwarded | The endpoint is not under a prefix the gateway forwards to manager (`/user/**`, `/datapoly/manager/**`, `/dashboard/**`) — see [3.3](#33-session-interceptor-and-reachable-paths) |
+| A provider endpoint reached through the gateway is not forwarded | The endpoint is not under a prefix the gateway forwards to manager (`/user/**`, `/datapoly/manager/**`) — see [3.3](#33-session-interceptor-and-reachable-paths) |
 | No Feishu entry on the login page | `DATAPOLY_FEISHU_*` is incomplete or the switch is `false`: check `install/.env` under compose, `conf/config.ini` in a release |
 | Feishu lands on a failure page after authorizing | `DATAPOLY_FEISHU_REDIRECT_URI` is not configured, or does not match the "Security settings → Redirect URL" entry in the developer console |
 

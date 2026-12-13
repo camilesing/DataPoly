@@ -8,8 +8,6 @@ spring:
   main:
     # Boot 2.6+ 默认拒绝循环依赖；先保持 2.5 行为，待全量启动回归后再收紧
     allow-circular-references: true
-  mvc:
-    static-path-pattern: /**
   messages:
     basename: i18n/messages
     encoding: UTF-8
