@@ -12,6 +12,7 @@ import com.cs.common.enums.ParamLocationEnum;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.core.exec.ApiExecuteService;
 import com.cs.core.service.SystemParamService;
+import com.cs.manager.EnglishMessages;
 import com.cs.manager.WarnLogCapture;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
@@ -29,9 +30,13 @@ import static org.junit.Assert.*;
 /**
  * Drives the per-API MCP tool wrapper with fake ApiExecuteService/SystemParamService beans
  * installed into SpringUtil: JSON schema generation from params and the execute path with
- * default-value and page-size argument preparation.
+ * default-value and page-size argument preparation, and what a failed call lets the token
+ * holder read.
  */
 public class McpToolCallHandlerTest {
+
+    /** What every failure that is not a business answer looks like, resolved from the English bundle. */
+    private static final String GENERIC_FAILURE_TEXT = "操作异常，JSON格式的响应数据为:\n internal error";
 
     private static String textOf(CallToolResult result) {
         return ((McpSchema.TextContent) result.getContent().get(0)).getText();
@@ -301,28 +306,94 @@ public class McpToolCallHandlerTest {
         assertEquals(5, executeService.capturedArgs.get(Constants.PARAM_PAGE_SIZE));
     }
 
+    /**
+     * The caller of a data tool holds nothing but an MCP token, so it gets what the REST side gets for
+     * an unexpected failure: the generic internal-error text of the i18n bundle. The raw exception
+     * message and the exception's class name stay on the server, in the WARN line with the stack trace.
+     */
     @Test
-    public void executeToolReportsFailureWithExceptionMessage() throws Exception {
+    public void unexpectedFailureAnswersTheGenericTextAndTracesTheDetail() throws Exception {
         FakeApiExecuteService executeService = installBeans(new FakeSystemParamService());
-        executeService.failure = new RuntimeException("boom");
         McpToolCallHandler handler = handlerFor("t", "d", configWithParams(null));
+        WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
+        try {
+            executeService.failure = new IllegalStateException(
+                    "select id, secret from t_user where name = 'root' -- jdbc:mysql://10.0.0.9:3306/dp");
+            CallToolResult described = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
+            assertTrue(described.getIsError());
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(described));
 
-        CallToolResult result = handler.executeTool(null, new HashMap<>());
+            // no message of its own: the root cause's class name used to be handed out instead
+            executeService.failure = new NullPointerException();
+            CallToolResult mute = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
+            assertTrue(mute.getIsError());
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(mute));
 
-        assertTrue(result.getIsError());
-        assertTrue(textOf(result).contains("boom"));
+            assertEquals("one trace per failure", 2, captured.withThrowable().size());
+            assertEquals(IllegalStateException.class.getName(),
+                    captured.withThrowable().get(0).getThrowableProxy().getClassName());
+            assertEquals(NullPointerException.class.getName(),
+                    captured.withThrowable().get(1).getThrowableProxy().getClassName());
+        } finally {
+            captured.detach();
+        }
     }
 
+    /**
+     * A {@code CommonException} that wraps a raw throwable is not a business answer: its message is
+     * {@code cause.toString()}. It is answered and traced exactly like any other server fault, while
+     * one built from an i18n key keeps its own text and stays quiet.
+     */
     @Test
-    public void executeToolFallsBackToRootCauseMessageWhenMessageMissing() throws Exception {
+    public void aCommonExceptionWrappingARawThrowableIsAnsweredAsAServerFault() throws Exception {
         FakeApiExecuteService executeService = installBeans(new FakeSystemParamService());
-        executeService.failure = new NullPointerException();
         McpToolCallHandler handler = handlerFor("t", "d", configWithParams(null));
+        WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
+        try {
+            executeService.failure = new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+                    new java.sql.SQLException("SELECT pwd FROM credential", "28000", 1045));
+            CallToolResult wrapped = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
 
-        CallToolResult result = handler.executeTool(null, new HashMap<>());
+            assertTrue(wrapped.getIsError());
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(wrapped));
+            assertEquals(1, captured.withThrowable().size());
 
-        assertTrue(result.getIsError());
-        assertTrue(textOf(result).contains("NullPointerException"));
+            executeService.failure = new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_ONLINE, "offline");
+            CallToolResult business = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
+
+            assertTrue(business.getIsError());
+            assertEquals("操作异常，JSON格式的响应数据为:\n offline", textOf(business));
+            assertEquals("a business failure adds no server-side trace", 1, captured.withThrowable().size());
+        } finally {
+            captured.detach();
+        }
+    }
+
+    /**
+     * The online-row lookup is part of the same guarded block: if it fails, the tool answers with the
+     * generic text instead of letting the raw data-access message escape to the transport.
+     */
+    @Test
+    public void aFailingOnlineLookupIsAFailedToolCallWithoutTheRawMessage() throws Exception {
+        installBeans(new FakeSystemParamService());
+        ApiOnlineDao failing = new ApiOnlineDao() {
+            @Override
+            public ApiAssignmentEntity getByApiId(Long apiId) {
+                throw new IllegalStateException("Communications link failure -- url=jdbc:mysql://db/p");
+            }
+        };
+        McpToolCallHandler handler = new McpToolCallHandler("t", "d", configWithParams(null), failing);
+        WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
+        try {
+            CallToolResult result = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
+
+            assertTrue(result.getIsError());
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(result));
+            assertEquals("the fault is left on the server with its stack trace", 1,
+                    captured.withThrowable().size());
+        } finally {
+            captured.detach();
+        }
     }
 
     /**
@@ -339,12 +410,16 @@ public class McpToolCallHandlerTest {
             executeService.failure = new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_ONLINE, "offline");
             CallToolResult business = handler.executeTool(null, new HashMap<>());
             assertTrue(business.getIsError());
-            assertTrue("a business failure needs no server-side trace", captured.messages().isEmpty());
+            assertTrue("a business failure needs no server-side trace", captured.withThrowable().isEmpty());
+
+            assertTrue("a business failure keeps its own text", textOf(business).contains("offline"));
 
             executeService.failure = new IllegalStateException("connection reset");
-            CallToolResult unexpected = handler.executeTool(null, new HashMap<>());
+            CallToolResult unexpected = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
             assertTrue(unexpected.getIsError());
-            assertTrue(textOf(unexpected).contains("connection reset"));
+            assertFalse("the raw message belongs in the log, not in the answer",
+                    textOf(unexpected).contains("connection reset"));
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(unexpected));
             assertEquals("logged once", 1, captured.withThrowable().size());
             assertEquals("connection reset",
                     captured.withThrowable().get(0).getThrowableProxy().getMessage());
@@ -365,10 +440,11 @@ public class McpToolCallHandlerTest {
                 Collections.singletonList(param("userId", ParamTypeEnum.LONG, false, "not-a-number"))));
         WarnLogCapture captured = WarnLogCapture.attach(McpToolCallHandler.class);
         try {
-            CallToolResult result = handler.executeTool(null, new HashMap<>());
+            CallToolResult result = EnglishMessages.in(() -> handler.executeTool(null, new HashMap<>()));
 
             assertTrue(result.getIsError());
-            assertTrue(textOf(result), textOf(result).contains("not-a-number"));
+            assertEquals(GENERIC_FAILURE_TEXT, textOf(result));
+            assertFalse(textOf(result), textOf(result).contains("not-a-number"));
             assertNull("the API must not run on half-prepared arguments", executeService.capturedConfig);
             assertEquals("the fault is left on the server with its stack trace", 1,
                     captured.withThrowable().size());

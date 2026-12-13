@@ -2,12 +2,12 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.model;
 
-import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.*;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.common.exception.CommonException;
+import com.cs.common.util.I18nUtils;
 import com.cs.core.exec.ApiExecuteService;
 import com.cs.core.service.SystemParamService;
 import com.cs.core.util.JacksonUtils;
@@ -117,16 +117,17 @@ public class McpToolCallHandler {
     }
 
     public CallToolResult executeTool(McpSyncServerExchange exchange, Map<String, Object> arguments) {
-        // The registration snapshot must not outlive the API's online row: retire and delete only
-        // touch DATAPOLY_API_ONLINE, so re-read it on every call — an API taken offline answers
-        // with an error instead of running, a republished one runs its current version
-        ApiAssignmentEntity online = apiOnlineDao.getByApiId(config.getId());
-        if (null == online) {
-            return failure("接口已下线, apiId=" + config.getId());
-        }
         // tools/call may omit `arguments` altogether; the tool then simply runs with none
         Map<String, Object> callArguments = null == arguments ? new HashMap<>() : arguments;
         try {
+            // The registration snapshot must not outlive the API's online row: retire and delete only
+            // touch DATAPOLY_API_ONLINE, so re-read it on every call — an API taken offline answers
+            // with an error instead of running, a republished one runs its current version.
+            // Inside the guarded block: a failing lookup is a server fault like any other below.
+            ApiAssignmentEntity online = apiOnlineDao.getByApiId(config.getId());
+            if (null == online) {
+                return failure("接口已下线, apiId=" + config.getId());
+            }
             // Argument preparation belongs inside the guarded block: a stored default value that does
             // not convert to its parameter type must answer as a failed tool call, not as a 500 from
             // the transport layer
@@ -136,14 +137,33 @@ public class McpToolCallHandler {
             McpSchema.TextContent content = new McpSchema.TextContent("操作成功，JSON格式的响应数据为:\n " + json);
             return new McpSchema.CallToolResult(Lists.newArrayList(content), false);
         } catch (Throwable t) {
-            // A business failure is the API's own answer; anything else (NPE, lost connection, a
-            // DataAccessException) is a server fault and must leave a stack trace to debug
-            if (!(t instanceof CommonException)) {
+            // A business failure is the API's own answer and stays quiet; anything else (NPE, lost
+            // connection, a DataAccessException, or a CommonException that merely wraps one) is a
+            // server fault and must leave a stack trace to debug
+            if (!isBusinessFailure(t)) {
                 log.warn("MCP tool [{}] failed, apiId={}", toolName, config.getId(), t);
             }
-            String message = null != t.getMessage() ? t.getMessage() : ExceptionUtil.getRootCauseMessage(t);
-            return failure(message);
+            return failure(answerText(t));
         }
+    }
+
+    /**
+     * Whether the failure carries a text this product authored — a {@link CommonException} built from
+     * an i18n key, the same ones the REST side answers with. A {@code CommonException} that wraps a
+     * raw throwable is not one: its message is {@code cause.toString()}, i.e. exception text.
+     */
+    private static boolean isBusinessFailure(Throwable t) {
+        return t instanceof CommonException && null == t.getCause();
+    }
+
+    /**
+     * What the token holder gets to read. The REST side answers an unexpected failure with the generic
+     * internal-error text (the same i18n key) and keeps the raw message in the log; a data MCP token
+     * reaches this handler with nothing but a token, so it gets exactly that: never the raw exception
+     * text (SQL, JDBC details, class names), which only the WARN line above carries.
+     */
+    private static String answerText(Throwable t) {
+        return isBusinessFailure(t) ? t.getMessage() : I18nUtils.getMessage("exception.ERROR_INTERNAL_ERROR");
     }
 
     private CallToolResult failure(String message) {

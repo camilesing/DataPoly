@@ -351,6 +351,8 @@ Security notes:
   client-group authorization and the API's `open` flag), so a USER holding the
   create/update cells of the MCP tools module cannot register one. Listing and deleting
   tools stay matrix cells (R/D).
+- A server-side failure during a tool call answers the caller with the generic
+  internal-error text only; the exception detail stays in the manager's server log.
 
 ## Permission Control (Role x Module x Action)
 

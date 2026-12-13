@@ -37,7 +37,7 @@ type User { id: Long  name: String  age: Int  birthday: Date }
 - 标量：内置 `Long`、`Date`（yyyy-MM-dd）、`Time`（HH:mm:ss）、`DateTime`
   （ISO `yyyy-MM-dd'T'HH:mm:ss`），其余为 GraphQL 标准标量；同名声明以用户文档为准。
 - 输出类型字段名需与 SQL 列名（按命名策略转换后）一致；调用方选择的字段集自动裁剪输出。
-- 分页沿用 `apiPageNum`/`apiPageSize` 约定：放入 `variables` 即生效（与查询语句中是否声明无关）。
+- 分页沿用 `apiPageNum`/`apiPageSize` 约定：放入 `variables` 即生效（与查询语句中是否声明无关）。`apiPageSize` 上限 1000（超出按 1000 处理，`total` 不变），与管理端列表一致。
 - 响应为 GraphQL 规范的 `{data, errors}`：字段级 SQL 失败进入 `errors` 而非断言为请求失败；
   建议接口的响应格式选"仅返回 data"以输出纯 GraphQL JSON（系统格式会再包一层
   `{"code":200,"message":"success","data":{...}}`）。

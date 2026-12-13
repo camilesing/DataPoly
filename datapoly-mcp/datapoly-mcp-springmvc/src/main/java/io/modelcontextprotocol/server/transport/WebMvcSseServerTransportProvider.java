@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Server-side implementation of the Model Context Protocol (MCP) transport layer using
@@ -90,6 +91,12 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
      * Map of active client sessions, keyed by session ID.
      */
     private final ConcurrentHashMap<String, McpServerSession> sessions = new ConcurrentHashMap<>();
+
+    // Local change (datapoly security review): the token that opened each session, keyed by the same
+    // session ID. The message endpoint re-validates it on every message, because a token revoked after
+    // the handshake (client row deleted, manage flag removed) used to keep its access for as long as the
+    // SSE stream lived. Server memory only; never logged.
+    private final ConcurrentHashMap<String, String> sessionTokens = new ConcurrentHashMap<>();
 
     /**
      * Flag indicating if the transport is shutting down.
@@ -226,20 +233,25 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
      * @return A ServerResponse configured for SSE communication, or an error response if
      * the server is shutting down or the connection fails
      */
-    private ServerResponse handleSseConnection(ServerRequest request) {
+    // Local change (datapoly security review): package-private so datapoly-test can drive the connect
+    // path without the Servlet machinery, like the handlers of WebMvcStreamHttpServerProvider.
+    ServerResponse handleSseConnection(ServerRequest request) {
         if (this.isClosing) {
             return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE).body("Server is shutting down");
         }
 
+        // Local change (datapoly security review): an unauthenticated connect used to answer 400. It now
+        // answers 401 with the same status and body the Streamable HTTP endpoint gives an unauthenticated
+        // call (WebMvcStreamHttpServerProvider#checkToken), so both transports of a server enforce one rule.
+        String accessToken = null != this.serverAuthChecker
+                ? request.param(this.serverAuthChecker.getTokenParamName()).orElse(null)
+                : null;
         if (null != this.serverAuthChecker) {
-            String tokenParamName = this.serverAuthChecker.getTokenParamName();
-            if (!request.param(tokenParamName).isPresent()) {
-                return ServerResponse.badRequest().body(new McpError("Token missing in sse connection"));
+            if (null == accessToken) {
+                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token missing"));
             }
-
-            String accessToken = request.param(tokenParamName).get();
             if (!this.serverAuthChecker.checkTokenValid(accessToken)) {
-                return ServerResponse.badRequest().body(new McpError("Token invalid in sse connection"));
+                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token invalid"));
             }
         }
 
@@ -248,7 +260,10 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
 
         // Send initial endpoint event
         try {
-            return ServerResponse.sse(sseBuilder -> {
+            // Local change (datapoly security review): the response is created by sseResponse(..), and the
+            // callback binds the session to the token that opened it (token first: a message must never
+            // find a session whose token is not recorded yet).
+            return this.sseResponse(sseBuilder -> {
                 sseBuilder.onComplete(() -> {
                     logger.debug("SSE connection completed for session: {}", sessionId);
                     removeSession(sessionId);
@@ -265,6 +280,9 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
 
                 WebMvcMcpSessionTransport sessionTransport = new WebMvcMcpSessionTransport(sessionId, sseBuilder);
                 McpServerSession session = sessionFactory.create(sessionTransport);
+                if (null != this.serverAuthChecker) {
+                    this.sessionTokens.put(sessionId, accessToken);
+                }
                 this.sessions.put(sessionId, session);
 
                 try {
@@ -275,12 +293,19 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
                     logger.error("Failed to send initial endpoint event: {}", e.getMessage());
                     sseBuilder.error(e);
                 }
-            }, Duration.ZERO);
+            });
         } catch (Exception e) {
             logger.error("Failed to send initial endpoint event to session {}: {}", sessionId, e.getMessage());
             sessions.remove(sessionId);
             return ServerResponse.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
+    }
+
+    // Local change (datapoly security review): the one place the SSE response is created. Package-private so
+    // the test of this package can run the connect callback against a recording stream instead of the
+    // Servlet-backed one, which needs a running container's async machinery.
+    ServerResponse sseResponse(Consumer<SseBuilder> consumer) {
+        return ServerResponse.sse(consumer, Duration.ZERO);
     }
 
     /**
@@ -289,6 +314,8 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
      */
     private void removeSession(String sessionId) {
         McpServerSession removed = this.sessions.remove(sessionId);
+        // Local change (datapoly security review): the token of a closing session must not outlive it
+        this.sessionTokens.remove(sessionId);
         if (removed != null) {
             try {
                 removed.close();
@@ -311,7 +338,9 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
      * @return A ServerResponse indicating success (200 OK) or appropriate error status
      * with error details in case of failures
      */
-    private ServerResponse handleMessage(ServerRequest request) {
+    // Local change (datapoly security review): package-private so datapoly-test can drive the message
+    // path without the Servlet machinery, like the handlers of WebMvcStreamHttpServerProvider.
+    ServerResponse handleMessage(ServerRequest request) {
         if (this.isClosing) {
             return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE).body("Server is shutting down");
         }
@@ -325,6 +354,22 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
 
         if (session == null) {
             return ServerResponse.status(HttpStatus.NOT_FOUND).body(new McpError("Session not found: " + sessionId));
+        }
+
+        // Local change (datapoly security review): the session id alone used to be the credential here, so
+        // a token revoked after the handshake kept working for as long as the SSE stream lived. Every
+        // message now re-validates the token that opened the session through the same checker as the
+        // connect (for the admin server that includes the manage flag). A token that is no longer valid
+        // gets 401 in the Streamable HTTP endpoint's shape and the session is closed, so nothing more is
+        // delivered on that stream. The lookup sits before the try/catch below on purpose: its own failure
+        // must not be echoed to the caller as raw exception text.
+        if (null != this.serverAuthChecker) {
+            String accessToken = this.sessionTokens.get(sessionId);
+            if (null == accessToken || !this.serverAuthChecker.checkTokenValid(accessToken)) {
+                logger.warn("Refusing a message of SSE session {}: its token is no longer valid", sessionId);
+                removeSession(sessionId);
+                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token invalid"));
+            }
         }
 
         try {
