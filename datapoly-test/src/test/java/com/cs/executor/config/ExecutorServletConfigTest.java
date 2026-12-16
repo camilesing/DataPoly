@@ -10,9 +10,10 @@ import org.junit.Test;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 
-import java.lang.reflect.Field;
+import com.cs.testing.ReflectionTestSupport;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Executor servlet/filter registration wiring: URL patterns, filter order
@@ -26,9 +27,9 @@ public class ExecutorServletConfigTest {
     @Before
     public void setUp() throws Exception {
         config = new ExecutorServletConfig();
-        set(config, "printSqlLog", true);
-        set(config, "authenticationFilter", new AuthenticationFilter());
-        set(config, "gatewaySourceFilter", new GatewaySourceFilter());
+        setField(config, "printSqlLog", true);
+        setField(config, "authenticationFilter", new AuthenticationFilter());
+        setField(config, "gatewaySourceFilter", new GatewaySourceFilter());
     }
 
     @Test
@@ -58,27 +59,18 @@ public class ExecutorServletConfigTest {
         assertTrue(bean.getUrlMappings().contains("/api/*"));
 
         // the private flag on the servlet must match the injected config value
-        Field flag = HttpApiServlet.class.getDeclaredField("printSqlLog");
-        flag.setAccessible(true);
-        assertEquals(Boolean.TRUE, flag.get(bean.getServlet()));
+        assertEquals(Boolean.TRUE, ReflectionTestSupport.fieldValue(bean.getServlet(), "printSqlLog"));
     }
 
     @Test
     public void printSqlLogDisabledIsAlsoForwarded() throws Exception {
         ExecutorServletConfig quiet = new ExecutorServletConfig();
-        set(quiet, "printSqlLog", false);
-        set(quiet, "authenticationFilter", new AuthenticationFilter());
-        set(quiet, "gatewaySourceFilter", new GatewaySourceFilter());
+        setField(quiet, "printSqlLog", false);
+        setField(quiet, "authenticationFilter", new AuthenticationFilter());
+        setField(quiet, "gatewaySourceFilter", new GatewaySourceFilter());
 
         ServletRegistrationBean<HttpApiServlet> bean = quiet.apiServletRegistrationBean(new ApiExecuteService());
-        Field flag = HttpApiServlet.class.getDeclaredField("printSqlLog");
-        flag.setAccessible(true);
-        assertEquals(Boolean.FALSE, flag.get(bean.getServlet()));
+        assertEquals(Boolean.FALSE, ReflectionTestSupport.fieldValue(bean.getServlet(), "printSqlLog"));
     }
 
-    private static void set(Object target, String name, Object value) throws Exception {
-        Field field = ExecutorServletConfig.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
-    }
 }

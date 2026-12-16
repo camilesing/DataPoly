@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 /**
  * The single judge of the permission matrix, on fake rows (no Spring context): the read-only
  * default, the exact-row semantics (a row without R revokes even the read), the ADMIN bypass
@@ -178,16 +180,6 @@ public class PermissionServiceTest {
 
     private static UserPermissionEntity row(String module, String actions) {
         return UserPermissionEntity.builder().username("test").module(module).actions(actions).createAt(0L).build();
-    }
-
-    private static void setField(Object target, String name, Object value) {
-        try {
-            java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
-            field.setAccessible(true);
-            field.set(target, value);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private static class FakePermissionDao extends UserPermissionDao {

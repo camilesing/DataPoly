@@ -44,6 +44,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+import static com.cs.testing.ReflectionTestSupport.setStatic;
+import static com.cs.testing.ReflectionTestSupport.staticValue;
+
 /**
  * Main request execution flow of {@link ApiExecuteService} without a Spring container:
  * request parameter merging (header/query/body locations, arrays, objects, defaults,
@@ -202,8 +206,8 @@ public class ApiExecuteServiceTest {
     private RecordingDataSourceDao dao;
     private ExecutorMetadataCache metadataCache;
     private RecordingEngine recordingEngine;
-    private Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> originalEngineMap;
-    private boolean engineSwapped;
+    /** Non-null while the factory's engine map holds the recording engine; closing it puts the original back. */
+    private AutoCloseable engineSwap;
 
     @Before
     public void setUp() throws Exception {
@@ -216,13 +220,13 @@ public class ApiExecuteServiceTest {
         DriverLoadService driverLoadService = new DriverLoadService();
         Map<ProductTypeEnum, Map<String, File>> drivers = new HashMap<>();
         drivers.put(ProductTypeEnum.MYSQL, Collections.singletonMap("test", h2DriverDir()));
-        injectField(driverLoadService, "drivers", drivers);
+        setField(driverLoadService, "drivers", drivers);
 
-        injectField(service, "cacheFactory", cacheFactory);
-        injectField(service, "dataSourceDao", dao);
-        injectField(service, "executorMetadataCache", metadataCache);
-        injectField(service, "driverLoadService", driverLoadService);
-        injectField(service, "requestBodyExtractors", Arrays.asList(
+        setField(service, "cacheFactory", cacheFactory);
+        setField(service, "dataSourceDao", dao);
+        setField(service, "executorMetadataCache", metadataCache);
+        setField(service, "driverLoadService", driverLoadService);
+        setField(service, "requestBodyExtractors", Arrays.asList(
                 new JsonHttpRequestBodyExtractor(), new FormHttpRequestBodyExtractor()));
         // DataSourceUtils.decrypt asks the Spring Environment whether credentials are AES-encrypted:
         // stub it (returns no properties, so encryption stays off) — no Spring container in this module's tests
@@ -233,10 +237,9 @@ public class ApiExecuteServiceTest {
     public void tearDown() throws Exception {
         RequestParamLogger.getAndClear();
         clearSpringUtil();
-        if (engineSwapped) {
-            Field field = ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
-            field.setAccessible(true);
-            field.set(null, originalEngineMap);
+        if (engineSwap != null) {
+            engineSwap.close();
+            engineSwap = null;
         }
         for (Long id : USED_DS_IDS) {
             DataSourceUtils.dropHikariDataSource(id);
@@ -289,21 +292,6 @@ public class ApiExecuteServiceTest {
         field.set(null, null);
     }
 
-    private static void injectField(Object target, String name, Object value) throws Exception {
-        Class<?> type = target.getClass();
-        while (null != type) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                field.set(target, value);
-                return;
-            } catch (NoSuchFieldException e) {
-                type = type.getSuperclass();
-            }
-        }
-        throw new IllegalStateException("no field " + name);
-    }
-
     private static DataSourceEntity dataSourceEntity() {
         USED_DS_IDS.add(DS_ID);
         return DataSourceEntity.builder()
@@ -326,17 +314,10 @@ public class ApiExecuteServiceTest {
 
     private void useRecordingEngine() throws Exception {
         recordingEngine = new RecordingEngine();
-        Field field = ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> original =
-                (Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>>) field.get(null);
-        originalEngineMap = original;
         Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> replacement =
-                new HashMap<>(original);
+                new HashMap<>(staticValue(ApiExecutorEngineFactory.class, "engineMap"));
         replacement.put(ExecuteEngineEnum.SQL, (ds, type) -> recordingEngine);
-        field.set(null, replacement);
-        engineSwapped = true;
+        engineSwap = setStatic(ApiExecutorEngineFactory.class, "engineMap", replacement);
     }
 
     private static ItemParam param(String name, ParamTypeEnum type, ParamLocationEnum location,
@@ -1092,8 +1073,8 @@ public class ApiExecuteServiceTest {
         Map<ProductTypeEnum, Map<String, File>> drivers = new HashMap<>();
         drivers.put(ProductTypeEnum.MYSQL, Collections.singletonMap("test", h2DriverDir()));
         drivers.put(ProductTypeEnum.HTTP, Collections.singletonMap("test", h2DriverDir()));
-        injectField(driverLoadService, "drivers", drivers);
-        injectField(service, "driverLoadService", driverLoadService);
+        setField(driverLoadService, "drivers", drivers);
+        setField(service, "driverLoadService", driverLoadService);
     }
 
     private void assertSuccessData(Object expected) {

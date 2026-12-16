@@ -14,12 +14,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * /token/generate controller: guard integration on the happy path, guard rejection (429),
@@ -44,8 +44,8 @@ public class ClientTokenControllerTest {
         guard = new StubGuard();
         statusRef[0] = null;
         statusesSet.clear();
-        inject("clientTokenService", tokenService);
-        inject("clientTokenGuard", guard);
+        setField(controller, "clientTokenService", tokenService);
+        setField(controller, "clientTokenGuard", guard);
     }
 
     @Test
@@ -170,7 +170,7 @@ public class ClientTokenControllerTest {
     public void theLockoutIsPerClientBehindTheGatewayAndCannotBeSplitFromOutside() throws Exception {
         ClientTokenGuard realGuard = new ClientTokenGuard();
         DataTaskTestSupport.setField(realGuard, "failLockThreshold", 1);
-        inject("clientTokenGuard", realGuard);
+        setField(controller, "clientTokenGuard", realGuard);
         injectTrustedCidrs(GATEWAY);
         tokenService.generateFailure = new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.secret.invalid");
 
@@ -200,7 +200,7 @@ public class ClientTokenControllerTest {
 
     private void injectTrustedCidrs(String cidrs) {
         try {
-            inject("trustedCidrs", cidrs);
+            setField(controller, "trustedCidrs", cidrs);
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -253,12 +253,6 @@ public class ClientTokenControllerTest {
                     }
                     return null;
                 });
-    }
-
-    private void inject(String name, Object value) throws Exception {
-        Field field = ClientTokenController.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(controller, value);
     }
 
     private static class StubTokenService extends ClientTokenService {

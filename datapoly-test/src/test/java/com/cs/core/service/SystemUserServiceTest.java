@@ -15,6 +15,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 public class SystemUserServiceTest {
 
     private static final String USERNAME = "admin";
@@ -323,12 +325,6 @@ public class SystemUserServiceTest {
         setField(service, "systemUserDao", dao);
         setField(service, "loginSessionService", loginSessionService);
         return service;
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = SystemUserService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
     }
 
     private static SystemUserDao fakeDao(SystemUserEntity user) {

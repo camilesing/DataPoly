@@ -19,6 +19,7 @@ import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Drives the startup VCS upgrade with fake DAOs (subclasses) and a SpringUtil proxy that
@@ -112,9 +113,9 @@ public class VersionUpgradeRunnerTest {
         assignmentDao = new FakeApiAssignmentDao();
         versionCommitDao = new FakeVersionCommitDao();
         apiOnlineDao = new FakeApiOnlineDao();
-        inject("apiAssignmentDao", assignmentDao);
-        inject("versionCommitDao", versionCommitDao);
-        inject("apiOnlineDao", apiOnlineDao);
+        setField(runner, "apiAssignmentDao", assignmentDao);
+        setField(runner, "versionCommitDao", versionCommitDao);
+        setField(runner, "apiOnlineDao", apiOnlineDao);
         installSpringUtil(runner);
     }
 
@@ -123,12 +124,6 @@ public class VersionUpgradeRunnerTest {
         Field field = SpringUtil.class.getDeclaredField("beanFactory");
         field.setAccessible(true);
         field.set(null, null);
-    }
-
-    private void inject(String name, Object value) throws Exception {
-        Field field = VersionUpgradeRunner.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(runner, value);
     }
 
     private void installSpringUtil(VersionUpgradeRunner target) throws Exception {

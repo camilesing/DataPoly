@@ -40,6 +40,8 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 /**
  * SCRIPT engine end-to-end over an in-memory H2 database: request parameters and var
  * modules (req/env/db/ds) bound into the sandboxed Groovy shell, transaction handling via
@@ -226,21 +228,6 @@ public class ScriptExecutorServiceTest {
         Field field = SpringUtil.class.getDeclaredField("beanFactory");
         field.setAccessible(true);
         field.set(null, null);
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Class<?> type = target.getClass();
-        while (null != type) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                field.set(target, value);
-                return;
-            } catch (NoSuchFieldException e) {
-                type = type.getSuperclass();
-            }
-        }
-        throw new IllegalStateException("no field " + name);
     }
 
     private static void setScriptTimeout(Long seconds) throws Exception {

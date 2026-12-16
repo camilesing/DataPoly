@@ -44,6 +44,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 /**
  * How the executor answers a data API call whose body cannot be used, on the real path a request
  * takes: {@code AuthenticationFilter} → {@code HttpApiServlet} → {@code ApiExecuteService}. The SQL
@@ -119,7 +121,7 @@ public class DataApiBodyFaultAnswerTest {
         Map<ProductTypeEnum, Map<String, File>> drivers = new HashMap<>();
         drivers.put(ProductTypeEnum.MYSQL, Collections.singletonMap("test", driverDir));
         drivers.put(ProductTypeEnum.HTTP, Collections.singletonMap("test", driverDir));
-        inject(driverLoadService, "drivers", drivers);
+        setField(driverLoadService, "drivers", drivers);
 
         ExecutorMetadataCache metadataCache = new ExecutorMetadataCache();
         metadataCache.init();
@@ -128,10 +130,10 @@ public class DataApiBodyFaultAnswerTest {
         StubDataSourceDao dataSourceDao = new StubDataSourceDao();
         dataSourceDao.rows.put(H2_DS_ID, dataSourceEntity(H2_DS_ID, ProductTypeEnum.MYSQL));
         dataSourceDao.rows.put(HTTP_DS_ID, dataSourceEntity(HTTP_DS_ID, ProductTypeEnum.HTTP));
-        inject(service, "dataSourceDao", dataSourceDao);
-        inject(service, "executorMetadataCache", metadataCache);
-        inject(service, "driverLoadService", driverLoadService);
-        inject(service, "requestBodyExtractors", Arrays.asList(
+        setField(service, "dataSourceDao", dataSourceDao);
+        setField(service, "executorMetadataCache", metadataCache);
+        setField(service, "driverLoadService", driverLoadService);
+        setField(service, "requestBodyExtractors", Arrays.asList(
                 new JsonHttpRequestBodyExtractor(), new FormHttpRequestBodyExtractor()));
         // The pools. An HTTP-typed row cannot create its own (the type's probe statement is "GET /",
         // which H2 does not answer), its MySQL twin can, and DataSourceEntity.isSame does not compare
@@ -151,10 +153,10 @@ public class DataApiBodyFaultAnswerTest {
             }
         };
         filter = new AuthenticationFilter();
-        inject(filter, "apiOnlineDao", apiOnlineDao);
-        inject(filter, "executorMetadataCache", metadataCache);
-        inject(filter, "accessRecordMapper", recordingMapper());
-        inject(filter, "unifyAlarmOpsService", new UnifyAlarmOpsService() {
+        setField(filter, "apiOnlineDao", apiOnlineDao);
+        setField(filter, "executorMetadataCache", metadataCache);
+        setField(filter, "accessRecordMapper", recordingMapper());
+        setField(filter, "unifyAlarmOpsService", new UnifyAlarmOpsService() {
             @Override
             public void triggerAlarm(Map<String, String> dataModel) {
                 alarms.add(dataModel);
@@ -261,23 +263,6 @@ public class DataApiBodyFaultAnswerTest {
                     }
                     return null;
                 });
-    }
-
-    private static void inject(Object target, String name, Object value) {
-        Class<?> type = target.getClass();
-        while (null != type) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                field.set(target, value);
-                return;
-            } catch (NoSuchFieldException e) {
-                type = type.getSuperclass();
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
-        }
-        throw new IllegalStateException("no field " + name);
     }
 
     /** An H2 datasource; only the type differs between the two the tests use. */

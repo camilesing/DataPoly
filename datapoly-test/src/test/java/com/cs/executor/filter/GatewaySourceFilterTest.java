@@ -10,13 +10,13 @@ import org.junit.Test;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Tests for the gateway source check (S2): static address matching plus the {@code doFilter}
@@ -90,15 +90,9 @@ public class GatewaySourceFilterTest {
     }
 
     private void configure(boolean enabled, String cidrs, String authToken) throws Exception {
-        set("enabled", enabled);
-        set("trustedCidrs", cidrs);
-        set("authToken", authToken);
-    }
-
-    private void set(String name, Object value) throws Exception {
-        Field field = GatewaySourceFilter.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(filter, value);
+        setField(filter, "enabled", enabled);
+        setField(filter, "trustedCidrs", cidrs);
+        setField(filter, "authToken", authToken);
     }
 
     /* ------------------------------ static matching ------------------------------ */

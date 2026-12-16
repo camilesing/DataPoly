@@ -3,12 +3,12 @@ package com.cs.core.datatask;
 
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
-
-import java.lang.reflect.Field;
+import com.cs.testing.ReflectionTestSupport;
 
 /**
- * Minimal helper of the hand-written-fake test style used across this repo: reflection injection, and
- * the one refusal assertion the service tests share.
+ * Minimal helper of the hand-written-fake test style used across this repo: reflection injection (a thin
+ * delegate to the shared {@link ReflectionTestSupport}, kept so the data-task tests keep their one
+ * import), and the one refusal assertion the service tests share.
  */
 public final class DataTaskTestSupport {
 
@@ -16,20 +16,7 @@ public final class DataTaskTestSupport {
     }
 
     public static void setField(Object target, String name, Object value) {
-        Class<?> type = target.getClass();
-        while (type != null) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                field.set(target, value);
-                return;
-            } catch (NoSuchFieldException e) {
-                type = type.getSuperclass();
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException("failed injecting field '" + name + "'", e);
-            }
-        }
-        throw new IllegalStateException("no field '" + name + "' on " + target.getClass().getName());
+        ReflectionTestSupport.setField(target, name, value);
     }
 
     /**

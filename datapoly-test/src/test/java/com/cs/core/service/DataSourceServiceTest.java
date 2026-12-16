@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Unit tests for {@link DataSourceService} without a Spring context: the DAO layer, the driver
@@ -440,12 +441,6 @@ public class DataSourceServiceTest {
 
     private static void setFake(String key, String value) {
         System.setProperty(key, value);
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
     }
 
     /** Reflectively injects a stub beanFactory into hutool SpringUtil (same pattern as DataSourceUtilsTest). */

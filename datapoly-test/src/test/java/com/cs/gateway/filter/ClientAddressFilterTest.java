@@ -57,6 +57,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * ClientAddressFilter behavior without a Spring container: firewall allow/deny on both the
@@ -77,9 +78,9 @@ public class ClientAddressFilterTest {
         filter = new ClientAddressFilter();
         firewall = new FakeFirewallService();
         chain = new RecordingChain();
-        inject("firewallFilterService", firewall);
+        setField(filter, "firewallFilterService", firewall);
         // rate limit disabled by default so only the tests that care about it turn it on
-        inject("tokenRateLimitPerMinute", 0);
+        setField(filter, "tokenRateLimitPerMinute", 0);
         Hooks.onErrorDropped(e -> {
         });
     }
@@ -247,7 +248,7 @@ public class ClientAddressFilterTest {
     public void tokenGenerateRateLimitedAfterConfiguredPerMinute() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
-        inject("tokenRateLimitPerMinute", 2);
+        setField(filter, "tokenRateLimitPerMinute", 2);
 
         for (int i = 0; i < 2; i++) {
             FakeExchange exchange = exchange("POST", "/token/generate", "203.0.113.7");
@@ -306,7 +307,7 @@ public class ClientAddressFilterTest {
     public void everySpellingThatReachesTheTokenEndpointIsRateLimited() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
-        inject("tokenRateLimitPerMinute", 2);
+        setField(filter, "tokenRateLimitPerMinute", 2);
 
         String[] spellings = {"/token/generate", "/token/generate;x=1", "/token/generate/", "/token;x/generate",
                 "/token/generate/;x=1"};
@@ -333,7 +334,7 @@ public class ClientAddressFilterTest {
     public void tokenPathSpellingsShareOneWindowPerClient() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
-        inject("tokenRateLimitPerMinute", 2);
+        setField(filter, "tokenRateLimitPerMinute", 2);
         String client = "198.51.100.4";
 
         for (String spelling : new String[]{"/token/generate", "/token/generate;x=1"}) {
@@ -354,7 +355,7 @@ public class ClientAddressFilterTest {
     public void pathParametersOnOtherPathsAreNotRateLimited() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
-        inject("tokenRateLimitPerMinute", 1);
+        setField(filter, "tokenRateLimitPerMinute", 1);
 
         for (String path : new String[]{"/api/token/generate;x=1", "/api/x;a=1", "/token/other/"}) {
             for (int i = 0; i < 3; i++) {
@@ -370,7 +371,7 @@ public class ClientAddressFilterTest {
     public void zeroRateLimitDisablesWindow() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
-        inject("tokenRateLimitPerMinute", 0);
+        setField(filter, "tokenRateLimitPerMinute", 0);
 
         for (int i = 0; i < 12; i++) {
             FakeExchange exchange = exchange("POST", "/token/generate", "203.0.113.8");
@@ -425,7 +426,7 @@ public class ClientAddressFilterTest {
 
     @Test
     public void staleRateWindowsArePrunedAboveTrackLimit() throws Exception {
-        inject("tokenRateLimitPerMinute", 1);
+        setField(filter, "tokenRateLimitPerMinute", 1);
         // fill the tracker past RATE_TRACK_MAX_SIZE with windows that expired 2 minutes ago
         Field windowsField = ClientAddressFilter.class.getDeclaredField("tokenRateWindows");
         windowsField.setAccessible(true);
@@ -452,7 +453,7 @@ public class ClientAddressFilterTest {
 
     @Test
     public void staleWindowIsReplacedByAFreshOne() throws Exception {
-        inject("tokenRateLimitPerMinute", 2);
+        setField(filter, "tokenRateLimitPerMinute", 2);
         Field windowsField = ClientAddressFilter.class.getDeclaredField("tokenRateWindows");
         windowsField.setAccessible(true);
         @SuppressWarnings("unchecked")
@@ -478,7 +479,7 @@ public class ClientAddressFilterTest {
 
     @Test
     public void pruneKeepsFreshWindowsAndDropsStaleOnes() throws Exception {
-        inject("tokenRateLimitPerMinute", 1);
+        setField(filter, "tokenRateLimitPerMinute", 1);
         Field windowsField = ClientAddressFilter.class.getDeclaredField("tokenRateWindows");
         windowsField.setAccessible(true);
         @SuppressWarnings("unchecked")
@@ -793,12 +794,6 @@ public class ClientAddressFilterTest {
             appender.stop();
             LOGGER.setLevel(previousLevel);
         }
-    }
-
-    private void inject(String name, Object value) throws Exception {
-        Field field = ClientAddressFilter.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(filter, value);
     }
 
     private FakeExchange exchange(String method, String path, String remoteIp) {

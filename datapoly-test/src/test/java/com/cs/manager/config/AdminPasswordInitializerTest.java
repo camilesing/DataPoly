@@ -9,9 +9,9 @@ import com.cs.persistence.entity.SystemUserEntity;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Drives the seed admin password governance branches with hand-written fakes:
@@ -76,21 +76,9 @@ public class AdminPasswordInitializerTest {
         initializer = new AdminPasswordInitializer();
         userDao = new FakeSystemUserDao();
         loginSessionService = new FakeLoginSessionService();
-        inject("systemUserDao", userDao);
-        inject("loginSessionService", loginSessionService);
-        setAdminPassword("");
-    }
-
-    private void inject(String name, Object value) throws Exception {
-        Field field = AdminPasswordInitializer.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(initializer, value);
-    }
-
-    private void setAdminPassword(String value) throws Exception {
-        Field field = AdminPasswordInitializer.class.getDeclaredField("adminPassword");
-        field.setAccessible(true);
-        field.set(initializer, value);
+        setField(initializer, "systemUserDao", userDao);
+        setField(initializer, "loginSessionService", loginSessionService);
+        setField(initializer, "adminPassword", "");
     }
 
     private SystemUserEntity admin(String passwordHash, String salt) {
@@ -117,7 +105,7 @@ public class AdminPasswordInitializerTest {
     public void propertyOverrideRewritesHashAndRevokesSessions() throws Exception {
         String salt = newSalt();
         userDao.found = admin(PasswordUtils.encryptPassword("old-password", salt), salt);
-        setAdminPassword("brand-new-password");
+        setField(initializer, "adminPassword", "brand-new-password");
 
         initializer.initAdminPassword();
 
@@ -132,7 +120,7 @@ public class AdminPasswordInitializerTest {
     public void propertyMatchingStoredHashIsIdempotentAndKeepsSessions() throws Exception {
         String salt = newSalt();
         userDao.found = admin(PasswordUtils.encryptPassword("same-password", salt), salt);
-        setAdminPassword("same-password");
+        setField(initializer, "adminPassword", "same-password");
 
         initializer.initAdminPassword();
 
@@ -144,7 +132,7 @@ public class AdminPasswordInitializerTest {
     @Test
     public void nullStoredHashWithPropertySetStillRotates() throws Exception {
         userDao.found = admin(null, newSalt());
-        setAdminPassword("whatever");
+        setField(initializer, "adminPassword", "whatever");
 
         initializer.initAdminPassword();
 

@@ -27,6 +27,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 /**
  * Admin console guards on fake DAOs: the self-modification and last-admin protections, the
  * all-sessions revocation behind a password reset, and the strict parsing of permission saves.
@@ -391,16 +393,6 @@ public class SystemUserManageServiceTest {
         entity.setLocked(false);
         entity.setRole(role);
         return entity;
-    }
-
-    private static void setField(Object target, String name, Object value) {
-        try {
-            java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
-            field.setAccessible(true);
-            field.set(target, value);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private static class FakeUserDao extends SystemUserDao {

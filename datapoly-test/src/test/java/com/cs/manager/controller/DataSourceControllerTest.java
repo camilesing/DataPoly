@@ -10,11 +10,11 @@ import com.cs.core.service.DataSourceService;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
+import static com.cs.testing.ReflectionTestSupport.setField;
 
 /**
  * Thin REST layer: every endpoint must forward its parameters to the service untouched and wrap
@@ -144,14 +144,8 @@ public class DataSourceControllerTest {
             }
         };
         controller = new DataSourceController();
-        setField("datasourceService", service);
-        setField("driverLoadService", driverLoadService);
-    }
-
-    private void setField(String name, Object value) throws Exception {
-        Field field = DataSourceController.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(controller, value);
+        setField(controller, "datasourceService", service);
+        setField(controller, "driverLoadService", driverLoadService);
     }
 
     @Test
