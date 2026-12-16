@@ -6,6 +6,8 @@ import cn.hutool.crypto.digest.BCrypt;
 import com.cs.common.dto.AccessToken;
 import com.cs.common.exception.*;
 import com.cs.common.util.PasswordUtils;
+import com.cs.testing.ServletTestSupport;
+import org.springframework.mock.web.MockHttpServletRequest;
 import com.cs.core.dto.SystemUserDetailResponse;
 import com.cs.persistence.dao.SystemUserDao;
 import com.cs.persistence.entity.SystemUserEntity;
@@ -353,18 +355,11 @@ public class SystemUserServiceTest {
 
     /** A request carrying {@code token} as its Bearer token (the session making the call). */
     private static HttpServletRequest fakeRequest(String token) {
-        return (HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
-                SystemUserServiceTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getAttribute":
-                            return USERNAME;
-                        case "getHeader":
-                            return null == token ? null : "Bearer " + token;
-                        default:
-                            return null;
-                    }
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("GET", "/");
+        request.setAttribute("username", USERNAME);
+        if (null != token) {
+            request.addHeader("Authorization", "Bearer " + token);
+        }
+        return request;
     }
 }
