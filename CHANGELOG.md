@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Management UI: a router guard sends an unauthenticated deep link to `/login?redirect=…` and returns there after login, and a 401 clears the local login state. Going offline and the edit page's quick-online ask for confirmation. Dropdowns page through the data (50 rows per page) instead of asking for everything. Management MCP tokens can be created and recognized on the token page (administrators only). The permission dialog shows the effective matrix and tells default grants from explicit ones. The login failure box is no longer swallowed by the popup gate.
 - `GET {V1}/user/permission/effective?username=` answers the effective matrix of an account for that dialog.
 - CI gains a front-end job (Node 24: `npm ci`, vitest, production build) next to the Maven job.
+- Every request carries a trace id (`X-DATAPOLY-Trace-Id`): the gateway settles it at the entry — the caller's own value when it is shaped like an id, a minted UUID otherwise — stamps it on the routed request and on the answer, and logs two lines per request under it (the access line and a completion line with the status and the seconds it took); manager and executor bind it to their logs (the script pool threads included), so one id ties `gateway_server.log`, `executor_server.log` and `manager_server.log` together. Correlation only: nothing decides on it, and a malformed value is replaced, never logged.
 
 ### Changed
 

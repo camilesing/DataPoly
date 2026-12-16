@@ -16,6 +16,7 @@
 - 管理端：路由守卫把未登录的深链先送到 `/login?redirect=…`、登录后回跳，401 时清除本地登录态；下线与编辑页「快速上线」增加二次确认；下拉列表改为每页 50 条循环翻页，不再一次请求全量；管理 MCP 令牌可在令牌页创建与识别（仅管理员）；权限对话框展示有效矩阵并区分默认与自定义授权；登录失败提示不再被弹窗去重闸门吞掉。
 - `GET {V1}/user/permission/effective?username=`：返回某账号的有效权限矩阵，供权限对话框使用。
 - CI 增加与 Maven job 并行的前端 job（Node 24：`npm ci`、vitest、生产构建）。
+- 每个请求带一个链路 ID（`X-DATAPOLY-Trace-Id`）：gateway 在入口定下它——调用方自带的值格式合法即沿用，否则生成 UUID——写入转发请求与响应头，并以它记录每请求两行日志（进入行与带状态码、耗时的完成行）；manager 与 executor 把它绑定到日志 MDC（脚本池线程同样带上），同一个 ID 串起 `gateway_server.log`、`executor_server.log` 与 `manager_server.log`。只做日志关联、不参与任何判定，格式不合法的值被替换、绝不进日志。
 
 ### 变更
 
