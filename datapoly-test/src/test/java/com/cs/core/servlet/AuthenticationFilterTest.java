@@ -21,6 +21,9 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.ServletTestSupport;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -30,13 +33,8 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.ByteArrayInputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -190,8 +188,8 @@ public class AuthenticationFilterTest {
     private final AtomicInteger chainCalls = new AtomicInteger();
     private volatile RuntimeException chainFailure;
 
-    private StringWriter responseBody;
-    private HttpServletResponse response;
+    /** What the filter answered; status, encoding and body are read back from it. */
+    private MockHttpServletResponse response;
 
     @Before
     public void setUp() {
@@ -237,31 +235,8 @@ public class AuthenticationFilterTest {
         DataTaskTestSupport.setField(filter, "accessRecordMapper", accessRecorder.create(AccessRecordMapper.class));
         DataTaskTestSupport.setField(filter, "unifyAlarmOpsService", alarmService);
 
-        responseBody = new StringWriter();
-        responseEncoding.set(null);
-        response = (HttpServletResponse) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getWriter":
-                            return new PrintWriter(responseBody, true);
-                        case "getStatus":
-                            return statusRef[0];
-                        case "setStatus":
-                            statusRef[0] = (Integer) a[0];
-                            return null;
-                        case "setCharacterEncoding":
-                            responseEncoding.set(String.valueOf(a[0]));
-                            return null;
-                        default:
-                            return null;
-                    }
-                });
+        response = new MockHttpServletResponse();
     }
-
-    private final Integer[] statusRef = new Integer[]{200};
-    /** The charset the filter handed to the response; null when it said nothing. */
-    private final AtomicReference<String> responseEncoding = new AtomicReference<>();
 
     @After
     public void tearDown() {
@@ -277,65 +252,20 @@ public class AuthenticationFilterTest {
     private String contentType;
 
     private HttpServletRequest request(String uri, String method, Map<String, String> headers, byte[] body) {
-        HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletRequest.class},
-                (proxy, m, a) -> {
-                    switch (m.getName()) {
-                        case "getRequestURI":
-                            return uri;
-                        case "getContextPath":
-                            return contextPath;
-                        case "getMethod":
-                            return method;
-                        case "getContentType":
-                            return contentType;
-                        case "getHeader":
-                            return headers.get(String.valueOf(a[0]));
-                        case "getRemoteAddr":
-                            return "10.0.0.1";
-                        // a container whose body was already drained: only query parameters remain
-                        case "getParameterMap":
-                            return Collections.emptyMap();
-                        case "getParameterValues":
-                        case "getParameter":
-                            return null;
-                        case "getInputStream":
-                            return servletInputStream(body);
-                        default:
-                            return null;
-                    }
-                });
-        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
-        return request;
-    }
-
-    private static ServletInputStream servletInputStream(byte[] body) {
-        ByteArrayInputStream delegate = new ByteArrayInputStream(body);
-        return new ServletInputStream() {
+        // a container whose body was already drained: the mock is given no content to parse, so only
+        // query parameters (none) remain; the body is served through getInputStream alone
+        MockHttpServletRequest request = new MockHttpServletRequest(method, uri) {
             @Override
-            public int read() {
-                return delegate.read();
-            }
-
-            @Override
-            public int read(byte[] b, int off, int len) {
-                return delegate.read(b, off, len);
-            }
-
-            @Override
-            public boolean isFinished() {
-                return delegate.available() == 0;
-            }
-
-            @Override
-            public boolean isReady() {
-                return true;
-            }
-
-            @Override
-            public void setReadListener(ReadListener readListener) {
+            public ServletInputStream getInputStream() {
+                return ServletTestSupport.inputStream(body);
             }
         };
+        request.setContextPath(contextPath);
+        request.setContentType(contentType);
+        request.setRemoteAddr("10.0.0.1");
+        headers.forEach(request::addHeader);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        return request;
     }
 
     private FilterChain chain() {
@@ -364,9 +294,9 @@ public class AuthenticationFilterTest {
         onlineRecorder.stub("selectOne", (Object) null);
         filter.doFilter(request("/api/missing", "GET", new HashMap<String, String>()),
                 response, chain());
-        assertEquals(404, statusRef[0].intValue());
+        assertEquals(404, response.getStatus());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("ERROR_PATH_NOT_EXISTS"));
+        assertTrue(ServletTestSupport.body(response).contains("ERROR_PATH_NOT_EXISTS"));
     }
 
     @Test
@@ -376,7 +306,7 @@ public class AuthenticationFilterTest {
         assertEquals(1, chainCalls.get());
         // the JSON answers of the executor are UTF-8 because this filter says so: the servlet behind
         // only asks for a writer
-        assertEquals("UTF-8", responseEncoding.get());
+        assertEquals("UTF-8", response.getCharacterEncoding());
 
         accessRecorder.awaitInserts(1, 5000);
         AccessRecordEntity record = (AccessRecordEntity) accessRecorder.inserts.get(0)[0];
@@ -391,7 +321,7 @@ public class AuthenticationFilterTest {
     public void testClosedApiRequiresBearerToken() throws Exception {
         onlineRecorder.stub("selectOne", entity(false, false, false));
         filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
 
         accessRecorder.awaitInserts(1, 5000);
@@ -421,7 +351,7 @@ public class AuthenticationFilterTest {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer token-1");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
-        assertEquals(403, statusRef[0].intValue());
+        assertEquals(403, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -432,7 +362,7 @@ public class AuthenticationFilterTest {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer expired");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -443,7 +373,7 @@ public class AuthenticationFilterTest {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer token-1");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -453,7 +383,7 @@ public class AuthenticationFilterTest {
         Map<String, String> headers = new HashMap<>();
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -495,7 +425,7 @@ public class AuthenticationFilterTest {
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -513,7 +443,7 @@ public class AuthenticationFilterTest {
         filter.doFilter(request("/api/ping", "POST", headers, "0123456789".getBytes(StandardCharsets.UTF_8)),
                 response, chain());
 
-        assertEquals(400, statusRef[0].intValue());
+        assertEquals(400, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -535,7 +465,7 @@ public class AuthenticationFilterTest {
         filter.doFilter(request("/api/ping", "POST", headers, "--xyz--".getBytes(StandardCharsets.UTF_8)),
                 response, chain());
 
-        assertEquals(400, statusRef[0].intValue());
+        assertEquals(400, response.getStatus());
         assertEquals(0, chainCalls.get());
         assertTrue("the authenticator must not even read a multipart body", custom.bodies.isEmpty());
     }
@@ -553,7 +483,7 @@ public class AuthenticationFilterTest {
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -569,7 +499,7 @@ public class AuthenticationFilterTest {
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -584,7 +514,7 @@ public class AuthenticationFilterTest {
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(200, statusRef[0].intValue());
+        assertEquals(200, response.getStatus());
         assertEquals(1, chainCalls.get());
     }
 
@@ -599,7 +529,7 @@ public class AuthenticationFilterTest {
         headers.put("Authorization", "Bearer token-1");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -633,7 +563,7 @@ public class AuthenticationFilterTest {
         headers.put("X-Custom-Auth", "yes");
         filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
         assertEquals(0, chainCalls.get());
     }
 
@@ -668,7 +598,7 @@ public class AuthenticationFilterTest {
         onlineRecorder.stub("selectOne", entity(true, false, false));
         chainFailure = new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "bad input");
         filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT.getHttpStatus(), statusRef[0].intValue());
+        assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT.getHttpStatus(), response.getStatus());
         assertEquals("chain ran once before the business exception surfaced", 1, chainCalls.get());
     }
 
@@ -676,7 +606,7 @@ public class AuthenticationFilterTest {
     public void testFailingClosedApiWithAlarmTriggersAlarm() throws Exception {
         onlineRecorder.stub("selectOne", entity(false, false, true));
         filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals(401, statusRef[0].intValue());
+        assertEquals(401, response.getStatus());
 
         long deadline = System.currentTimeMillis() + 5000;
         while (alarmService.alarms.isEmpty() && System.currentTimeMillis() < deadline) {
@@ -707,9 +637,9 @@ public class AuthenticationFilterTest {
 
             filter.doFilter(request("/api/ping", "GET", headers), response, chain());
 
-            assertEquals(403, statusRef[0].intValue());
-            assertTrue(responseBody.toString(), responseBody.toString().contains("/api/ping[GET]"));
-            assertFalse(responseBody.toString(), responseBody.toString().contains("{0}"));
+            assertEquals(403, response.getStatus());
+            assertTrue(ServletTestSupport.body(response), ServletTestSupport.body(response).contains("/api/ping[GET]"));
+            assertFalse(ServletTestSupport.body(response), ServletTestSupport.body(response).contains("{0}"));
         } finally {
             cachedField.set(null, previousSource);
             LocaleContextHolder.resetLocaleContext();
@@ -755,7 +685,7 @@ public class AuthenticationFilterTest {
 
         filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
 
-        assertEquals(500, statusRef[0].intValue());
+        assertEquals(500, response.getStatus());
         accessRecorder.awaitInserts(1, 5000);
         AccessRecordEntity record = (AccessRecordEntity) accessRecorder.inserts.get(0)[0];
         assertEquals(Integer.valueOf(500), record.getStatus());
@@ -767,7 +697,7 @@ public class AuthenticationFilterTest {
     public void testUnknownHttpMethodFallsBackToGet() throws Exception {
         onlineRecorder.stub("selectOne", (Object) null, entity(true, false, false));
         filter.doFilter(request("/api/missing", "PROPFIND", new HashMap<String, String>()), response, chain());
-        assertEquals(404, statusRef[0].intValue());
+        assertEquals(404, response.getStatus());
         filter.doFilter(request("/api/ping2", "PROPFIND", new HashMap<String, String>()), response, chain());
         assertEquals(1, chainCalls.get());
     }
@@ -781,14 +711,14 @@ public class AuthenticationFilterTest {
     public void bareApiPathYields404JsonInsteadOfAnException() throws Exception {
         onlineRecorder.stub("selectOne", (Object) null);
         filter.doFilter(request("/api", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals(404, statusRef[0].intValue());
-        assertTrue(responseBody.toString(), responseBody.toString().contains("ERROR_PATH_NOT_EXISTS"));
+        assertEquals(404, response.getStatus());
+        assertTrue(ServletTestSupport.body(response), ServletTestSupport.body(response).contains("ERROR_PATH_NOT_EXISTS"));
         assertEquals(0, chainCalls.get());
 
-        responseBody.getBuffer().setLength(0);
+        response.resetBuffer();
         filter.doFilter(request("/api/", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals("/api/ has no path after the prefix either", 404, statusRef[0].intValue());
-        assertTrue(responseBody.toString(), responseBody.toString().contains("ERROR_PATH_NOT_EXISTS"));
+        assertEquals("/api/ has no path after the prefix either", 404, response.getStatus());
+        assertTrue(ServletTestSupport.body(response), ServletTestSupport.body(response).contains("ERROR_PATH_NOT_EXISTS"));
         assertEquals(0, chainCalls.get());
     }
 
@@ -827,7 +757,7 @@ public class AuthenticationFilterTest {
 
         // the bare prefix behind a context path still ends in the 404 JSON, not in an exception
         filter.doFilter(request("/datapoly/api", "GET", new HashMap<String, String>()), response, chain());
-        assertEquals(404, statusRef[0].intValue());
+        assertEquals(404, response.getStatus());
         assertEquals(2, chainCalls.get());
 
         // what the lookup was asked for, in order: the context path is gone and the /api/ prefix is cut
@@ -880,7 +810,7 @@ public class AuthenticationFilterTest {
             alarmService.failOnTrigger = true;
 
             filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
-            assertEquals(401, statusRef[0].intValue());
+            assertEquals(401, response.getStatus());
 
             String logged = awaitAlarmFailureLog(appender);
             assertNotNull("the alarm failure must reach the log, alarms=" + alarmService.alarms.size(), logged);
