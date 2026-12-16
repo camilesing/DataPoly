@@ -24,18 +24,18 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import jakarta.servlet.ReadListener;
-import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -93,10 +93,8 @@ public class DataApiBodyFaultAnswerTest {
         }
     }
 
-    /** Answers HTTP like AuthenticationFilter expects it and remembers status and body. */
-    private final Integer[] status = {200};
-    private StringWriter responseBody;
-    private HttpServletResponse response;
+    /** Answers HTTP like AuthenticationFilter expects it; status and body are read back from it. */
+    private MockHttpServletResponse response;
 
     // ------------------------------------------------------------------ fixtures
 
@@ -164,28 +162,7 @@ public class DataApiBodyFaultAnswerTest {
             }
         });
 
-        responseBody = new StringWriter();
-        response = (HttpServletResponse) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class}, (proxy, m, a) -> {
-                    switch (m.getName()) {
-                        case "getWriter":
-                            return new PrintWriter(responseBody, true);
-                        case "getStatus":
-                            return status[0];
-                        case "setStatus":
-                            status[0] = (Integer) a[0];
-                            return null;
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == a[0];
-                        case "toString":
-                            return "stubResponse";
-                        default:
-                            // setContentType / setCharacterEncoding / ... have nothing to hold
-                            return null;
-                    }
-                });
+        response = ServletTestSupport.response();
     }
 
     @After
@@ -274,34 +251,11 @@ public class DataApiBodyFaultAnswerTest {
 
     /** Sends {@code body} to the API published at {@code path} through filter and servlet. */
     private void serve(String path, byte[] body) throws Exception {
-        HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (proxy, m, a) -> {
-                    switch (m.getName()) {
-                        case "getRequestURI":
-                            return "/api/" + path;
-                        case "getContextPath":
-                            return "";
-                        case "getMethod":
-                            return "POST";
-                        case "getContentType":
-                            return "application/json";
-                        case "getRemoteAddr":
-                            return "10.0.0.1";
-                        case "getParameterMap":
-                            return Collections.emptyMap();
-                        case "getInputStream":
-                            return servletInputStream(body);
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == a[0];
-                        case "toString":
-                            return "stubRequest";
-                        default:
-                            // headers, query parameters, ... none
-                            return null;
-                    }
-                });
+        // a JSON POST to the API, with no headers and no parameters
+        MockHttpServletRequest request = ServletTestSupport.request("POST", "/api/" + path);
+        request.setContentType("application/json");
+        request.setRemoteAddr("10.0.0.1");
+        request.setContent(body);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         HttpServlet servlet = new HttpApiServlet(service, false);
         try {
@@ -311,43 +265,13 @@ public class DataApiBodyFaultAnswerTest {
         }
     }
 
-    private static ServletInputStream servletInputStream(byte[] body) {
-        ByteArrayInputStream delegate = new ByteArrayInputStream(body);
-        return new ServletInputStream() {
-            @Override
-            public int read() {
-                return delegate.read();
-            }
-
-            @Override
-            public int read(byte[] b, int off, int len) {
-                return delegate.read(b, off, len);
-            }
-
-            @Override
-            public boolean isFinished() {
-                return delegate.available() == 0;
-            }
-
-            @Override
-            public boolean isReady() {
-                return true;
-            }
-
-            @Override
-            public void setReadListener(ReadListener readListener) {
-                // no async support needed
-            }
-        };
-    }
-
     private static byte[] utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
     /** The business code of the JSON envelope that was answered. */
     private Integer answeredCode() {
-        JSONObject answer = JSONUtil.parseObj(responseBody.toString());
+        JSONObject answer = JSONUtil.parseObj(ServletTestSupport.body(response));
         return answer.getInt("code");
     }
 
@@ -374,9 +298,9 @@ public class DataApiBodyFaultAnswerTest {
     public void aWellFormedBodyIsServedWithTheEnginesAnswer() throws Exception {
         serve("probe", utf8("{\"name\": \"ok\"}"));
 
-        Assert.assertEquals(200, status[0].intValue());
+        Assert.assertEquals(200, response.getStatus());
         Assert.assertEquals(Integer.valueOf(ResponseErrorCode.SUCCESS.getCode()), answeredCode());
-        Assert.assertEquals("from-engine", JSONUtil.parseObj(responseBody.toString()).get("data"));
+        Assert.assertEquals("from-engine", JSONUtil.parseObj(ServletTestSupport.body(response)).get("data"));
         Assert.assertEquals("the body reached the engine", "ok", engine.paramCalls.get(0).get("name"));
         awaitRecords(1);
         Assert.assertEquals(Integer.valueOf(200), ((AccessRecordEntity) accessRecords.get(0)[0]).getStatus());
@@ -395,7 +319,7 @@ public class DataApiBodyFaultAnswerTest {
     public void aMissingRequiredParameterIsA400ThatRunsNothing() throws Exception {
         serve("probe", utf8("{}"));
 
-        Assert.assertEquals(400, status[0].intValue());
+        Assert.assertEquals(400, response.getStatus());
         Assert.assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_INVALID_ARGUMENT.getCode()), answeredCode());
         Assert.assertTrue("the engine must not run", engine.paramCalls.isEmpty());
         awaitRecords(1);
@@ -413,10 +337,10 @@ public class DataApiBodyFaultAnswerTest {
     public void aJsonBodyThatDoesNotParseIsA400ThatRunsNothing() throws Exception {
         serve("probe", utf8("{\"name\": \"s3cret-7f31\""));
 
-        Assert.assertEquals(400, status[0].intValue());
+        Assert.assertEquals(400, response.getStatus());
         Assert.assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_INVALID_ARGUMENT.getCode()), answeredCode());
         Assert.assertFalse("the parser's message quotes the body: none of it may reach the answer",
-                responseBody.toString().contains("s3cret-7f31"));
+                ServletTestSupport.body(response).contains("s3cret-7f31"));
         Assert.assertTrue("the engine must never run for a body that does not parse",
                 engine.paramCalls.isEmpty());
 
@@ -439,11 +363,11 @@ public class DataApiBodyFaultAnswerTest {
 
         serve("http-probe", utf8("{\"name\": \"x\"}"));
 
-        Assert.assertEquals(200, status[0].intValue());
+        Assert.assertEquals(200, response.getStatus());
         Assert.assertEquals("the engine ran and its empty answer is served",
                 1, engine.paramCalls.size());
-        Assert.assertTrue("an empty result, not an error envelope: " + responseBody,
-                responseBody.toString().contains("[]"));
+        Assert.assertTrue("an empty result, not an error envelope: " + ServletTestSupport.body(response),
+                ServletTestSupport.body(response).contains("[]"));
         awaitRecords(1);
         Assert.assertEquals(Integer.valueOf(200),
                 ((AccessRecordEntity) accessRecords.get(0)[0]).getStatus());

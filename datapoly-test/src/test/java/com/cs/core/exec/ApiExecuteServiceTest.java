@@ -25,13 +25,15 @@ import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.ServletTestSupport;
+import com.cs.testing.StubMappers;
+import org.springframework.mock.web.MockHttpServletRequest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -167,34 +169,6 @@ public class ApiExecuteServiceTest {
         }
     }
 
-    static class StubServletInputStream extends ServletInputStream {
-        private final ByteArrayInputStream buffer;
-
-        StubServletInputStream(byte[] bytes) {
-            this.buffer = new ByteArrayInputStream(bytes);
-        }
-
-        @Override
-        public boolean isFinished() {
-            return buffer.available() == 0;
-        }
-
-        @Override
-        public boolean isReady() {
-            return true;
-        }
-
-        @Override
-        public void setReadListener(jakarta.servlet.ReadListener readListener) {
-            // no async support needed
-        }
-
-        @Override
-        public int read() {
-            return buffer.read();
-        }
-    }
-
     // ------------------------------------------------------------------ fixtures
 
     private static final long DS_ID = 91002L;
@@ -308,46 +282,42 @@ public class ApiExecuteServiceTest {
                 .build();
     }
 
+    /**
+     * A {@code method} request of {@code contentType} whose body is {@code body}, carrying the given
+     * query parameters and headers; with {@code failBodyRead} the body stream fails to open at all.
+     * The body is served through {@code getInputStream} alone: handed to the mock as content, a form
+     * content type would make it parse the body into the parameters behind the service's back.
+     */
     private static HttpServletRequest request(String method, String contentType, byte[] body,
                                               Map<String, String[]> queryParams, Map<String, String[]> headers,
                                               boolean failBodyRead) {
-        return (HttpServletRequest) Proxy.newProxyInstance(ApiExecuteServiceTest.class.getClassLoader(),
-                new Class[]{HttpServletRequest.class}, (proxy, proxyMethod, args) -> {
-                    String name = proxyMethod.getName();
-                    if ("getMethod".equals(name)) {
-                        return method;
-                    }
-                    if ("getContentType".equals(name)) {
-                        return contentType;
-                    }
-                    if ("getInputStream".equals(name)) {
-                        if (failBodyRead) {
+        if (failBodyRead) {
+            // a proxy, because the mock's getInputStream declares no IOException to throw, and the
+            // service's mapping of a stream that fails to open is what this case is about
+            return (HttpServletRequest) Proxy.newProxyInstance(ApiExecuteServiceTest.class.getClassLoader(),
+                    new Class[]{HttpServletRequest.class}, (proxy, proxyMethod, args) -> {
+                        if ("getMethod".equals(proxyMethod.getName())) {
+                            return method;
+                        }
+                        if ("getContentType".equals(proxyMethod.getName())) {
+                            return contentType;
+                        }
+                        if ("getInputStream".equals(proxyMethod.getName())) {
                             throw new IOException("broken body stream");
                         }
-                        return new StubServletInputStream(null == body ? new byte[0] : body);
-                    }
-                    if ("getParameterValues".equals(name)) {
-                        return queryParams.get((String) args[0]);
-                    }
-                    if ("getParameter".equals(name)) {
-                        String[] values = queryParams.get((String) args[0]);
-                        return (null == values || 0 == values.length) ? null : values[0];
-                    }
-                    if ("getHeaders".equals(name)) {
-                        String[] values = headers.get((String) args[0]);
-                        return Collections.enumeration(null == values ? Collections.emptyList() : Arrays.asList(values));
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(name)) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubHttpServletRequest";
-                    }
-                    return null;
-                });
+                        return StubMappers.defaultValue(proxyMethod.getReturnType());
+                    });
+        }
+        MockHttpServletRequest request = new MockHttpServletRequest(method, "/x") {
+            @Override
+            public ServletInputStream getInputStream() {
+                return ServletTestSupport.inputStream(null == body ? new byte[0] : body);
+            }
+        };
+        request.setContentType(contentType);
+        queryParams.forEach((name, values) -> request.addParameter(name, values));
+        headers.forEach((name, values) -> Arrays.stream(values).forEach(value -> request.addHeader(name, value)));
+        return request;
     }
 
     private static byte[] utf8(String text) {
