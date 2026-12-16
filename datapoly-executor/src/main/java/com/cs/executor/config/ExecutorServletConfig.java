@@ -5,6 +5,7 @@ package com.cs.executor.config;
 import com.cs.common.consts.Constants;
 import com.cs.core.exec.ApiExecuteService;
 import com.cs.core.servlet.AuthenticationFilter;
+import com.cs.core.servlet.TraceIdFilter;
 import com.cs.executor.filter.GatewaySourceFilter;
 import com.cs.executor.model.HttpApiServlet;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,20 @@ public class ExecutorServletConfig {
 
     @Resource
     private GatewaySourceFilter gatewaySourceFilter;
+
+    /**
+     * Trace id → MDC: first in the chain, before the source check, so that even a rejected direct
+     * access is logged under the id the gateway stamped on the request. Order, URL pattern and
+     * dispatcher types come from the filter itself — the manager registers the very same bean.
+     *
+     * @return FilterRegistrationBean
+     */
+    @Bean
+    public FilterRegistrationBean traceIdFilterRegistrationBean() {
+        FilterRegistrationBean registrationBean = TraceIdFilter.registration();
+        log.info("Register traceIdFilter for /* UrlPatterns, and order is {}", registrationBean.getOrder());
+        return registrationBean;
+    }
 
     /**
      * Gateway source check: rejects direct access that bypasses the gateway (S2)

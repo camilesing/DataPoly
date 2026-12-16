@@ -39,7 +39,7 @@
     </appender>
 
     <!-- 异步化：root 只挂下面两个 AsyncAppender，STDOUT / FILE 本身不再直接挂到 root。
-         gateway 每个请求都会由 ClientAddressFilter 写一行 INFO 访问日志，原先同步落在 FILE（磁盘 I/O）与
+         gateway 每个请求都会由 ClientAddressFilter 写两行 INFO 访问日志（进入 + 完成，含 traceId），原先同步落在 FILE（磁盘 I/O）与
          STDOUT（容器里 stdout 是管道，读端一慢写入就阻塞）上，占用的是 Netty 事件循环线程；异步后日志事件
          先入队列，由各自的工作线程写出，请求线程不再等 I/O。三个显式参数定的是「压力下丢什么、绝不丢什么」：
            queueSize=8192            突发缓冲约 8 千行（每行数百字节，最多几 MB），远大于缺省的 256；

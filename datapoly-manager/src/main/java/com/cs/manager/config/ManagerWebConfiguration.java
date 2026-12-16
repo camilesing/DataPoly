@@ -2,11 +2,28 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.config;
 
+import com.cs.core.servlet.TraceIdFilter;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.*;
 
+@Slf4j
 @Configuration
 public class ManagerWebConfiguration implements WebMvcConfigurer {
+
+    /**
+     * Trace id → MDC: first in the chain — before the Spring Security chain, so the 401/403 it
+     * writes are logged under the id too. Order, URL pattern and dispatcher types come from the
+     * filter itself — the executor registers the very same bean.
+     */
+    @Bean
+    public FilterRegistrationBean traceIdFilterRegistrationBean() {
+        FilterRegistrationBean registrationBean = TraceIdFilter.registration();
+        log.info("Register traceIdFilter for /* UrlPatterns, and order is {}", registrationBean.getOrder());
+        return registrationBean;
+    }
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {

@@ -22,6 +22,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Schedulers;
 
 import jakarta.annotation.Resource;
@@ -38,6 +39,12 @@ import java.util.regex.Pattern;
  * the access record) and {@code X-DATAPOLY-Client-IP} (the client address as seen here, for the
  * services' lockout keys; see {@code ClientAddressResolver}). The client address is the TCP peer of
  * the gateway's own connection, never a header the client sent.
+ *
+ * <p>It is also where every request gets its trace id ({@code X-DATAPOLY-Trace-Id}, minted here and
+ * overwriting whatever the caller sent), and the bookends of the request in the log: one line when
+ * the request is let through, one when the answer has gone out — with the status and the time it
+ * took. The services behind bind the id to their MDC, so the id is what ties the three logs
+ * together; see {@code TraceIdFilter}.
  */
 @Slf4j
 @Component
@@ -81,35 +88,55 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest request = exchange.getRequest();
+        String clientHostAddr = request.getRemoteAddress().getHostString();
+        // One id per request, minted here — the entry point — never taken from the caller: whatever
+        // it sent is overwritten, so no caller picks the id its logs are searched by (the policy of
+        // the client address header below). It rides the request to the routed service, comes back
+        // on the response, and ends both of this filter's lines for the request.
+        String traceId = TraceIdUtils.generate();
+        long startNanos = System.nanoTime();
+        ServerHttpResponse response = exchange.getResponse();
+        // Written last, at commit: the routed service's headers have been copied in by then
+        response.beforeCommit(() -> {
+            response.getHeaders().set(Constants.REQUEST_HEADER_TRACE_ID, traceId);
+            return Mono.empty();
+        });
+
+        Mono<Void> forwarded;
         if (firewallFilterService.isLoaded()) {
             // Fast path: rules loaded, canAccess is pure in-memory check, run directly on the event loop
-            return doFilter(exchange, chain, firewallFilterService.canAccess(
-                    exchange.getRequest().getRemoteAddress().getHostString()));
+            forwarded = doFilter(exchange, chain, firewallFilterService.canAccess(clientHostAddr), traceId);
+        } else {
+            // Cold path: rules not yet loaded; blocking JDBC inside canAccess is offloaded to boundedElastic, never the event loop (A6)
+            forwarded = Mono.fromCallable(() -> firewallFilterService.canAccess(clientHostAddr))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .flatMap(allowed -> doFilter(exchange, chain, allowed, traceId))
+                    .onErrorResume(t -> {
+                        // fail-closed: reject when rules unavailable (503); exception details go to logs only (H1 style)
+                        log.error("Firewall rules unavailable for client : {}, path : {}, traceId : {}", clientHostAddr,
+                                request.getURI().getPath(), traceId, t);
+                        Locale locale = LocaleUtils.resolveLocale(request);
+                        ResultEntity data = ResultEntity.failed(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+                                I18nUtils.getMessage("exception.ERROR_INTERNAL_ERROR", locale));
+                        return writeJson(response, data, HttpStatus.SERVICE_UNAVAILABLE);
+                    });
         }
-        // Cold path: rules not yet loaded; blocking JDBC inside canAccess is offloaded to boundedElastic, never the event loop (A6)
-        String clientHostAddr = exchange.getRequest().getRemoteAddress().getHostString();
-        return Mono.fromCallable(() -> firewallFilterService.canAccess(clientHostAddr))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(allowed -> doFilter(exchange, chain, allowed))
-                .onErrorResume(t -> {
-                    // fail-closed: reject when rules unavailable (503); exception details go to logs only (H1 style)
-                    log.error("Firewall rules unavailable for client : {}, path : {}", clientHostAddr,
-                            exchange.getRequest().getURI().getPath(), t);
-                    Locale locale = LocaleUtils.resolveLocale(exchange.getRequest());
-                    ResultEntity data = ResultEntity.failed(ResponseErrorCode.ERROR_INTERNAL_ERROR,
-                            I18nUtils.getMessage("exception.ERROR_INTERNAL_ERROR", locale));
-                    return writeJson(exchange.getResponse(), data, HttpStatus.SERVICE_UNAVAILABLE);
-                });
+        // The bookend of the access line: written when the answer has gone out, the chain gave up or
+        // the caller went away — carrying what the access line cannot know: the status and the time
+        return forwarded.doFinally(signal -> logCompleted(request, response, traceId, startNanos, signal));
     }
 
-    private Mono<Void> doFilter(ServerWebExchange exchange, GatewayFilterChain chain, boolean accessible) {
+    private Mono<Void> doFilter(ServerWebExchange exchange, GatewayFilterChain chain, boolean accessible,
+                                String traceId) {
         ServerHttpRequest request = exchange.getRequest();
         ServerHttpResponse response = exchange.getResponse();
         String path = request.getURI().getPath();
         String method = request.getMethod().name();
         String clientHostAddr = request.getRemoteAddress().getHostString();
         if (!accessible) {
-            log.info("Forbidden access for client : {}, path : {}, method : {}", clientHostAddr, path, method);
+            log.info("Forbidden access for client : {}, path : {}, method : {}, traceId : {}",
+                    clientHostAddr, path, method, traceId);
             Locale locale = LocaleUtils.resolveLocale(request);
             String message = I18nUtils.getMessage("exception.ERROR_CLIENT_FORBIDDEN", locale) + ", " + clientHostAddr;
             ResultEntity data = ResultEntity.failed(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, message);
@@ -117,7 +144,7 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
         }
 
         if (TOKEN_PATH.equals(tokenPath(path)) && !isTokenRequestAllowed(clientHostAddr)) {
-            log.warn("Token generate rate limited for client : {}", clientHostAddr);
+            log.warn("Token generate rate limited for client : {}, traceId : {}", clientHostAddr, traceId);
             Locale locale = LocaleUtils.resolveLocale(request);
             ResultEntity data = ResultEntity.failed(
                     ResponseErrorCode.ERROR_TOO_MANY_REQUESTS,
@@ -125,9 +152,13 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
             return writeJson(response, data, HttpStatus.TOO_MANY_REQUESTS);
         }
 
-        log.info("access api from client : {}, path : {}, method : {}", clientHostAddr, path, method);
+        log.info("access api from client : {}, path : {}, method : {}, traceId : {}",
+                clientHostAddr, path, method, traceId);
         ServerHttpRequest newRequest = request.mutate()
                 .header(Constants.REQUEST_HEADER_GATEWAY_IP, InetUtils.getLocalIpStr())
+                // The trace id as a single value, for the same reason as the client address: the
+                // caller's own spelling of it is gone from the routed request
+                .header(Constants.REQUEST_HEADER_TRACE_ID, traceId)
                 // The client address this gateway saw, so the services behind it can key their lockouts on
                 // the client instead of on the gateway. Set, never appended: the builder replaces every
                 // value under this name, whichever spelling the caller used, so what the caller sent does
@@ -136,6 +167,34 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
                 .header(Constants.REQUEST_HEADER_CLIENT_IP, clientHostAddr)
                 .build();
         return chain.filter(exchange.mutate().request(newRequest).build());
+    }
+
+    /**
+     * The line that closes the request, whatever became of it. INFO when the answer went out (or
+     * the caller went away), WARN when the chain failed — WARN is never dropped by the async
+     * appenders, so a failed request always leaves this line. The status is the one set on the
+     * response, {@code -} when none was (nothing was written); the time is seconds, to the
+     * millisecond, from the top of this filter to the end of the chain.
+     */
+    void logCompleted(ServerHttpRequest request, ServerHttpResponse response, String traceId,
+                      long startNanos, SignalType signal) {
+        HttpStatusCode status = response.getStatusCode();
+        Object[] args = {
+                request.getRemoteAddress().getHostString(), request.getURI().getPath(),
+                request.getMethod().name(), null == status ? "-" : status.value(),
+                elapsedSeconds(startNanos), signal, traceId};
+        if (SignalType.ON_ERROR == signal) {
+            log.warn("access api completed, client : {}, path : {}, method : {}, status : {}, cost : {} s, "
+                    + "signal : {}, traceId : {}", args);
+        } else {
+            log.info("access api completed, client : {}, path : {}, method : {}, status : {}, cost : {} s, "
+                    + "signal : {}, traceId : {}", args);
+        }
+    }
+
+    /** Seconds since {@code startNanos}, with three decimals and a point — the same in every locale. */
+    static String elapsedSeconds(long startNanos) {
+        return String.format(Locale.ROOT, "%.3f", (System.nanoTime() - startNanos) / 1_000_000_000d);
     }
 
     /**

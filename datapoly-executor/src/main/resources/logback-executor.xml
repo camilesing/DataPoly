@@ -7,8 +7,8 @@
     <!-- 控制台输出 -->
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
-            <!--格式化输出：%d表示日期，%thread表示线程名，%-5level：级别从左显示5个字符宽度%msg：日志消息，%n是换行符-->
-            <pattern>[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%-5level] [%thread] [%logger{50}] - %msg%n</pattern>
+            <!--格式化输出：%d表示日期，%thread表示线程名，%X{traceId}是请求链路ID（MDC，由TraceIdFilter绑定，与gateway日志里的traceId一致；启动、定时任务等无请求上下文的线程为空[]），%-5level：级别从左显示5个字符宽度%msg：日志消息，%n是换行符-->
+            <pattern>[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%-5level] [%thread] [%X{traceId}] [%logger{50}] - %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>
@@ -32,8 +32,8 @@
             <totalSizeCap>10GB</totalSizeCap>
         </rollingPolicy>
         <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
-            <!--格式化输出：%d表示日期，%thread表示线程名，%-5level：级别从左显示5个字符宽度%msg：日志消息，%n是换行符-->
-            <pattern>[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%-5level] [%thread] [%logger{50}] - %msg%n</pattern>
+            <!--格式化输出：%d表示日期，%thread表示线程名，%X{traceId}是请求链路ID（MDC，由TraceIdFilter绑定，与gateway日志里的traceId一致；启动、定时任务等无请求上下文的线程为空[]），%-5level：级别从左显示5个字符宽度%msg：日志消息，%n是换行符-->
+            <pattern>[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%-5level] [%thread] [%X{traceId}] [%logger{50}] - %msg%n</pattern>
             <charset>UTF-8</charset>
         </encoder>
     </appender>

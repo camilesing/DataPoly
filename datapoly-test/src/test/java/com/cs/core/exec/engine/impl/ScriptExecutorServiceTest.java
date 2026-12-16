@@ -2,11 +2,17 @@
 package com.cs.core.exec.engine.impl;
 
 import cn.hutool.extra.spring.SpringUtil;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.cs.common.consts.Constants;
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.service.DisplayRecord;
+import com.cs.common.util.TraceIdUtils;
 import com.cs.core.driver.DriverLoadService;
 import com.cs.core.exec.ExecutorMetadataCache;
 import com.cs.core.exec.logger.DebugExecuteLogger;
@@ -18,6 +24,8 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
 
@@ -428,6 +436,49 @@ public class ScriptExecutorServiceTest {
                     recorded + 1, DebugExecuteLogger.get().size());
         } finally {
             DebugExecuteLogger.clear();
+        }
+    }
+
+    /**
+     * The script runs on a pool thread; the trace id lives in the MDC of the request thread. It is
+     * handed over with the debug records, so the db module's {@code ExecuteSQL} lines of this
+     * request carry the request's id — and the id does not linger on the pool thread afterwards.
+     */
+    @Test
+    public void theRequestTraceIdReachesTheScriptThreadAndLeavesItAgain() {
+        String traceId = TraceIdUtils.generate();
+        Logger dbLogger = (Logger) LoggerFactory.getLogger(DbVarModule.class);
+        Level previousLevel = dbLogger.getLevel();
+        ListAppender<ILoggingEvent> lines = new ListAppender<>();
+        dbLogger.setLevel(Level.INFO); // the suite may have left the root logger above INFO
+        lines.start();
+        dbLogger.addAppender(lines);
+        MDC.put(Constants.TRACE_ID_MDC_KEY, traceId);
+        try {
+            Assert.assertEquals(3, ((Number) run("return db.selectCount('select id from t_user')")).intValue());
+            Assert.assertFalse(lines.list.isEmpty());
+            for (ILoggingEvent event : lines.list) {
+                Assert.assertTrue(event.getFormattedMessage(), event.getFormattedMessage().startsWith("ExecuteSQL [db.selectCount]"));
+                Assert.assertEquals("the ExecuteSQL line is filed under the request",
+                        traceId, event.getMDCPropertyMap().get(Constants.TRACE_ID_MDC_KEY));
+            }
+
+            // a script outside any request: no id on the pool threads that just carried one
+            MDC.clear();
+            lines.list.clear();
+            for (int i = 0; i < Runtime.getRuntime().availableProcessors() + 2; i++) {
+                run("return db.selectCount('select id from t_user')");
+            }
+            Assert.assertFalse(lines.list.isEmpty());
+            for (ILoggingEvent event : lines.list) {
+                Assert.assertNull("no id may linger on a pool thread: " + event.getMDCPropertyMap(),
+                        event.getMDCPropertyMap().get(Constants.TRACE_ID_MDC_KEY));
+            }
+        } finally {
+            MDC.clear();
+            dbLogger.detachAppender(lines);
+            lines.stop();
+            dbLogger.setLevel(previousLevel);
         }
     }
 

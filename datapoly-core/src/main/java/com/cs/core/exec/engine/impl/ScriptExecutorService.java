@@ -3,6 +3,7 @@
 package com.cs.core.exec.engine.impl;
 
 import cn.hutool.extra.spring.SpringUtil;
+import com.cs.common.consts.Constants;
 import com.cs.common.enums.*;
 import com.cs.common.exception.*;
 import com.cs.common.service.DisplayRecord;
@@ -16,6 +17,7 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import groovy.lang.*;
 import org.codehaus.groovy.control.CompilationFailedException;
+import org.slf4j.MDC;
 import org.springframework.core.env.Environment;
 
 import java.util.*;
@@ -171,17 +173,24 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             // the debug panel's records live in a ThreadLocal on the request thread; hand the list
             // to the pool thread, otherwise log/db modules append to nothing and the panel stays empty
             final List<DisplayRecord> debugRecords = DebugExecuteLogger.current();
+            // the trace id lives in the MDC of the request thread; handed over the same way, so the
+            // script's own log/db lines (ExecuteSQL above all) are filed under the request they belong to
+            final String traceId = MDC.get(Constants.TRACE_ID_MDC_KEY);
             try {
                 future = SCRIPT_EXECUTOR.submit(() -> {
                     try {
                         DebugExecuteLogger.adopt(debugRecords);
+                        if (null != traceId) {
+                            MDC.put(Constants.TRACE_ID_MDC_KEY, traceId);
+                        }
                         return (Object) groovyShell.evaluate(entity.getSqlText());
                     } finally {
                         // same thread that began the transaction: releases pooled connections of
                         // scripts that never called tx.commit()/tx.rollback()
                         TxVarModule.rollbackLeftoversOnCurrentThread();
-                        // the request thread's list must not leak into this pool thread's next task
+                        // the request thread's list and id must not leak into this pool thread's next task
                         DebugExecuteLogger.adopt(null);
+                        MDC.remove(Constants.TRACE_ID_MDC_KEY);
                     }
                 });
                 results.add(future.get(timeoutSeconds, TimeUnit.SECONDS));

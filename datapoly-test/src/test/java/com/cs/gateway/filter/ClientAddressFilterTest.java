@@ -1,17 +1,23 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.gateway.filter;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.cs.common.consts.Constants;
 import com.cs.core.gateway.FirewallFilterService;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.server.RequestPath;
@@ -37,12 +43,18 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
 
@@ -509,7 +521,217 @@ public class ClientAddressFilterTest {
         assertEquals(1, firewall.refreshCalls);
     }
 
+    /* ---------------------------------- trace id ---------------------------------- */
+
+    private static final Pattern TRACE_ID_TAIL = Pattern.compile("traceId : (\\S+)$");
+    private static final String UUID = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+
+    /**
+     * The id is the gateway's, minted per request, and the caller's spelling of the header is gone
+     * from the routed request — the policy of the client address header — so no caller picks the id
+     * its own logs are searched by, nor hides in another request's.
+     */
+    @Test
+    public void theForwardedRequestCarriesOneFreshTraceIdWhateverTheCallerSent() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/demo")
+                .remoteAddress(new InetSocketAddress("203.0.113.7", 34567))
+                .header("x-datapoly-trace-id", "forged-by-the-caller")
+                .header("X-Datapoly-Trace-Id", "also-forged", "and-this"));
+
+        filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+        HttpHeaders seen = chain.calls.get(0).getRequest().getHeaders();
+        List<String> spellings = seen.keySet().stream()
+                .filter(Constants.REQUEST_HEADER_TRACE_ID::equalsIgnoreCase).toList();
+        assertEquals("one spelling of the name", Collections.singletonList(Constants.REQUEST_HEADER_TRACE_ID), spellings);
+        String traceId = seen.getFirst(Constants.REQUEST_HEADER_TRACE_ID);
+        assertNotEquals("the caller's value does not survive", "forged-by-the-caller", traceId);
+        assertTrue("a canonical UUID: " + traceId, traceId.matches(UUID));
+        // the incoming request is never written to
+        assertEquals("forged-by-the-caller", exchange.getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+    }
+
+    @Test
+    public void everyRequestGetsItsOwnTraceId() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < 50; i++) {
+            FakeExchange exchange = exchange("POST", "/api/demo", "203.0.113.7");
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+            ids.add(chain.calls.get(i).getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+        }
+        assertEquals("one id per request", 50, ids.size());
+    }
+
+    /** The caller gets the id back with the answer, so a report of a failing call can name it. */
+    @Test
+    public void theCallerGetsTheTraceIdBackWithTheAnswer() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/demo")
+                .remoteAddress(new InetSocketAddress("203.0.113.7", 34567)));
+        AtomicReference<ServerWebExchange> routed = new AtomicReference<>();
+        GatewayFilterChain answering = passing -> {
+            routed.set(passing);
+            return passing.getResponse().writeWith(Mono.just(
+                    passing.getResponse().bufferFactory().wrap("ok".getBytes(StandardCharsets.UTF_8))));
+        };
+
+        filter.filter(exchange, answering).block(Duration.ofSeconds(5));
+
+        assertTrue(exchange.getResponse().isCommitted());
+        assertEquals("the response carries the id the routed request carried",
+                routed.get().getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID),
+                exchange.getResponse().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+    }
+
+    /**
+     * The two lines of one request: the access line when it is let through, and the line that
+     * closes it — the same id on both, and on the closing one what the access line cannot know:
+     * the status and the seconds it took.
+     */
+    @Test
+    public void accessAndCompletionLinesShareTheTraceIdAndCloseWithStatusAndCost() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/bps_is_new_merchant")
+                .remoteAddress(new InetSocketAddress("10.6.144.70", 34567)));
+        AtomicReference<ServerWebExchange> routed = new AtomicReference<>();
+        GatewayFilterChain answering = passing -> {
+            routed.set(passing);
+            passing.getResponse().setStatusCode(HttpStatus.OK);
+            return passing.getResponse().writeWith(Mono.just(
+                    passing.getResponse().bufferFactory().wrap("ok".getBytes(StandardCharsets.UTF_8))));
+        };
+
+        try (CapturedLines lines = CapturedLines.attach()) {
+            filter.filter(exchange, answering).block(Duration.ofSeconds(5));
+
+            List<ILoggingEvent> events = lines.events();
+            assertEquals(lines.messages().toString(), 2, events.size());
+            String access = events.get(0).getFormattedMessage();
+            assertEquals(Level.INFO, events.get(0).getLevel());
+            assertTrue(access, access.startsWith(
+                    "access api from client : 10.6.144.70, path : /api/bps_is_new_merchant, method : POST, traceId : "));
+            Matcher tail = TRACE_ID_TAIL.matcher(access);
+            assertTrue(access, tail.find());
+            String traceId = tail.group(1);
+            assertEquals("the id on the lines is the one on the routed request",
+                    traceId, routed.get().getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+            String done = events.get(1).getFormattedMessage();
+            assertEquals(Level.INFO, events.get(1).getLevel());
+            assertTrue(done, done.matches("access api completed, client : 10\\.6\\.144\\.70, path : /api/bps_is_new_merchant, "
+                    + "method : POST, status : 200, cost : \\d+\\.\\d{3} s, signal : onComplete, traceId : " + traceId));
+        }
+    }
+
+    /** A refused request is closed the same way: its refusal line and its completion line share the id. */
+    @Test
+    public void aRefusedRequestIsClosedUnderTheSameTraceId() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = false;
+        try (CapturedLines lines = CapturedLines.attach()) {
+            FakeExchange exchange = exchange("POST", "/api/x", "10.9.9.9");
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+            List<String> messages = lines.messages();
+            assertEquals(messages.toString(), 2, messages.size());
+            assertTrue(messages.get(0), messages.get(0).startsWith(
+                    "Forbidden access for client : 10.9.9.9, path : /api/x, method : POST, traceId : "));
+            Matcher tail = TRACE_ID_TAIL.matcher(messages.get(0));
+            assertTrue(messages.get(0), tail.find());
+            assertTrue(messages.get(1), messages.get(1).matches("access api completed, client : 10\\.9\\.9\\.9, path : /api/x, "
+                    + "method : POST, status : 403, cost : \\d+\\.\\d{3} s, signal : onComplete, traceId : " + tail.group(1)));
+        }
+    }
+
+    /**
+     * A chain that fails still closes the request — with a WARN line, the level the async appenders
+     * never drop — and the failure itself still reaches Spring Cloud Gateway's error handling.
+     */
+    @Test
+    public void aFailingChainClosesTheRequestWithAWarnLineAndTheFailureStillPropagates() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        GatewayFilterChain failing = passing -> Mono.error(new IllegalStateException("downstream down"));
+        try (CapturedLines lines = CapturedLines.attach()) {
+            FakeExchange exchange = exchange("POST", "/api/x", "10.9.9.9");
+            try {
+                filter.filter(exchange, failing).block(Duration.ofSeconds(5));
+                fail("the failure must reach Spring Cloud Gateway's error handling");
+            } catch (RuntimeException expected) {
+                // rethrown by block(), as before the completion line existed
+            }
+
+            List<ILoggingEvent> events = lines.events();
+            assertEquals(lines.messages().toString(), 2, events.size());
+            Matcher tail = TRACE_ID_TAIL.matcher(events.get(0).getFormattedMessage());
+            assertTrue(tail.find());
+            String done = events.get(1).getFormattedMessage();
+            assertEquals(Level.WARN, events.get(1).getLevel());
+            assertTrue(done, done.matches("access api completed, client : 10\\.9\\.9\\.9, path : /api/x, method : POST, "
+                    + "status : -, cost : \\d+\\.\\d{3} s, signal : onError, traceId : " + tail.group(1)));
+        }
+    }
+
+    /** Seconds with three decimals and a point — the same in every locale, so the logs stay greppable. */
+    @Test
+    public void elapsedSecondsAreWrittenWithAPointInEveryLocale() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.GERMANY); // German writes a decimal with a comma
+            assertEquals("0.000", ClientAddressFilter.elapsedSeconds(System.nanoTime()));
+            String oneAndAHalf = ClientAddressFilter.elapsedSeconds(System.nanoTime() - 1_500_000_000L);
+            assertTrue(oneAndAHalf, oneAndAHalf.startsWith("1.50"));
+        } finally {
+            Locale.setDefault(previous);
+        }
+    }
+
     /* ---------------------------------- helpers ---------------------------------- */
+
+    /**
+     * What {@code ClientAddressFilter}'s logger prints while attached; detached on close. The
+     * logger's level is pinned to INFO while attached: a Spring context started earlier in the
+     * suite with {@code logging.level.root=WARN} reconfigures the global Logback context for good
+     * (ManagementPortIsolationTest), and the access lines this capture is for are INFO.
+     */
+    private static final class CapturedLines implements AutoCloseable {
+
+        private static final Logger LOGGER = (Logger) LoggerFactory.getLogger(ClientAddressFilter.class);
+        private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        private final Level previousLevel = LOGGER.getLevel();
+
+        static CapturedLines attach() {
+            CapturedLines captured = new CapturedLines();
+            LOGGER.setLevel(Level.INFO);
+            captured.appender.start();
+            LOGGER.addAppender(captured.appender);
+            return captured;
+        }
+
+        List<ILoggingEvent> events() {
+            return new ArrayList<>(appender.list);
+        }
+
+        List<String> messages() {
+            List<String> messages = new ArrayList<>();
+            for (ILoggingEvent event : events()) {
+                messages.add(event.getFormattedMessage());
+            }
+            return messages;
+        }
+
+        @Override
+        public void close() {
+            LOGGER.detachAppender(appender);
+            appender.stop();
+            LOGGER.setLevel(previousLevel);
+        }
+    }
 
     private void inject(String name, Object value) throws Exception {
         Field field = ClientAddressFilter.class.getDeclaredField(name);

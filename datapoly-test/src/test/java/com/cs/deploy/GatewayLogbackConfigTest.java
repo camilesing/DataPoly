@@ -34,8 +34,9 @@ import java.util.concurrent.BlockingQueue;
 import static org.junit.Assert.*;
 
 /**
- * The gateway ships one synchronous INFO line per request ({@code ClientAddressFilter}); its logback
- * configuration must keep that I/O off the request thread. The real {@code logback-gateway.xml} is
+ * The gateway ships two synchronous INFO lines per request ({@code ClientAddressFilter}: the access
+ * line and the completion line, both with the trace id); its logback configuration must keep that
+ * I/O off the request thread. The real {@code logback-gateway.xml} is
  * configured here (only the log directory and the runtime file scan are neutralised) and the
  * appenders are checked for what they promise: under pressure INFO may be dropped, WARN and ERROR
  * are never dropped.

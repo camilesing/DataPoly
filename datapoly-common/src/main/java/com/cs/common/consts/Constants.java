@@ -18,6 +18,20 @@ public abstract class Constants {
      */
     public static final String REQUEST_HEADER_CLIENT_IP = "X-DATAPOLY-Client-IP";
 
+    /**
+     * The id that ties the log lines of one request together across gateway → executor/manager.
+     * Minted by the gateway's {@code ClientAddressFilter} for every request (over whatever the
+     * caller sent), carried on the routed request and written back on the response. Correlation
+     * only: no decision reads it. The servlet services bind it to the MDC ({@link #TRACE_ID_MDC_KEY}).
+     */
+    public static final String REQUEST_HEADER_TRACE_ID = "X-DATAPOLY-Trace-Id";
+
+    /**
+     * The MDC key the trace id is bound to on the servlet services' request thread; the logback
+     * patterns print it as {@code [%X{traceId}]}.
+     */
+    public static final String TRACE_ID_MDC_KEY = "traceId";
+
     public static final String PARAM_PAGE_NUMBER = "apiPageNum";
     public static final String PARAM_PAGE_SIZE = "apiPageSize";
 
