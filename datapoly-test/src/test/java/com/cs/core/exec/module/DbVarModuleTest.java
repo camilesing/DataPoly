@@ -5,6 +5,7 @@ import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.testing.fixtures.H2TestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 
@@ -29,7 +30,7 @@ public class DbVarModuleTest {
     @Before
     public void setUp() throws Exception {
         dataSource = new HikariDataSource();
-        dataSource.setJdbcUrl("jdbc:h2:mem:dbVarModuleDb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        dataSource.setJdbcUrl(H2TestDatabase.scratchDb("dbVarModuleDb"));
         dataSource.setUsername("sa");
         dataSource.setPassword("");
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {

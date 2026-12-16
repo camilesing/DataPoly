@@ -23,6 +23,7 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.fixtures.H2TestDatabase;
 import com.cs.testing.fixtures.ItemParams;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
@@ -234,7 +235,7 @@ public class ApiExecuteServiceTest {
                 .type(ProductTypeEnum.MYSQL)
                 .version("test")
                 .driver("org.h2.Driver")
-                .url("jdbc:h2:mem:apiExecuteDb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
+                .url(H2TestDatabase.scratchDb("apiExecuteDb"))
                 .username("sa")
                 .password("")
                 .build();

@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.exec.module;
 
+import com.cs.testing.fixtures.H2TestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +22,7 @@ public class TxVarModuleTest {
     @Before
     public void setUp() throws Exception {
         dataSource = new HikariDataSource();
-        dataSource.setJdbcUrl("jdbc:h2:mem:txVarModuleDb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        dataSource.setJdbcUrl(H2TestDatabase.scratchDb("txVarModuleDb"));
         dataSource.setUsername("sa");
         dataSource.setPassword("");
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {

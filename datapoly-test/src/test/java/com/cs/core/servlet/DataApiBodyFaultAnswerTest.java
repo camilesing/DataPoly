@@ -26,6 +26,7 @@ import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
+import com.cs.testing.fixtures.H2TestDatabase;
 import com.cs.testing.fixtures.ItemParams;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -212,7 +213,7 @@ public class DataApiBodyFaultAnswerTest {
                 .type(type)
                 .version("test")
                 .driver("org.h2.Driver")
-                .url("jdbc:h2:mem:dataApiFaultDb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
+                .url(H2TestDatabase.scratchDb("dataApiFaultDb"))
                 .username("sa")
                 .password("")
                 .build();
