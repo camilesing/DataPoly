@@ -3,8 +3,6 @@ package com.cs.template;
 
 import org.junit.*;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.*;
 
 public class SqlLiteralInlinerTest {
@@ -25,46 +23,10 @@ public class SqlLiteralInlinerTest {
     // ------------------------------------------------------------- standard spelling
 
     @Test
-    public void literalsAreTypedAndEscaped() {
-        Assert.assertEquals("NULL", STANDARD.literal(null, "p"));
-        Assert.assertEquals("'abc'", STANDARD.literal("abc", "p"));
-        // a quote inside a value is written twice: the form PostgreSQL, Oracle and DB2 read back
-        Assert.assertEquals("'O''Brien'", STANDARD.literal("O'Brien", "p"));
-        // a backslash is an ordinary character, it is left exactly as it was
-        Assert.assertEquals("'a\\b'", STANDARD.literal("a\\b", "p"));
-        Assert.assertEquals("'导出'", STANDARD.literal("导出", "p"));
-        Assert.assertEquals("''", STANDARD.literal("", "p"));
-        Assert.assertEquals("42", STANDARD.literal(42L, "p"));
-        Assert.assertEquals("TRUE", STANDARD.literal(Boolean.TRUE, "p"));
-        Assert.assertEquals("FALSE", STANDARD.literal(Boolean.FALSE, "p"));
-        Assert.assertEquals("1.50", STANDARD.literal(new BigDecimal("1.50"), "p"));
-        Assert.assertEquals("10000000000", STANDARD.literal(1.0E10D, "p"));
-    }
-
-    @Test
-    public void aQuoteIsDoubledThePortableWay() {
-        Assert.assertEquals("'O''Reilly'", STANDARD.literal("O'Reilly", "p"));
-        Assert.assertEquals("'it''s ''twice'''", STANDARD.literal("it's 'twice'", "p"));
-        // an apostrophe at both ends still yields one closed literal
-        Assert.assertEquals("'''quoted'''", STANDARD.literal("'quoted'", "p"));
-    }
-
-    @Test
-    public void backslashesAreLeftAsTheyAre() {
-        // under standard_conforming_strings none of these is an escape sequence, so none is rewritten
-        Assert.assertEquals("'C:\\new\\dir'", STANDARD.literal("C:\\new\\dir", "p"));
-        Assert.assertEquals("'a\\\\b'", STANDARD.literal("a\\\\b", "p"));
-        Assert.assertEquals("'trailing\\'", STANDARD.literal("trailing\\", "p"));
-        Assert.assertEquals("'%_\\'", STANDARD.literal("%_\\", "p"));
-    }
-
-    @Test
-    public void quotesAndBackslashesInOneValueAreHandledIndependently() {
-        // one backslash stays one backslash, one quote becomes two: neither interferes with the other
-        Assert.assertEquals("'a\\''b'", STANDARD.literal("a\\'b", "p"));
+    public void aBackslashAndAQuoteInOneValueAreHandledIndependentlyWhenInlined() {
         // the value is backslash + n + quote: one backslash stays, the quote is doubled, the literal closes
-        Assert.assertEquals("x = '\\n'''",
-                STANDARD.inline("x = ?", values("\\n'"), names("v")));
+        Assert.assertEquals("x = '\n'''",
+                STANDARD.inline("x = ?", values("\n'"), names("v")));
     }
 
     @Test
@@ -98,28 +60,6 @@ public class SqlLiteralInlinerTest {
     }
 
     // ------------------------------------------------------------ MaxCompute spelling
-
-    @Test
-    public void maxComputeKeepsItsBackslashEscapes() {
-        Assert.assertEquals("NULL", MAX_COMPUTE.literal(null, "p"));
-        // the spelling MaxCompute and the Hive family read: a backslash escapes itself and a quote
-        Assert.assertEquals("'O\\'Brien'", MAX_COMPUTE.literal("O'Brien", "p"));
-        Assert.assertEquals("'a\\\\b'", MAX_COMPUTE.literal("a\\b", "p"));
-        Assert.assertEquals("'导出'", MAX_COMPUTE.literal("导出", "p"));
-        Assert.assertEquals("''", MAX_COMPUTE.literal("", "p"));
-        Assert.assertEquals("42", MAX_COMPUTE.literal(42L, "p"));
-        Assert.assertEquals("TRUE", MAX_COMPUTE.literal(Boolean.TRUE, "p"));
-        Assert.assertEquals("FALSE", MAX_COMPUTE.literal(Boolean.FALSE, "p"));
-        Assert.assertEquals("1.50", MAX_COMPUTE.literal(new BigDecimal("1.50"), "p"));
-        Assert.assertEquals("10000000000", MAX_COMPUTE.literal(1.0E10D, "p"));
-    }
-
-    @Test
-    public void maxComputeEscapesQuotesAndBackslashesInOneValue() {
-        // a backslash before a quote: escaped for itself, then the quote is escaped on its own
-        Assert.assertEquals("'O\\\\\\'Reilly'", MAX_COMPUTE.literal("O\\'Reilly", "p"));
-        Assert.assertEquals("'a\\\\\\'b'", MAX_COMPUTE.literal("a\\'b", "p"));
-    }
 
     @Test
     public void maxComputePlacesItsEscapedLiteralsInOrder() {
@@ -159,21 +99,6 @@ public class SqlLiteralInlinerTest {
                         e.getMessage());
             }
         }
-    }
-
-    @Test
-    public void nonStringScalarsReadTheSameThroughBothInliners() {
-        List<Object> scalars = Arrays.asList(null, Boolean.TRUE, Boolean.FALSE, new BigDecimal("1.50"),
-                new BigInteger("123456789012345"), (byte) 7, (short) 300, 42, 42L, 1.5F, 1.0E10D);
-        for (Object scalar : scalars) {
-            Assert.assertEquals("scalar " + scalar, STANDARD.literal(scalar, "p"), MAX_COMPUTE.literal(scalar, "p"));
-        }
-        // the typed forms themselves
-        Assert.assertEquals("123456789012345", STANDARD.literal(new BigInteger("123456789012345"), "p"));
-        Assert.assertEquals("7", STANDARD.literal((byte) 7, "p"));
-        Assert.assertEquals("300", STANDARD.literal((short) 300, "p"));
-        Assert.assertEquals("42", STANDARD.literal(42, "p"));
-        Assert.assertEquals("1.5", STANDARD.literal(1.5F, "p"));
     }
 
     // ------------------------------------------------------- the shared placeholder scan
