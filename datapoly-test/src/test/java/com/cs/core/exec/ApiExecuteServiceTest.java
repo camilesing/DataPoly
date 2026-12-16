@@ -883,7 +883,9 @@ public class ApiExecuteServiceTest {
                 "{\"name\": \"a\"",     // truncated: the closing brace never arrives
                 "[",                   // a bare array opener
                 "{\"name\": \"a\",}",   // trailing comma
-                "{\"name\": a}");       // an unquoted value
+                "{\"name\": a}",        // an unquoted value
+                // a secret in a truncated document: the parser's message may quote what it saw
+                "{\"token\": \"s3cret-91ab\", ");
     }
 
     private ApiAssignmentEntity bodyParamConfig() {
