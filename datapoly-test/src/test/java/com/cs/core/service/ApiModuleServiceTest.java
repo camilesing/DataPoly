@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.service;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
@@ -14,11 +13,12 @@ import com.cs.persistence.dao.ApiModuleDao;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.ApiModuleEntity;
 import com.cs.persistence.entity.ModuleAssignmentEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.lang.reflect.Proxy;
@@ -75,6 +75,8 @@ public class ApiModuleServiceTest {
     private Recorder assignmentRecorder;
     private Recorder onlineRecorder;
     private ApiModuleService service;
+    /** What {@code setUp} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     @BeforeClass
     public static void initEntityMetadata() {
@@ -101,33 +103,15 @@ public class ApiModuleServiceTest {
         ApiOnlineDao onlineDao = new ApiOnlineDao();
         DataTaskTestSupport.setField(onlineDao, "apiOnlineMapper",
                 onlineRecorder.create(com.cs.persistence.mapper.ApiOnlineMapper.class));
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length == 1
-                            && a[0] == ApiOnlineDao.class) {
-                        return onlineDao;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+        // the service asks the container for the online DAO when it checks what an API still uses
+        spring = HutoolSpringStub.install(onlineDao);
         com.github.pagehelper.PageHelper.clearPage();
     }
 
     @After
-    public void tearDown() throws Exception {
+    public void tearDown() {
         com.github.pagehelper.PageHelper.clearPage();
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+        spring.close();
     }
 
     @Test

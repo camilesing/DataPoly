@@ -16,13 +16,14 @@ import com.cs.persistence.entity.AppClientEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.persistence.mapper.ApiAssignmentMapper;
 import com.cs.persistence.mapper.DataSourceMapper;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.github.pagehelper.PageHelper;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.sql.Timestamp;
 import java.util.*;
@@ -113,11 +114,8 @@ public class OverviewServiceTest {
     }
 
     @After
-    public void tearDown() throws Exception {
+    public void tearDown() {
         PageHelper.clearPage();
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
     }
 
     @Test
@@ -245,8 +243,7 @@ public class OverviewServiceTest {
                 return Collections.singletonList(client);
             }
         };
-        installBeanFactory(appClientDao);
-        try {
+        try (Registration ignored = HutoolSpringStub.install(appClientDao)) {
             AccessRecordEntity record = AccessRecordEntity.builder()
                     .id(11L).apiId(1L).status(200).duration(25L)
                     .ipAddr("10.0.0.1").userAgent("curl/8").clientKey("ak-1")
@@ -285,10 +282,6 @@ public class OverviewServiceTest {
                     .getParamNameValuePairs();
             assertTrue(String.valueOf(bound.values()), bound.containsValue(Timestamp.valueOf("2026-11-01 00:00:00")));
             assertTrue(String.valueOf(bound.values()), bound.containsValue(Timestamp.valueOf("2026-11-16 00:00:00")));
-        } finally {
-            Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-            field.setAccessible(true);
-            field.set(null, null);
         }
     }
 
@@ -300,8 +293,7 @@ public class OverviewServiceTest {
                 return Collections.emptyList();
             }
         };
-        installBeanFactory(emptyDao);
-        try {
+        try (Registration ignored = HutoolSpringStub.install(emptyDao)) {
             accessRecorder.stub("selectList", Collections.<AccessRecordEntity>emptyList());
             try {
                 service.pageByApiId(2L, null, null, null, "", "");
@@ -313,22 +305,17 @@ public class OverviewServiceTest {
                     .getSqlSegment().toLowerCase();
             assertTrue("blank strings must not become create_time predicates", !sql.contains("create_time"));
             assertTrue(sql.contains("api_id"));
-        } finally {
-            Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-            field.setAccessible(true);
-            field.set(null, null);
         }
     }
 
     @Test
     public void pageByApiIdRejectsAnUnparsableTimeFilterBeforeQuerying() throws Exception {
-        installBeanFactory(new AppClientDao() {
+        try (Registration ignored = HutoolSpringStub.install(new AppClientDao() {
             @Override
             public List<AppClientEntity> listAll() {
                 return Collections.emptyList();
             }
-        });
-        try {
+        })) {
             accessRecorder.stub("selectList", Collections.<AccessRecordEntity>emptyList());
             try {
                 service.pageByApiId(2L, 1, 10, null, "2026-11-01", "2026-11-16 00:00:00");
@@ -347,39 +334,7 @@ public class OverviewServiceTest {
             assertEquals(0, accessRecorder.count("selectList"));
         } finally {
             PageHelper.clearPage();
-            Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-            field.setAccessible(true);
-            field.set(null, null);
         }
     }
 
-    private static void installBeanFactory(AppClientDao dao) throws Exception {
-        Object factory = Proxy.newProxyInstance(OverviewServiceTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length > 0 && a[0] == AppClientDao.class) {
-                        return dao;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    if ("toString".equals(m.getName())) {
-                        return "fakeBeanFactory";
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, factory);
-    }
 }

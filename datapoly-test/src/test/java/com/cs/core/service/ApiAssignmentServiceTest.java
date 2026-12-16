@@ -45,6 +45,8 @@ import com.cs.persistence.entity.ApiOnlineEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.github.pagehelper.PageHelper;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
@@ -54,8 +56,6 @@ import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
-import org.springframework.core.env.Environment;
-
 import com.cs.common.util.I18nUtils;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -1680,8 +1680,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             request.setFormatMap(null);
 
@@ -1697,7 +1696,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2007,8 +2005,7 @@ public class ApiAssignmentServiceTest {
                         engineMapField.get(null);
         java.util.function.BiFunction<HikariDataSource, ProductTypeEnum, com.cs.core.exec.engine.ApiExecutorEngine> realSqlEngine =
                 engineMap.put(ExecuteEngineEnum.SQL, throwingEngine);
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             StringWriter body = new StringWriter();
             RecordingResponse response = response(body);
@@ -2026,7 +2023,6 @@ public class ApiAssignmentServiceTest {
             engineMap.put(ExecuteEngineEnum.SQL, realSqlEngine);
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2047,8 +2043,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             request.setContextList(Arrays.asList("select 1", "select 2"));
 
@@ -2070,7 +2065,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2236,8 +2230,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             // one script that echoes what the mapping produced, so the mapped values are visible in the
             // answer ("select 1" only showed that nothing blew up); an explicit strategy skips defaulting
@@ -2323,7 +2316,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2344,8 +2336,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             request.setContextList(Collections.emptyList()); // zero scripts: zero results
 
@@ -2358,7 +2349,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2379,8 +2369,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
             request.setEngine(ExecuteEngineEnum.SCRIPT);
             request.setContextList(Collections.singletonList("1+1")); // evaluates to a scalar
@@ -2394,7 +2383,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2415,8 +2403,7 @@ public class ApiAssignmentServiceTest {
         Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
         datasourceMap.put(entity.getId(),
                 org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
-        Object previousBeanFactory = installEnvironmentOnlyBeanFactory();
-        try {
+        try (Registration ignored = environmentOnly()) {
             // two scripts on an HTTP datasource: the list of both results is unwrapped to its first entry,
             // which is the row list of the first script
             ApiDebugExecuteRequest twoScripts = debugRequest();
@@ -2440,7 +2427,6 @@ public class ApiAssignmentServiceTest {
         } finally {
             datasourceMap.remove(entity.getId());
             h2.close();
-            restoreBeanFactory(previousBeanFactory);
         }
     }
 
@@ -2462,70 +2448,13 @@ public class ApiAssignmentServiceTest {
     }
 
     /**
-     * Installs a SpringUtil bean factory that can only serve an {@link Environment} whose
-     * properties are all unset - enough for DataSourceUtils.decrypt() to skip AES work while
-     * nothing else in the debug path consults the container.
+     * Installs a container that can only serve an {@link org.springframework.core.env.Environment}
+     * whose properties are all unset - enough for DataSourceUtils.decrypt() to skip AES work while
+     * nothing else in the debug path consults the container. Closing the registration restores
+     * what was registered before.
      */
-    private static Object installEnvironmentOnlyBeanFactory() throws Exception {
-        Object environment = Proxy.newProxyInstance(ApiAssignmentServiceTest.class.getClassLoader(),
-                new Class<?>[]{Environment.class},
-                (p, m, a) -> {
-                    if (m.getName().equals("getProperty")) {
-                        // Environment.getProperty(key, defaultValue) must never return null
-                        // (JacksonUtils relies on that); single-arg lookups report "unset"
-                        if (a != null && a.length == 2 && a[1] instanceof String) {
-                            return a[1];
-                        }
-                        return null;
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(ApiAssignmentServiceTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length > 0 && a[0] == Environment.class) {
-                        return environment;
-                    }
-                    if ("getBeansOfType".equals(m.getName())) {
-                        // script modules resolve through the container: none are registered here
-                        return new java.util.HashMap<>();
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    if ("toString".equals(m.getName())) {
-                        return "fakeBeanFactory";
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        Object previous = field.get(null);
-        field.set(null, beanFactory);
-        return previous;
-    }
-
-    private static void restoreBeanFactory(Object previous) throws Exception {
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, previous);
+    private static Registration environmentOnly() {
+        return HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
     /** Value of the column whose name matches ignoring case and underscores (the naming strategy rewrites labels). */

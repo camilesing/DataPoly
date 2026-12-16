@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.service;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.CommonException;
@@ -15,13 +14,13 @@ import com.cs.persistence.dao.ApiAssignmentDao;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import java.io.File;
 import java.io.InputStream;
@@ -376,8 +375,10 @@ public class DataSourceServiceTest {
     private DriverLoadService driverLoadService;
     private final AtomicReference<Boolean> assignmentUsesDatasource = new AtomicReference<>(false);
     private final AtomicReference<Boolean> onlineUsesDatasource = new AtomicReference<>(false);
-    /** Value the stub Environment answers for {@code datapoly.datasource.encrypt}; null keeps it off. */
-    private volatile String encryptSwitch;
+    /** Properties of the stub Environment, read live: a test turns credential encryption on through here. */
+    private final Map<String, String> springProperties = new HashMap<>();
+    /** What {@link #installSpringUtil()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
     /** Driver jar of this class, packed once; see {@link #removeTheDriverJarAndItsClassLoader()}. */
     private static String driverDir;
     /** Driver paths whose loaders were registered before this class ran: none this class adds may survive it. */
@@ -428,7 +429,7 @@ public class DataSourceServiceTest {
 
     @After
     public void tearDown() throws Exception {
-        uninstallSpringUtil();
+        spring.close();
         for (Long id : new ArrayList<>(DataSourceUtils.getAllDataSourceIdSet())) {
             DataSourceUtils.dropHikariDataSource(id);
         }
@@ -443,64 +444,14 @@ public class DataSourceServiceTest {
         System.setProperty(key, value);
     }
 
-    /** Reflectively injects a stub beanFactory into hutool SpringUtil (same pattern as DataSourceUtilsTest). */
-    private void installSpringUtil() throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                DataSourceServiceTest.class.getClassLoader(), new Class[]{Environment.class},
-                (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName())) {
-                        // datasource credential encryption stays off (passwords pass through untouched)
-                        // unless a test raises the switch through the field below
-                        return null != args && args.length > 0
-                                && "datapoly.datasource.encrypt".equals(args[0]) ? encryptSwitch : null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(DataSourceServiceTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length >= 1
-                            && args[0] instanceof Class) {
-                        Class<?> type = (Class<?>) args[0];
-                        if (type == DriverLoadService.class) {
-                            return driverLoadService;
-                        }
-                        if (type == ApiAssignmentDao.class) {
-                            return assignmentDao();
-                        }
-                        if (type == ApiOnlineDao.class) {
-                            return onlineDao();
-                        }
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-    }
-
-    private void uninstallSpringUtil() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    /**
+     * Installs the container the service resolves its collaborators from: the driver loader, the two
+     * DAOs the delete checks go through, and an Environment whose datapoly.datasource.encrypt property
+     * comes from {@link #springProperties} (off unless a test raises it).
+     */
+    private void installSpringUtil() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(springProperties),
+                driverLoadService, assignmentDao(), onlineDao());
     }
 
     private ApiAssignmentDao assignmentDao() {
@@ -587,7 +538,7 @@ public class DataSourceServiceTest {
 
     @Test
     public void updateDataSourceWithEncryptionKeepsTheStoredUsernameWhenEchoedBackUnchanged() {
-        encryptSwitch = "true";
+        springProperties.put("datapoly.datasource.encrypt", "true");
         DataSourceEntity stored = mysqlRow(31);
         DataSourceUtils.encrypt(stored);
         dao.rows.add(stored);
@@ -612,7 +563,7 @@ public class DataSourceServiceTest {
 
     @Test
     public void updateDataSourceWithEncryptionEncryptsAChangedUsername() {
-        encryptSwitch = "true";
+        springProperties.put("datapoly.datasource.encrypt", "true");
         DataSourceEntity stored = mysqlRow(32);
         DataSourceUtils.encrypt(stored);
         dao.rows.add(stored);

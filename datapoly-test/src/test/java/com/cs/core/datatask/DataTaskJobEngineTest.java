@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.datatask;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.datatask.CellDecorator;
 import com.cs.common.datatask.ColumnMetadata;
 import com.cs.common.dto.ItemParam;
@@ -23,6 +22,8 @@ import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
 import org.junit.AfterClass;
@@ -30,10 +31,8 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.core.env.Environment;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -1509,10 +1508,12 @@ public class DataTaskJobEngineTest {
     private final List<HikariDataSource> openPools = new ArrayList<>();
 
     /**
-     * Installs a stub beanFactory into hutool SpringUtil so DataSourceUtils can resolve its
-     * environment switches without a container (same pattern as DataSourceUtilsTest); the
+     * Installs a container so DataSourceUtils can resolve its environment switches; the
      * datasource encryption switch answers "false", so plain-text H2 credentials pass through.
+     * Closed again after every test so the registry holds what it held before.
      */
+    private Registration spring;
+
     @BeforeClass
     public static void rememberWhatWasRunningBeforeThisClass() throws Exception {
         keeperThreadsBeforeClass = liveLeaseKeeperThreads();
@@ -1521,39 +1522,9 @@ public class DataTaskJobEngineTest {
     }
 
     @Before
-    public void installStubEnvironment() throws Exception {
-        final Object environment = Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
-                new Class<?>[]{Environment.class}, (p, m, a) -> {
-                    if ("getProperty".equals(m.getName()) && a != null && a.length >= 1) {
-                        if ("datapoly.datasource.encrypt".equals(a[0])) {
-                            return "false";
-                        }
-                        return a.length > 1 ? a[a.length - 1] : null;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(DataTaskJobEngineTest.class.getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class}, (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length == 1 && a[0] instanceof Class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+    public void installStubEnvironment() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(
+                Collections.singletonMap("datapoly.datasource.encrypt", "false")));
     }
 
     @After
@@ -1564,9 +1535,7 @@ public class DataTaskJobEngineTest {
             engine.shutdownLeaseKeeper();
         }
         engines.clear();
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+        spring.close();
         for (Long id : previewPoolIds) {
             DataSourceUtils.dropHikariDataSource(id);
         }

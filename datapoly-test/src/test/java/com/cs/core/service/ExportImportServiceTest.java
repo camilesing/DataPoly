@@ -13,6 +13,8 @@ import com.cs.persistence.dao.ApiModuleDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.*;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,7 +23,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -36,12 +37,6 @@ import static org.junit.Assert.*;
  * type+driver+url / by name) before creating new ones.
  */
 public class ExportImportServiceTest {
-
-    private static void restoreBeanFactory(Object previous) throws Exception {
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, previous);
-    }
 
     /////////////////////////////////////////////////////////////////////////////////////
     // export
@@ -256,47 +251,13 @@ public class ExportImportServiceTest {
         ExpImpAssignmentModel model = importModel();
         String content = JsonUtils.toJsonString(Collections.singletonList(model));
 
-        Object previousBeanFactory = installBeanFactory(ExportImportService.class, harness.service);
-        try {
+        // the service resolves its own transactional proxy through the container
+        try (Registration ignored = HutoolSpringStub.install(harness.service)) {
             harness.service.importAssignments(uploadedFile(content));
-        } finally {
-            restoreBeanFactory(previousBeanFactory);
         }
 
         assertEquals("the parsed file feeds the transactional importer", 1, harness.createdRequests.size());
         assertEquals("demo", harness.createdRequests.get(0).getName());
-    }
-
-    private static Object installBeanFactory(Class<?> beanType, Object bean) throws Exception {
-        Object factory = Proxy.newProxyInstance(ExportImportServiceTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length > 0 && a[0] == beanType) {
-                        return bean;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    if ("toString".equals(m.getName())) {
-                        return "fakeBeanFactory";
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        Object previous = field.get(null);
-        field.set(null, factory);
-        return previous;
     }
 
     private static MultipartFile uploadedFile(String content) {

@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.servlet;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.auth.ClientAccount;
 import com.cs.common.auth.ClientAuthenticationContext;
 import com.cs.common.auth.ClientAuthenticator;
@@ -20,10 +19,11 @@ import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.AccessRecordEntity;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -691,29 +691,13 @@ public class AuthenticationFilterTest {
     public void testForbiddenMessageNamesTheApi() throws Exception {
         // Regression: the path was handed over as the defaultMessage (a bare String binds to that
         // overload), so callers saw "No Permission to access: {0}" with the placeholder untouched
-        java.lang.reflect.Field factoryField = SpringUtil.class.getDeclaredField("beanFactory");
-        factoryField.setAccessible(true);
-        Object previousFactory = factoryField.get(null);
         java.lang.reflect.Field cachedField = I18nUtils.class.getDeclaredField("messageSource");
         cachedField.setAccessible(true);
         Object previousSource = cachedField.get(null);
         StaticMessageSource source = new StaticMessageSource();
         source.addMessage("auth.no.permission", Locale.ENGLISH, "No Permission to access: {0}");
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class}, (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && null != a && 1 == a.length && a[0] instanceof Class) {
-                        return source;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        try {
-            factoryField.set(null, beanFactory);
+        // the container serves the message source; the registration puts the previous factory back
+        try (Registration ignored = HutoolSpringStub.install(source)) {
             cachedField.set(null, null);
             LocaleContextHolder.setLocale(Locale.ENGLISH);
             onlineRecorder.stub("selectOne", entity(false, false, false));
@@ -727,7 +711,6 @@ public class AuthenticationFilterTest {
             assertTrue(responseBody.toString(), responseBody.toString().contains("/api/ping[GET]"));
             assertFalse(responseBody.toString(), responseBody.toString().contains("{0}"));
         } finally {
-            factoryField.set(null, previousFactory);
             cachedField.set(null, previousSource);
             LocaleContextHolder.resetLocaleContext();
         }

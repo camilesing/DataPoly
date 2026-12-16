@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.servlet;
 
-import cn.hutool.extra.spring.SpringUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.cs.common.dto.ItemParam;
@@ -24,10 +23,10 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -107,7 +106,8 @@ public class DataApiBodyFaultAnswerTest {
     private final List<Object[]> accessRecords = new CopyOnWriteArrayList<>();
     private final List<Map<String, String>> alarms = new CopyOnWriteArrayList<>();
     private Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> originalEngineMap;
-    private Object originalBeanFactory;
+    /** What {@link #installStubEnvironment()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     @Before
     public void setUp() throws Exception {
@@ -193,9 +193,7 @@ public class DataApiBodyFaultAnswerTest {
         Field engineMap = ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
         engineMap.setAccessible(true);
         engineMap.set(null, originalEngineMap);
-        Field beanFactory = SpringUtil.class.getDeclaredField("beanFactory");
-        beanFactory.setAccessible(true);
-        beanFactory.set(null, originalBeanFactory);
+        spring.close();
         DataSourceUtils.dropHikariDataSource(H2_DS_ID);
         DataSourceUtils.dropHikariDataSource(HTTP_DS_ID);
     }
@@ -212,43 +210,9 @@ public class DataApiBodyFaultAnswerTest {
         field.set(null, replacement);
     }
 
-    /** Returns every default the stub Environment does, i.e. "credentials are not AES-encrypted". */
-    private void installStubEnvironment() throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class[]{Environment.class}, (proxy, m, a) -> {
-                    String name = m.getName();
-                    if ("getProperty".equals(name) && null != a && a.length > 1) {
-                        return a[1];
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, m, a) -> {
-                    String name = m.getName();
-                    if ("getBean".equals(name) && null != a && 1 == a.length && a[0] instanceof Class) {
-                        return Environment.class.isAssignableFrom((Class<?>) a[0]) ? environment : null;
-                    }
-                    if ("getBeansOfType".equals(name)) {
-                        return Collections.emptyMap();
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        originalBeanFactory = field.get(null);
-        field.set(null, beanFactory);
+    /** Installs a container whose Environment returns every default, i.e. "credentials are not AES-encrypted". */
+    private void installStubEnvironment() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
     private AccessRecordMapper recordingMapper() {
