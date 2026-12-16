@@ -26,6 +26,7 @@ import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
+import com.cs.testing.fixtures.ItemParams;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import com.cs.testing.HutoolSpringStub.Registration;
@@ -35,7 +36,6 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.http.HttpServlet;
-import jakarta.servlet.http.HttpServletRequest;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -226,12 +226,7 @@ public class DataApiBodyFaultAnswerTest {
 
     /** A public POST API taking one required string from its JSON body. */
     private static ApiAssignmentEntity api(long id, String path, long datasourceId) {
-        ItemParam name = new ItemParam();
-        name.setName("name");
-        name.setType(ParamTypeEnum.STRING);
-        name.setLocation(ParamLocationEnum.REQUEST_BODY);
-        name.setIsArray(false);
-        name.setRequired(true);
+        ItemParam name = ItemParams.of("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_BODY, false, true);
         return ApiAssignmentEntity.builder()
                 .id(id)
                 .datasourceId(datasourceId)

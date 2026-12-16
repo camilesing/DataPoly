@@ -5,6 +5,7 @@ import com.cs.common.dto.ItemParam;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
+import com.cs.testing.fixtures.ItemParams;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -62,13 +63,13 @@ public class DataTaskEnumConfigTest {
         DataTaskEnumConfig config = DataTaskEnumConfig.parse(
                 "{\"distinct_sql_city\":\"SELECT DISTINCT city FROM t LIMIT 32\"}");
         config.validateAgainst(Collections.singletonList(
-                param("city", ParamTypeEnum.STRING, true)));
+                ItemParams.enumParam("city", ParamTypeEnum.STRING)));
 
         expectInvalid(new Runnable() {
             @Override
             public void run() {
                 config.validateAgainst(Collections.singletonList(
-                        param("city", ParamTypeEnum.STRING, false)));
+                        ItemParams.bare("city", ParamTypeEnum.STRING)));
             }
         }, "datatask.enum.param.not.declared");
     }
@@ -79,7 +80,7 @@ public class DataTaskEnumConfigTest {
             @Override
             public void run() {
                 DataTaskEnumConfig.parse("{}").validateAgainst(Collections.singletonList(
-                        param("payload", ParamTypeEnum.OBJECT, true)));
+                        ItemParams.enumParam("payload", ParamTypeEnum.OBJECT)));
             }
         }, "datatask.enum.param.object");
     }
@@ -89,7 +90,7 @@ public class DataTaskEnumConfigTest {
         // nothing that would read a datasource: no flag, a blank or an empty configuration
         Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(null, null));
         Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(Collections.emptyList(), "  "));
-        ItemParam plain = param("city", ParamTypeEnum.STRING, false);
+        ItemParam plain = ItemParams.bare("city", ParamTypeEnum.STRING);
         // an edit form may echo an empty object for a definition without enums
         Assert.assertFalse(DataTaskEnumConfig.carriesEnumContent(
                 Collections.singletonList(plain), "{}"));
@@ -98,20 +99,12 @@ public class DataTaskEnumConfigTest {
 
         // a flagged parameter, a schedule or an override each make the manager read the source
         Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(
-                Collections.singletonList(param("city", ParamTypeEnum.STRING, true)), null));
+                Collections.singletonList(ItemParams.enumParam("city", ParamTypeEnum.STRING)), null));
         Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null, "{\"refresh_cron\":\"@daily\"}"));
         Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null,
                 "{\"distinct_sql_city\":\"SELECT DISTINCT city FROM t\"}"));
         // a malformed document counts as content, so it is no way around the admin check
         Assert.assertTrue(DataTaskEnumConfig.carriesEnumContent(null, "{\"refresh_cron\":"));
-    }
-
-    private static ItemParam param(String name, ParamTypeEnum type, boolean isEnum) {
-        ItemParam param = new ItemParam();
-        param.setName(name);
-        param.setType(type);
-        param.setIsEnum(isEnum);
-        return param;
     }
 
     private static void expectInvalid(String json, String messageKey) {

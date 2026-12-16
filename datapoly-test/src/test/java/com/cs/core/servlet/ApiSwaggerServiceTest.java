@@ -15,6 +15,7 @@ import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiModuleEntity;
 import com.cs.persistence.entity.SystemParamEntity;
+import com.cs.testing.fixtures.ItemParams;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -610,14 +611,7 @@ public class ApiSwaggerServiceTest {
 
     private static ItemParam param(String name, ParamTypeEnum type, ParamLocationEnum location,
                                    boolean required, String remark) {
-        ItemParam param = new ItemParam();
-        param.setName(name);
-        param.setType(type);
-        param.setLocation(location);
-        param.setIsArray(false);
-        param.setRequired(required);
-        param.setRemark(remark);
-        return param;
+        return ItemParams.withRemark(ItemParams.of(name, type, location, false, required), remark);
     }
 
     private static BaseParam child(String name, ParamTypeEnum type, Boolean isArray) {

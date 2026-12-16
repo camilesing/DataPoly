@@ -23,12 +23,12 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.fixtures.ItemParams;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
 import org.springframework.mock.web.MockHttpServletRequest;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 
@@ -256,14 +256,7 @@ public class ApiExecuteServiceTest {
 
     private static ItemParam param(String name, ParamTypeEnum type, ParamLocationEnum location,
                                    boolean isArray, boolean required, String defaultValue) {
-        ItemParam item = new ItemParam();
-        item.setName(name);
-        item.setType(type);
-        item.setLocation(location);
-        item.setIsArray(isArray);
-        item.setRequired(required);
-        item.setDefaultValue(defaultValue);
-        return item;
+        return ItemParams.withDefault(ItemParams.of(name, type, location, isArray, required), defaultValue);
     }
 
     private ApiAssignmentEntity config(CacheKeyTypeEnum cacheKeyType) {

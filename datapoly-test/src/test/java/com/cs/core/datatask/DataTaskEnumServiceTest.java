@@ -16,6 +16,7 @@ import com.cs.persistence.dao.DataTaskDefDao;
 import com.cs.persistence.dao.DataTaskParamEnumDao;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
+import com.cs.testing.fixtures.ItemParams;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -82,7 +83,7 @@ public class DataTaskEnumServiceTest {
     @Test
     public void replaceValuesKeepsOnlyCurrentEnumParameters() {
         List<ItemParam> params = Arrays.asList(
-                param("city", true), param("dt", false));
+                ItemParams.enumParam("city", ParamTypeEnum.STRING), ItemParams.bare("dt", ParamTypeEnum.STRING));
         Map<String, List<String>> values = new LinkedHashMap<>();
         values.put("city", Collections.singletonList("上海"));
         values.put("dt", Collections.singletonList("20261110"));
@@ -94,7 +95,7 @@ public class DataTaskEnumServiceTest {
 
     @Test
     public void validateDefinitionDelegatesToTheResolvedProvider() {
-        List<ItemParam> params = Collections.singletonList(param("city", true));
+        List<ItemParam> params = Collections.singletonList(ItemParams.enumParam("city", ParamTypeEnum.STRING));
         service.validateDefinition(datasource(), "select * from t", params,
                 "{\"distinct_sql_city\":\"SELECT DISTINCT city FROM t LIMIT 32\"}");
 
@@ -108,7 +109,7 @@ public class DataTaskEnumServiceTest {
     public void validateDefinitionRejectsSqlForParametersNotMarkedEnum() {
         try {
             service.validateDefinition(datasource(), "select * from t",
-                    Collections.singletonList(param("city", false)),
+                    Collections.singletonList(ItemParams.bare("city", ParamTypeEnum.STRING)),
                     "{\"distinct_sql_city\":\"SELECT DISTINCT city FROM t LIMIT 32\"}");
             Assert.fail("expected invalid enum configuration");
         } catch (CommonException e) {
@@ -124,7 +125,7 @@ public class DataTaskEnumServiceTest {
                 .name("task")
                 .datasourceId(1L)
                 .sqlText("select * from t")
-                .params(Arrays.asList(param("good", true), param("bad", true), param("plain", false)))
+                .params(Arrays.asList(ItemParams.enumParam("good", ParamTypeEnum.STRING), ItemParams.enumParam("bad", ParamTypeEnum.STRING), ItemParams.bare("plain", ParamTypeEnum.STRING)))
                 .build();
         defDao.store.put(12L, def);
         provider.values.put("good", Collections.singletonList("v"));
@@ -172,7 +173,7 @@ public class DataTaskEnumServiceTest {
         // values echoed back by the edit form on save take the same road
         Map<String, List<String>> echoed = new LinkedHashMap<>();
         echoed.put("city", Arrays.asList("北京", ""));
-        service.replaceValues(14L, echoed, Collections.singletonList(param("city", true)));
+        service.replaceValues(14L, echoed, Collections.singletonList(ItemParams.enumParam("city", ParamTypeEnum.STRING)));
         Assert.assertEquals(Collections.singletonList("北京"), enumDao.store.get(14L).get("city"));
     }
 
@@ -181,17 +182,9 @@ public class DataTaskEnumServiceTest {
         request.setDefId(defId);
         request.setDatasourceId(1L);
         request.setSqlText("select * from t");
-        request.setParams(Collections.singletonList(param(paramName, true)));
+        request.setParams(Collections.singletonList(ItemParams.enumParam(paramName, ParamTypeEnum.STRING)));
         request.setParamName(paramName);
         return request;
-    }
-
-    private static ItemParam param(String name, boolean isEnum) {
-        ItemParam param = new ItemParam();
-        param.setName(name);
-        param.setType(ParamTypeEnum.STRING);
-        param.setIsEnum(isEnum);
-        return param;
     }
 
     private static DataSourceEntity datasource() {

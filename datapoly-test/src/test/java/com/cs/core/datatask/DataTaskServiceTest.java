@@ -10,6 +10,7 @@ import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.*;
 import com.cs.persistence.dao.DataSourceDao;
+import com.cs.testing.fixtures.ItemParams;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
@@ -315,11 +316,8 @@ public class DataTaskServiceTest {
     public void createAndDetailCarryEnumConfigAndValues() {
         DataTaskSaveRequest request = validRequest();
         request.setName("task-enum");
-        ItemParam dt = new ItemParam();
-        dt.setName("dt");
-        dt.setType(com.cs.common.enums.ParamTypeEnum.STRING);
-        dt.setIsEnum(true);
-        request.setParams(Collections.singletonList(dt));
+        request.setParams(Collections.singletonList(
+                ItemParams.enumParam("dt", com.cs.common.enums.ParamTypeEnum.STRING)));
         request.setEnumConfig("{\"refresh_cron\":\"@daily\"}");
         Map<String, List<String>> values = new LinkedHashMap<>();
         values.put("dt", Arrays.asList("20261110", "20261111"));
@@ -1058,14 +1056,8 @@ public class DataTaskServiceTest {
      */
     @Test
     public void savingAnObjectArrayParameterIsRejected() {
-        final ItemParam objectArray = new ItemParam();
-        objectArray.setName("objs");
-        objectArray.setType(com.cs.common.enums.ParamTypeEnum.OBJECT);
-        objectArray.setIsArray(true);
-        com.cs.common.dto.BaseParam child = new com.cs.common.dto.BaseParam();
-        child.setName("id");
-        child.setType(com.cs.common.enums.ParamTypeEnum.LONG);
-        objectArray.setChildren(new ArrayList<>(Collections.singletonList(child)));
+        com.cs.common.dto.BaseParam child = ItemParams.child("id", com.cs.common.enums.ParamTypeEnum.LONG);
+        final ItemParam objectArray = ItemParams.asArray(ItemParams.object("objs", null, child));
 
         DataTaskSaveRequest request = validRequest();
         request.setName("object-array");
@@ -1092,14 +1084,8 @@ public class DataTaskServiceTest {
         });
 
         // the neighbours of the rule are untouched: a plain OBJECT and a scalar array both save
-        ItemParam plainObject = new ItemParam();
-        plainObject.setName("obj");
-        plainObject.setType(com.cs.common.enums.ParamTypeEnum.OBJECT);
-        plainObject.setChildren(new ArrayList<>(Collections.singletonList(child)));
-        ItemParam scalarArray = new ItemParam();
-        scalarArray.setName("ids");
-        scalarArray.setType(com.cs.common.enums.ParamTypeEnum.STRING);
-        scalarArray.setIsArray(true);
+        ItemParam plainObject = ItemParams.object("obj", null, child);
+        ItemParam scalarArray = ItemParams.asArray(ItemParams.bare("ids", com.cs.common.enums.ParamTypeEnum.STRING));
         request.setParams(new ArrayList<>(Arrays.asList(plainObject, scalarArray)));
         service.update(request);
         Assert.assertEquals(2, defDao.store.get(35L).getParams().size());
