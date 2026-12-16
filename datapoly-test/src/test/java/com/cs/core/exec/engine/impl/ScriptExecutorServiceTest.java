@@ -23,6 +23,7 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.fixtures.DataSources;
 import com.cs.testing.fixtures.H2Fixtures;
 import com.cs.testing.fixtures.H2TestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
@@ -135,16 +136,8 @@ public class ScriptExecutorServiceTest {
         ExecutorMetadataCache metadataCache = new ExecutorMetadataCache();
         metadataCache.init();
 
-        DataSourceEntity secondary = DataSourceEntity.builder()
-                .id(SECONDARY_DS_ID)
-                .name("secondary")
-                .type(ProductTypeEnum.MYSQL)
-                .version("test")
-                .driver("org.h2.Driver")
-                .url(H2TestDatabase.scratchDb("scriptDsDb"))
-                .username("sa")
-                .password("")
-                .build();
+        DataSourceEntity secondary = DataSources.h2(SECONDARY_DS_ID, "secondary",
+                H2TestDatabase.scratchDb("scriptDsDb"));
         DataSourceDao dataSourceDao = new DataSourceDao() {
             @Override
             public DataSourceEntity getById(Long id) {

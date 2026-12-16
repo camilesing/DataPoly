@@ -23,6 +23,7 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.fixtures.DataSources;
 import com.cs.testing.fixtures.H2TestDatabase;
 import com.cs.testing.fixtures.ItemParams;
 import com.cs.testing.HutoolSpringStub;
@@ -229,16 +230,7 @@ public class ApiExecuteServiceTest {
 
     private static DataSourceEntity dataSourceEntity() {
         USED_DS_IDS.add(DS_ID);
-        return DataSourceEntity.builder()
-                .id(DS_ID)
-                .name("h2")
-                .type(ProductTypeEnum.MYSQL)
-                .version("test")
-                .driver("org.h2.Driver")
-                .url(H2TestDatabase.scratchDb("apiExecuteDb"))
-                .username("sa")
-                .password("")
-                .build();
+        return DataSources.h2(DS_ID, "h2", H2TestDatabase.scratchDb("apiExecuteDb"));
     }
 
     private static File h2DriverDir() throws Exception {

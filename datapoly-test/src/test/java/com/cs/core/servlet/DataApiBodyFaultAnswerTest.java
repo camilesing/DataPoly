@@ -26,6 +26,7 @@ import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
+import com.cs.testing.fixtures.DataSources;
 import com.cs.testing.fixtures.H2TestDatabase;
 import com.cs.testing.fixtures.ItemParams;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -207,16 +208,8 @@ public class DataApiBodyFaultAnswerTest {
 
     /** An H2 datasource; only the type differs between the two the tests use. */
     private static DataSourceEntity dataSourceEntity(long id, ProductTypeEnum type) {
-        return DataSourceEntity.builder()
-                .id(id)
-                .name("h2-" + id)
-                .type(type)
-                .version("test")
-                .driver("org.h2.Driver")
-                .url(H2TestDatabase.scratchDb("dataApiFaultDb"))
-                .username("sa")
-                .password("")
-                .build();
+        return DataSources.of(id, "h2-" + id, type, "test", "org.h2.Driver",
+                H2TestDatabase.scratchDb("dataApiFaultDb"), "sa", "");
     }
 
     private static File h2DriverDir() throws Exception {

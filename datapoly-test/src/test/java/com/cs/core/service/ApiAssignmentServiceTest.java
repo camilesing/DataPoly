@@ -45,6 +45,9 @@ import com.cs.persistence.entity.ApiOnlineEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.fixtures.ApiAssignments;
+import com.cs.testing.fixtures.DataSources;
+import com.cs.testing.fixtures.ItemParams;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.cs.testing.ServletTestSupport;
@@ -113,8 +116,7 @@ public class ApiAssignmentServiceTest {
 
     @Test
     public void updateAssignmentFiresPostProcessing() {
-        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        ApiAssignmentEntity exists = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         UpdateHarness harness = wireUpdateService(exists);
 
         harness.service.updateAssignment(validUpdateRequest());
@@ -132,8 +134,7 @@ public class ApiAssignmentServiceTest {
 
     @Test
     public void updateAssignmentSkipsPostProcessingWhenValidationFails() {
-        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.POST).path("/demo").build();
+        ApiAssignmentEntity exists = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
         UpdateHarness harness = wireUpdateService(exists);
 
         try {
@@ -149,8 +150,7 @@ public class ApiAssignmentServiceTest {
 
     @Test
     public void updateAssignmentStoresPlainSqlVerbatim() {
-        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        ApiAssignmentEntity exists = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         UpdateHarness harness = wireUpdateService(exists);
         // an author's statement, dynamic tags and comparison operators both written as they read
         String sql = "select id from t_order <where>"
@@ -184,8 +184,7 @@ public class ApiAssignmentServiceTest {
 
     @Test
     public void updateAssignmentAcceptsGraphqlVariablesObjectWithoutChildren() {
-        ApiAssignmentEntity exists = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.POST).path("/demo").build();
+        ApiAssignmentEntity exists = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
         UpdateHarness harness = wireUpdateService(exists);
 
         harness.service.updateAssignment(validGraphqlUpdateRequest());
@@ -344,7 +343,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentRejectsDuplicateUniqueKey() {
         Harness harness = new Harness();
-        harness.assignment.byUk = ApiAssignmentEntity.builder().id(5L).build();
+        harness.assignment.byUk = ApiAssignments.stored(5L);
         try {
             harness.service.createAssignment(validCreateRequest());
             Assert.fail("duplicate method+path must be rejected");
@@ -727,8 +726,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsPathChange() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/other").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/other");
         try {
             harness.service.updateAssignment(validUpdateRequest());
             Assert.fail("path change must be rejected");
@@ -740,8 +738,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRequiresContextList() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setContextList(Collections.emptyList());
         try {
@@ -755,8 +752,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsUnknownDatasource() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         harness.dataSource.byId = null;
         try {
             harness.service.updateAssignment(validUpdateRequest());
@@ -769,8 +765,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsCacheWithoutExpire() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
         request.setCacheExpireSeconds(0L);
@@ -798,8 +793,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsBodyParamOnGet() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         com.cs.common.dto.ItemParam bodyParam = new com.cs.common.dto.ItemParam();
         bodyParam.setName("body");
@@ -817,8 +811,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentAcceptsValidParamsOutputsAndCacheConfig() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         com.cs.common.dto.ItemParam queryParam = new com.cs.common.dto.ItemParam();
         queryParam.setName("id");
@@ -850,8 +843,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentSpelCacheRequiresExpression() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setCacheKeyType(CacheKeyTypeEnum.SPEL);
         request.setCacheExpireSeconds(60L);
@@ -867,8 +859,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentAutoCacheDropsExpression() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
         request.setCacheExpireSeconds(60L);
@@ -944,8 +935,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentGraphqlValidatesSdl() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.POST).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setMethod(HttpMethodEnum.POST);
         request.setEngine(ExecuteEngineEnum.GRAPHQL);
@@ -961,8 +951,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentGraphqlReplacesParamsOnValidSdl() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.POST).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setMethod(HttpMethodEnum.POST);
         request.setEngine(ExecuteEngineEnum.GRAPHQL);
@@ -1034,8 +1023,8 @@ public class ApiAssignmentServiceTest {
     @Test
     public void deleteAssignmentOnlineIsRejected() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
-        harness.online.byApiId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
+        harness.online.byApiId = ApiAssignments.stored(1L);
         try {
             harness.service.deleteAssignment(1L);
             Assert.fail("online assignment must not be deletable");
@@ -1048,7 +1037,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void deleteAssignmentRemovesOfflineRow() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
         harness.service.deleteAssignment(1L);
         Assert.assertEquals(Collections.singletonList(1L), harness.assignment.deleted);
     }
@@ -1104,7 +1093,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void deployRejectsMissingAndForeignCommits() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
 
         harness.versionCommit.byCommitId = null;
         try {
@@ -1128,7 +1117,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void deployUsesExplicitCommitContentAndWritesOnlineRow() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
         ApiAssignmentEntity snapshot = assignmentEntityWithFullState();
         snapshot.setFlowStatus(true);
         harness.versionCommit.byCommitId = VersionCommitEntity.builder()
@@ -1157,7 +1146,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void deployWithoutCommitFallsBackToLatestVersion() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
         harness.assignment.byId.setMethod(HttpMethodEnum.GET);
         harness.assignment.byId.setPath("/latest");
         ApiAssignmentEntity snapshot = assignmentEntityWithFullState();
@@ -1175,7 +1164,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void retireRemovesOnlineRowOnlyWhenAssignmentExists() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder().id(1L).build();
+        harness.assignment.byId = ApiAssignments.stored(1L);
         harness.service.retireAssignment(1L);
         Assert.assertEquals(Collections.singletonList(1L), harness.online.deletedByApiId);
 
@@ -1311,8 +1300,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void listVersionsMarksTheOnlineCommit() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         harness.versionCommit.versions = new ArrayList<>(Arrays.asList(
                 VersionCommitEntity.builder().id(101L).bizId(1L).version(2).description("v2").build(),
                 VersionCommitEntity.builder().id(100L).bizId(1L).version(1).description("v1").build()));
@@ -1414,8 +1402,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentTreatsAMissingFormatMapAsNoFormats() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setFormatMap(null);
 
@@ -1443,8 +1430,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsAFormatTheSerializerCannotCompile() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setFormatMap(new ArrayList<>(Collections.singletonList(
                 formatValue(DataTypeFormatEnum.LOCAL_DATE, "b"))));
@@ -1532,8 +1518,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentStoresANullFormatValueAsTheEmptyString() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setFormatMap(new ArrayList<>(Collections.singletonList(
                 formatValue(DataTypeFormatEnum.DATE, null))));
@@ -1663,11 +1648,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void debugExecuteWithAMissingFormatMapStillAnswers() throws Exception {
         Harness harness = new Harness();
-        DataSourceEntity entity = DataSourceEntity.builder()
-                .id(4247L).name("h2-no-format").type(ProductTypeEnum.MYSQL)
-                .version("1").driver("org.h2.Driver")
-                .url("jdbc:h2:mem:assignmentDebugNoFormat;MODE=MySQL;DB_CLOSE_DELAY=-1")
-                .username("sa").password("").build();
+        DataSourceEntity entity = DataSources.h2(4247L, "h2-no-format", "1", "jdbc:h2:mem:assignmentDebugNoFormat;MODE=MySQL;DB_CLOSE_DELAY=-1");
         harness.dataSource.byId = entity;
 
         HikariDataSource h2 = new HikariDataSource();
@@ -1965,11 +1946,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void debugExecuteReportsAnErrorFromTheEngineAsAFailedRun() throws Exception {
         Harness harness = new Harness();
-        DataSourceEntity entity = DataSourceEntity.builder()
-                .id(4249L).name("h2-error").type(ProductTypeEnum.MYSQL)
-                .version("1").driver("org.h2.Driver")
-                .url("jdbc:h2:mem:assignmentDebugError;MODE=MySQL;DB_CLOSE_DELAY=-1")
-                .username("sa").password("").build();
+        DataSourceEntity entity = DataSources.h2(4249L, "h2-error", "1", "jdbc:h2:mem:assignmentDebugError;MODE=MySQL;DB_CLOSE_DELAY=-1");
         harness.dataSource.byId = entity;
 
         HikariDataSource h2 = new HikariDataSource();
@@ -2023,11 +2000,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void debugExecuteRunsAgainstH2AndWritesSuccessJson() throws Exception {
         Harness harness = new Harness();
-        DataSourceEntity entity = DataSourceEntity.builder()
-                .id(4242L).name("h2").type(ProductTypeEnum.MYSQL)
-                .version("1").driver("org.h2.Driver")
-                .url("jdbc:h2:mem:assignmentDebug;MODE=MySQL;DB_CLOSE_DELAY=-1")
-                .username("sa").password("").build();
+        DataSourceEntity entity = DataSources.h2(4242L, "h2", "1", "jdbc:h2:mem:assignmentDebug;MODE=MySQL;DB_CLOSE_DELAY=-1");
         harness.dataSource.byId = entity;
 
         HikariDataSource h2 = new HikariDataSource();
@@ -2105,8 +2078,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsNullDatasourceId() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.GET).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setDatasourceId(null);
         try {
@@ -2120,8 +2092,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentAcceptsPostBodyParamsAndKeepsExplicitNaming() {
         Harness harness = new Harness();
-        harness.assignment.byId = ApiAssignmentEntity.builder()
-                .id(1L).method(HttpMethodEnum.POST).path("/demo").build();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
         ApiAssignmentSaveRequest request = validUpdateRequest();
         request.setMethod(HttpMethodEnum.POST);
         // POST keeps REQUEST_BODY parameters legal: the no-body guard is skipped
@@ -2209,11 +2180,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void debugExecuteMapsTheFullParameterMatrixAgainstH2() throws Exception {
         Harness harness = new Harness();
-        DataSourceEntity entity = DataSourceEntity.builder()
-                .id(4243L).name("h2-full").type(ProductTypeEnum.MYSQL)
-                .version("1").driver("org.h2.Driver")
-                .url("jdbc:h2:mem:assignmentDebugFull;MODE=MySQL;DB_CLOSE_DELAY=-1")
-                .username("sa").password("").build();
+        DataSourceEntity entity = DataSources.h2(4243L, "h2-full", "1", "jdbc:h2:mem:assignmentDebugFull;MODE=MySQL;DB_CLOSE_DELAY=-1");
         harness.dataSource.byId = entity;
 
         HikariDataSource h2 = new HikariDataSource();
@@ -2314,11 +2281,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void debugExecuteWithoutScriptsYieldsANullAnswer() throws Exception {
         Harness harness = new Harness();
-        DataSourceEntity entity = DataSourceEntity.builder()
-                .id(4245L).name("h2-empty").type(ProductTypeEnum.MYSQL)
-                .version("1").driver("org.h2.Driver")
-                .url("jdbc:h2:mem:assignmentDebugEmpty;MODE=MySQL;DB_CLOSE_DELAY=-1")
-                .username("sa").password("").build();
+        DataSourceEntity entity = DataSources.h2(4245L, "h2-empty", "1", "jdbc:h2:mem:assignmentDebugEmpty;MODE=MySQL;DB_CLOSE_DELAY=-1");
         harness.dataSource.byId = entity;
 
         HikariDataSource h2 = new HikariDataSource();
@@ -2492,20 +2455,7 @@ public class ApiAssignmentServiceTest {
     /////////////////////////////////////////////////////////////////////////////////////
 
     private static ApiAssignmentSaveRequest validCreateRequest() {
-        ApiAssignmentSaveRequest request = new ApiAssignmentSaveRequest();
-        request.setGroupId(10L);
-        request.setModuleId(20L);
-        request.setDatasourceId(2L);
-        request.setName("demo");
-        request.setMethod(HttpMethodEnum.POST);
-        request.setContentType("application/json");
-        request.setPath("/demo");
-        request.setOpen(false);
-        request.setAlarm(false);
-        request.setEngine(ExecuteEngineEnum.SQL);
-        request.setContextList(Collections.singletonList("select 1"));
-        request.setFormatMap(new ArrayList<DataTypeFormatMapValue>());
-        return request;
+        return ApiAssignments.saveRequest();
     }
 
     private static ApiAssignmentSaveRequest validGraphqlRequest() {
@@ -2777,21 +2727,7 @@ public class ApiAssignmentServiceTest {
     }
 
     private static ApiAssignmentSaveRequest validUpdateRequest() {
-        ApiAssignmentSaveRequest request = new ApiAssignmentSaveRequest();
-        request.setId(1L);
-        request.setGroupId(10L);
-        request.setModuleId(20L);
-        request.setDatasourceId(2L);
-        request.setName("demo");
-        request.setMethod(HttpMethodEnum.GET);
-        request.setContentType("application/json");
-        request.setPath("/demo");
-        request.setOpen(false);
-        request.setAlarm(false);
-        request.setEngine(ExecuteEngineEnum.SQL);
-        request.setContextList(Collections.singletonList("select 1"));
-        request.setFormatMap(new ArrayList<DataTypeFormatMapValue>());
-        return request;
+        return ApiAssignments.updateRequest();
     }
 
     private static final String GRAPHQL_SDL = "type Query { users: [User] @sql(sql: \"select 1\") }\n"
@@ -2802,17 +2738,9 @@ public class ApiAssignmentServiceTest {
      * variables is an opaque JSON object (OBJECT without children) bound by the engine itself.
      */
     private static List<ItemParam> graphqlSubmittedParams() {
-        ItemParam query = new ItemParam();
-        query.setName(Constants.PARAM_GRAPHQL_QUERY);
-        query.setType(ParamTypeEnum.STRING);
-        query.setLocation(ParamLocationEnum.REQUEST_BODY);
-        query.setRequired(true);
-        ItemParam variables = new ItemParam();
-        variables.setName(Constants.PARAM_GRAPHQL_VARIABLES);
-        variables.setType(ParamTypeEnum.OBJECT);
-        variables.setLocation(ParamLocationEnum.REQUEST_BODY);
-        variables.setRequired(false);
-        variables.setChildren(Collections.emptyList());
+        ItemParam query = ItemParams.of(Constants.PARAM_GRAPHQL_QUERY, ParamTypeEnum.STRING,
+                ParamLocationEnum.REQUEST_BODY, false, true);
+        ItemParam variables = ItemParams.object(Constants.PARAM_GRAPHQL_VARIABLES, ParamLocationEnum.REQUEST_BODY);
         return new ArrayList<>(Arrays.asList(query, variables));
     }
 
