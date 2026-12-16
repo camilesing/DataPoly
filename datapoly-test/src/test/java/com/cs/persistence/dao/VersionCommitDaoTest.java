@@ -8,80 +8,20 @@ import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.mapper.VersionCommitMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.dao.DuplicateKeyException;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class VersionCommitDaoTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private VersionCommitDao dao;
 
     @BeforeClass
@@ -94,7 +34,7 @@ public class VersionCommitDaoTest {
 
     @Before
     public void setUp() throws Exception {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         dao = new VersionCommitDao();
         DataTaskTestSupport.setField(dao, "versionCommitMapper", recorder.create(VersionCommitMapper.class));
         // createVersion resolves itself through SpringUtil: the container serves this dao

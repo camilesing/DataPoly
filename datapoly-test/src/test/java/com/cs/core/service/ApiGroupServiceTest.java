@@ -2,7 +2,6 @@
 package com.cs.core.service;
 
 import com.cs.common.dto.PageResult;
-import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.EntitySearchRequest;
@@ -14,65 +13,22 @@ import com.cs.persistence.entity.ApiGroupEntity;
 import com.cs.persistence.mapper.ApiGroupMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.MapperRecorder;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.dao.DuplicateKeyException;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class ApiGroupServiceTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            return result;
-                        }
-                        Class<?> rt = m.getReturnType();
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-    }
-
-    private Recorder groupRecorder;
-    private Recorder assignmentRecorder;
-    private Recorder onlineRecorder;
-    private Recorder clientRecorder;
+    private MapperRecorder groupRecorder;
+    private MapperRecorder assignmentRecorder;
+    private MapperRecorder onlineRecorder;
+    private MapperRecorder clientRecorder;
     private ApiGroupService service;
 
     @org.junit.BeforeClass
@@ -82,10 +38,10 @@ public class ApiGroupServiceTest {
 
     @Before
     public void setUp() throws Exception {
-        groupRecorder = new Recorder();
-        assignmentRecorder = new Recorder();
-        onlineRecorder = new Recorder();
-        clientRecorder = new Recorder();
+        groupRecorder = new MapperRecorder();
+        assignmentRecorder = new MapperRecorder();
+        onlineRecorder = new MapperRecorder();
+        clientRecorder = new MapperRecorder();
 
         ApiAssignmentDao assignmentDao = new ApiAssignmentDao();
         DataTaskTestSupport.setField(assignmentDao, "apiAssignmentMapper", assignmentRecorder.create(

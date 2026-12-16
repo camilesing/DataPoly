@@ -10,11 +10,11 @@ import com.cs.common.dto.ApiIdVersion;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiOnlineEntity;
 import com.cs.persistence.mapper.ApiOnlineMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -22,67 +22,7 @@ import static org.junit.Assert.*;
 public class ApiOnlineDaoTest {
 
     /** Recording fake mapper: captures invocations, replays stubbed results. */
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private ApiOnlineDao dao;
 
     @BeforeClass
@@ -92,7 +32,7 @@ public class ApiOnlineDaoTest {
 
     @Before
     public void setUp() {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         dao = new ApiOnlineDao();
         DataTaskTestSupport.setField(dao, "apiOnlineMapper", recorder.create(ApiOnlineMapper.class));
     }
@@ -157,7 +97,7 @@ public class ApiOnlineDaoTest {
         assertEquals(1, dao.searchAll(null, null, Boolean.TRUE, "c").size());
 
         // open is an equality and the text a like on the name column, both bound as values
-        AbstractWrapper<?, ?, ?> search = (AbstractWrapper<?, ?, ?>) recorder.calls.get("selectList").get(1)[0];
+        AbstractWrapper<?, ?, ?> search = (AbstractWrapper<?, ?, ?>) recorder.calls("selectList").get(1)[0];
         assertTrue(search.getSqlSegment(), search.getSqlSegment().contains("open ="));
         assertTrue(search.getSqlSegment(), search.getSqlSegment().contains("name LIKE"));
         List<Object> bound = new ArrayList<>(search.getParamNameValuePairs().values());
@@ -208,7 +148,7 @@ public class ApiOnlineDaoTest {
      * {@code column} — and binds nothing else.
      */
     private void assertCountsRowsOf(int round, String column, Long id) {
-        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls.get("selectCount").get(round)[0];
+        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls("selectCount").get(round)[0];
         // rendering the segment is also what binds the parameters the probe reads back
         assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains(column + " ="));
         assertEquals("exactly the foreign key is bound", Collections.singletonList(id),

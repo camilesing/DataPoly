@@ -12,11 +12,11 @@ import com.cs.persistence.mapper.AppClientMapper;
 import com.cs.persistence.mapper.DataSourceMapper;
 import com.cs.persistence.mapper.McpClientMapper;
 import com.cs.persistence.mapper.McpToolMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -27,40 +27,6 @@ import static org.junit.Assert.*;
  * fails to parse in MySQL. Only the unpaginated full scans keep ListGuard.LIMIT_SQL.
  */
 public class PagedListDaoTest {
-
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            return result;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
 
     @BeforeClass
     public static void initEntityMetadata() {
@@ -75,28 +41,28 @@ public class PagedListDaoTest {
                 com.cs.persistence.entity.ApiOnlineEntity.class);
     }
 
-    private Recorder groupRecorder;
-    private Recorder moduleRecorder;
-    private Recorder dataSourceRecorder;
-    private Recorder appClientRecorder;
-    private Recorder mcpClientRecorder;
-    private Recorder mcpToolRecorder;
-    private Recorder assignmentRecorder;
-    private Recorder onlineRecorder;
+    private MapperRecorder groupRecorder;
+    private MapperRecorder moduleRecorder;
+    private MapperRecorder dataSourceRecorder;
+    private MapperRecorder appClientRecorder;
+    private MapperRecorder mcpClientRecorder;
+    private MapperRecorder mcpToolRecorder;
+    private MapperRecorder assignmentRecorder;
+    private MapperRecorder onlineRecorder;
 
     @Before
     public void setUp() {
-        groupRecorder = new Recorder();
-        moduleRecorder = new Recorder();
-        dataSourceRecorder = new Recorder();
-        appClientRecorder = new Recorder();
-        mcpClientRecorder = new Recorder();
-        mcpToolRecorder = new Recorder();
-        assignmentRecorder = new Recorder();
-        onlineRecorder = new Recorder();
+        groupRecorder = new MapperRecorder();
+        moduleRecorder = new MapperRecorder();
+        dataSourceRecorder = new MapperRecorder();
+        appClientRecorder = new MapperRecorder();
+        mcpClientRecorder = new MapperRecorder();
+        mcpToolRecorder = new MapperRecorder();
+        assignmentRecorder = new MapperRecorder();
+        onlineRecorder = new MapperRecorder();
     }
 
-    private String sqlSegmentOf(Recorder recorder) {
+    private String sqlSegmentOf(MapperRecorder recorder) {
         Object[] args = recorder.argsOf("selectList");
         assertEquals("single-arg selectList expected", 1, args.length);
         return ((Wrapper<?>) args[0]).getSqlSegment();
@@ -134,7 +100,7 @@ public class PagedListDaoTest {
         mcpToolRecorder.stub("selectList", Collections.emptyList());
         mcpToolDao.listAll(null);
 
-        for (Recorder recorder : Arrays.asList(groupRecorder, moduleRecorder, dataSourceRecorder,
+        for (MapperRecorder recorder : Arrays.asList(groupRecorder, moduleRecorder, dataSourceRecorder,
                 appClientRecorder, mcpClientRecorder, mcpToolRecorder)) {
             String segment = sqlSegmentOf(recorder);
             assertFalse("paged query must not carry its own LIMIT, got: " + segment,

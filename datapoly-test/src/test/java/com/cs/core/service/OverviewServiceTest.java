@@ -18,13 +18,13 @@ import com.cs.persistence.mapper.ApiAssignmentMapper;
 import com.cs.persistence.mapper.DataSourceMapper;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.MapperRecorder;
 import com.github.pagehelper.PageHelper;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.sql.Timestamp;
 import java.util.*;
 
@@ -37,61 +37,9 @@ import static org.junit.Assert.*;
  */
 public class OverviewServiceTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            return result;
-                        }
-                        Class<?> rt = m.getReturnType();
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-
-        Object[] lastArgsOf(String method) {
-            List<Object[]> invocations = calls.get(method);
-            return invocations.get(invocations.size() - 1);
-        }
-    }
-
-    private Recorder accessRecorder;
-    private Recorder dataSourceRecorder;
-    private Recorder assignmentRecorder;
+    private MapperRecorder accessRecorder;
+    private MapperRecorder dataSourceRecorder;
+    private MapperRecorder assignmentRecorder;
     private OverviewService service;
 
     @BeforeClass
@@ -101,9 +49,9 @@ public class OverviewServiceTest {
 
     @Before
     public void setUp() {
-        accessRecorder = new Recorder();
-        dataSourceRecorder = new Recorder();
-        assignmentRecorder = new Recorder();
+        accessRecorder = new MapperRecorder();
+        dataSourceRecorder = new MapperRecorder();
+        assignmentRecorder = new MapperRecorder();
         service = new OverviewService();
         DataTaskTestSupport.setField(service, "accessRecordMapper",
                 accessRecorder.create(AccessRecordMapper.class));

@@ -10,83 +10,19 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.ModuleAssignmentEntity;
 import com.cs.persistence.mapper.ApiAssignmentMapper;
 import com.cs.persistence.mapper.ApiContextMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class ApiAssignmentDaoTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
-
-    private Recorder assignmentRecorder;
-    private Recorder contextRecorder;
+    private MapperRecorder assignmentRecorder;
+    private MapperRecorder contextRecorder;
     private ApiAssignmentDao dao;
 
     @BeforeClass
@@ -96,8 +32,8 @@ public class ApiAssignmentDaoTest {
 
     @Before
     public void setUp() {
-        assignmentRecorder = new Recorder();
-        contextRecorder = new Recorder();
+        assignmentRecorder = new MapperRecorder();
+        contextRecorder = new MapperRecorder();
         ApiContextDao apiContextDao = new ApiContextDao();
         DataTaskTestSupport.setField(apiContextDao, "apiContextMapper",
                 contextRecorder.create(ApiContextMapper.class));
@@ -193,7 +129,7 @@ public class ApiAssignmentDaoTest {
         assertEquals(Boolean.FALSE, args[4]);
 
         dao.searchAll(null, null, null, "", null);
-        assertEquals("blank search text is passed through unchanged", "", assignmentRecorder.calls.get("searchAll").get(1)[3]);
+        assertEquals("blank search text is passed through unchanged", "", assignmentRecorder.calls("searchAll").get(1)[3]);
     }
 
     @Test
@@ -220,8 +156,8 @@ public class ApiAssignmentDaoTest {
      * The count probe of the mapper call number {@code round} asks for rows with {@code id} in
      * {@code column} — and binds nothing else.
      */
-    private static void assertCountsRowsOf(Recorder recorder, int round, String column, Long id) {
-        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls.get("selectCount").get(round)[0];
+    private static void assertCountsRowsOf(MapperRecorder recorder, int round, String column, Long id) {
+        QueryWrapper<?> probe = (QueryWrapper<?>) recorder.calls("selectCount").get(round)[0];
         // rendering the segment is also what binds the parameters the probe reads back
         assertTrue(probe.getSqlSegment(), probe.getSqlSegment().contains(column + " ="));
         assertEquals("exactly the foreign key is bound", Collections.singletonList(id),

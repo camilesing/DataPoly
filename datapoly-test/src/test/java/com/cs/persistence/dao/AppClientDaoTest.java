@@ -9,83 +9,19 @@ import com.cs.persistence.entity.AppClientEntity;
 import com.cs.persistence.entity.ClientGroupEntity;
 import com.cs.persistence.mapper.AppClientMapper;
 import com.cs.persistence.mapper.ClientGroupMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class AppClientDaoTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
-
-    private Recorder appClientRecorder;
-    private Recorder clientGroupRecorder;
+    private MapperRecorder appClientRecorder;
+    private MapperRecorder clientGroupRecorder;
     private AppClientDao dao;
 
     @BeforeClass
@@ -95,8 +31,8 @@ public class AppClientDaoTest {
 
     @Before
     public void setUp() {
-        appClientRecorder = new Recorder();
-        clientGroupRecorder = new Recorder();
+        appClientRecorder = new MapperRecorder();
+        clientGroupRecorder = new MapperRecorder();
         dao = new AppClientDao();
         DataTaskTestSupport.setField(dao, "appClientMapper", appClientRecorder.create(AppClientMapper.class));
         DataTaskTestSupport.setField(dao, "clientAuthMapper", clientGroupRecorder.create(ClientGroupMapper.class));
@@ -116,7 +52,7 @@ public class AppClientDaoTest {
 
         appClientRecorder.stub("searchAppClient", Collections.singletonList(entity));
         assertEquals(entity, dao.listAll(null, 5L).get(0));
-        assertNull(appClientRecorder.calls.get("searchAppClient").get(1)[0]);
+        assertNull(appClientRecorder.calls("searchAppClient").get(1)[0]);
     }
 
     @Test
@@ -166,7 +102,7 @@ public class AppClientDaoTest {
         assertTrue(bound.toString(), bound.contains("new-token"));
 
         dao.clearTokenByAppKey("key");
-        assertNull(appClientRecorder.calls.get("update").get(1)[0]);
+        assertNull(appClientRecorder.calls("update").get(1)[0]);
     }
 
     @Test

@@ -6,11 +6,11 @@ import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.McpClientEntity;
 import com.cs.persistence.mapper.McpClientMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -23,70 +23,7 @@ import static org.junit.Assert.*;
  */
 public class McpClientDaoTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private McpClientDao dao;
 
     @BeforeClass
@@ -96,7 +33,7 @@ public class McpClientDaoTest {
 
     @Before
     public void setUp() {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         dao = new McpClientDao();
         DataTaskTestSupport.setField(dao, "mcpClientMapper", recorder.create(McpClientMapper.class));
     }
@@ -118,7 +55,7 @@ public class McpClientDaoTest {
         recorder.stub("selectList", Collections.singletonList(entity), Collections.singletonList(entity));
         assertEquals(entity, dao.listAll("read").get(0));
         assertEquals(entity, dao.listAll(null).get(0));
-        recorder.calls.get("selectList").forEach(call -> assertNotNull(call[0]));
+        recorder.calls("selectList").forEach(call -> assertNotNull(call[0]));
     }
 
     @Test
@@ -164,7 +101,7 @@ public class McpClientDaoTest {
     @SuppressWarnings("unchecked")
     private QueryWrapper<McpClientEntity> probeOf(int round) {
         QueryWrapper<McpClientEntity> probe =
-                (QueryWrapper<McpClientEntity>) recorder.calls.get("selectOne").get(round)[0];
+                (QueryWrapper<McpClientEntity>) recorder.calls("selectOne").get(round)[0];
         probe.getSqlSegment();
         return probe;
     }

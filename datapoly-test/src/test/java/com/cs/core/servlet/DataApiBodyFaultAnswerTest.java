@@ -24,6 +24,7 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.StubMappers;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
@@ -215,18 +216,15 @@ public class DataApiBodyFaultAnswerTest {
         spring = HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
+    /** An AccessRecordMapper that files every insert's arguments away instead of writing a row. */
     private AccessRecordMapper recordingMapper() {
-        return (AccessRecordMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{AccessRecordMapper.class}, (proxy, m, a) -> {
-                    if ("insert".equals(m.getName())) {
-                        accessRecords.add(a);
-                        return 1;
-                    }
-                    if (m.getReturnType() == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
+        return StubMappers.answering(AccessRecordMapper.class, (method, args) -> {
+            if ("insert".equals(method)) {
+                accessRecords.add(args);
+                return 1;
+            }
+            return null;
+        });
     }
 
     /** An H2 datasource; only the type differs between the two the tests use. */

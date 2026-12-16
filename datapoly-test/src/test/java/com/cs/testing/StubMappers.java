@@ -1,0 +1,65 @@
+// Use of this source code is governed by a BSD-style license
+package com.cs.testing;
+
+import java.lang.reflect.Proxy;
+import java.util.function.BiFunction;
+
+/**
+ * Factory of plain MyBatis-mapper stubs: a proxy of the mapper interface whose every method goes
+ * through one {@code answer} function (method name and arguments in, result out). A
+ * {@link RuntimeException} answer is thrown; a {@code null} answer on a primitive return type becomes
+ * the type's default, as the proxy would otherwise fail with a NullPointerException.
+ */
+public final class StubMappers {
+
+    private StubMappers() {
+    }
+
+    public static <M> M answering(Class<M> type, BiFunction<String, Object[], Object> answer) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
+            if ("hashCode".equals(method.getName())) {
+                return System.identityHashCode(proxy);
+            }
+            if ("equals".equals(method.getName())) {
+                return proxy == args[0];
+            }
+            if ("toString".equals(method.getName())) {
+                return "stub-" + type.getSimpleName();
+            }
+            Object result = answer.apply(method.getName(), args);
+            if (result instanceof RuntimeException) {
+                throw (RuntimeException) result;
+            }
+            return null == result && method.getReturnType().isPrimitive()
+                    ? defaultValue(method.getReturnType()) : result;
+        }));
+    }
+
+    static Object defaultValue(Class<?> type) {
+        if (type == boolean.class) {
+            return false;
+        }
+        if (type == int.class) {
+            return 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        if (type == double.class) {
+            return 0d;
+        }
+        if (type == float.class) {
+            return 0f;
+        }
+        if (type == short.class) {
+            return (short) 0;
+        }
+        if (type == byte.class) {
+            return (byte) 0;
+        }
+        if (type == char.class) {
+            return (char) 0;
+        }
+        return null;
+    }
+}

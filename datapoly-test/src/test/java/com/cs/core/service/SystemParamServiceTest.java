@@ -2,65 +2,21 @@
 package com.cs.core.service;
 
 import com.cs.common.enums.ParamTypeEnum;
-import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.SystemParamEntity;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class SystemParamServiceTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            return result;
-                        }
-                        Class<?> rt = m.getReturnType();
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private SystemParamService service;
 
     private SystemParamEntity param(ParamTypeEnum type, String value) {
@@ -69,7 +25,7 @@ public class SystemParamServiceTest {
 
     @Before
     public void setUp() {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         SystemParamDao systemParamDao = new SystemParamDao();
         DataTaskTestSupport.setField(systemParamDao, "systemParamMapper",
                 recorder.create(com.cs.persistence.mapper.SystemParamMapper.class));
@@ -97,7 +53,7 @@ public class SystemParamServiceTest {
         recorder.stub("selectOne", param(ParamTypeEnum.BOOLEAN, "false"));
         service.updateByParamKey("k", "true");
         assertEquals(1, recorder.count("update"));
-        Object[] call = recorder.calls.get("update").get(0);
+        Object[] call = recorder.calls("update").get(0);
         assertNull("conditional update carries no entity payload", call[0]);
         com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<?> wrapper =
                 (com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<?>) call[1];

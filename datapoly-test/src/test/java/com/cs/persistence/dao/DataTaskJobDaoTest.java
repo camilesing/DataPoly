@@ -7,11 +7,11 @@ import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.DataTaskJobEntity;
 import com.cs.persistence.mapper.DataTaskJobMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.sql.Timestamp;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -52,71 +52,7 @@ public class DataTaskJobDaoTest {
         return conditions;
     }
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private DataTaskJobDao dao;
 
     @BeforeClass
@@ -126,7 +62,7 @@ public class DataTaskJobDaoTest {
 
     @Before
     public void setUp() {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         dao = new DataTaskJobDao();
         DataTaskTestSupport.setField(dao, "dataTaskJobMapper", recorder.create(DataTaskJobMapper.class));
     }
@@ -204,7 +140,7 @@ public class DataTaskJobDaoTest {
         assertEquals(Boolean.TRUE, ((DataTaskJobEntity) recorder.argsOf("update")[0]).getCancelRequested());
 
         assertTrue(dao.cancelIfPending(7L));
-        DataTaskJobEntity patch = (DataTaskJobEntity) recorder.calls.get("update").get(1)[0];
+        DataTaskJobEntity patch = (DataTaskJobEntity) recorder.calls("update").get(1)[0];
         assertEquals(DataTaskStatus.CANCELED, patch.getStatus());
         assertNotNull(patch.getFinishTime());
         assertEquals(Boolean.FALSE, patch.getCancelRequested());

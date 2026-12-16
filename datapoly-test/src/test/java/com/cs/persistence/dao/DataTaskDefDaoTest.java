@@ -6,81 +6,18 @@ import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.mapper.DataTaskDefMapper;
+import com.cs.testing.MapperRecorder;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
 
 public class DataTaskDefDaoTest {
 
-    private static class Recorder {
-        final Map<String, List<Object[]>> calls = new LinkedHashMap<>();
-        private final Map<String, Queue<Object>> stubs = new HashMap<>();
-
-        @SuppressWarnings("unchecked")
-        <M> M create(Class<M> type) {
-            return (M) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
-                    (p, m, a) -> {
-                        calls.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(a);
-                        Class<?> rt = m.getReturnType();
-                        Queue<Object> queue = stubs.get(m.getName());
-                        if (queue != null && !queue.isEmpty()) {
-                            Object result = queue.poll();
-                            if (result instanceof RuntimeException) {
-                                throw (RuntimeException) result;
-                            }
-                            if (result == null && rt.isPrimitive()) {
-                                return defaultValue(rt);
-                            }
-                            return result;
-                        }
-                        if (rt == boolean.class) {
-                            return false;
-                        }
-                        if (rt == int.class) {
-                            return 0;
-                        }
-                        if (rt == long.class) {
-                            return 0L;
-                        }
-                        return null;
-                    });
-        }
-
-        void stub(String method, Object... results) {
-            Queue<Object> queue = stubs.computeIfAbsent(method, k -> new LinkedList<>());
-            for (Object result : results) {
-                queue.add(result);
-            }
-        }
-
-        private static Object defaultValue(Class<?> rt) {
-            if (rt == boolean.class) {
-                return false;
-            }
-            if (rt == int.class) {
-                return 0;
-            }
-            if (rt == long.class) {
-                return 0L;
-            }
-            return null;
-        }
-
-        int count(String method) {
-            return calls.getOrDefault(method, Collections.emptyList()).size();
-        }
-
-        Object[] argsOf(String method) {
-            return calls.get(method).get(0);
-        }
-    }
-
-    private Recorder recorder;
+    private MapperRecorder recorder;
     private DataTaskDefDao dao;
 
     @BeforeClass
@@ -90,7 +27,7 @@ public class DataTaskDefDaoTest {
 
     @Before
     public void setUp() {
-        recorder = new Recorder();
+        recorder = new MapperRecorder();
         dao = new DataTaskDefDao();
         DataTaskTestSupport.setField(dao, "dataTaskDefMapper", recorder.create(DataTaskDefMapper.class));
     }
@@ -146,7 +83,7 @@ public class DataTaskDefDaoTest {
 
             // the wrapper of this round — the first one used to be inspected twice, so the
             // empty-text branch was never really looked at
-            QueryWrapper<DataTaskDefEntity> wrapper = wrapperOf(recorder.calls.get("selectList").get(round));
+            QueryWrapper<DataTaskDefEntity> wrapper = wrapperOf(recorder.calls("selectList").get(round));
             wrapper.getSqlSegment();
             assertTrue("no like parameters may leak in for empty text '" + noText + "'",
                     wrapper.getParamNameValuePairs().isEmpty());
