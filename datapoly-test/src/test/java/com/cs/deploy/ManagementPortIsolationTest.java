@@ -23,7 +23,10 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import java.io.IOException;
+import org.slf4j.LoggerFactory;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
@@ -51,12 +54,15 @@ public class ManagementPortIsolationTest {
     private static ConfigurableApplicationContext application;
     private static int servicePort;
     private static int managementPort;
+    /** The root logger's level before the context reconfigured logging; put back when the class is done. */
+    private static Level rootLevelBefore;
 
     @BeforeClass
     public static void start() throws Exception {
         int[] free = freePorts(2);
         servicePort = free[0];
         managementPort = free[1];
+        rootLevelBefore = rootLogger().getLevel();
 
         application = new SpringApplicationBuilder(App.class)
                 .web(WebApplicationType.SERVLET)
@@ -94,6 +100,14 @@ public class ManagementPortIsolationTest {
         if (application != null) {
             application.close();
         }
+        // Spring Boot reconfigured the JVM-wide Logback context (logging.level.root=WARN above) and
+        // closing the context does not undo that: without this every later test class in the JVM
+        // inherited a root level of WARN, whatever its own lines were
+        rootLogger().setLevel(rootLevelBefore);
+    }
+
+    private static Logger rootLogger() {
+        return (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
     }
 
     @Test

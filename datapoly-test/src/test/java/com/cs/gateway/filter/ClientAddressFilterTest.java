@@ -756,21 +756,14 @@ public class ClientAddressFilterTest {
 
     /* ---------------------------------- helpers ---------------------------------- */
 
-    /**
-     * What {@code ClientAddressFilter}'s logger prints while attached; detached on close. The
-     * logger's level is pinned to INFO while attached: a Spring context started earlier in the
-     * suite with {@code logging.level.root=WARN} reconfigures the global Logback context for good
-     * (ManagementPortIsolationTest), and the access lines this capture is for are INFO.
-     */
+    /** What {@code ClientAddressFilter}'s logger prints while attached; detached on close. */
     private static final class CapturedLines implements AutoCloseable {
 
         private static final Logger LOGGER = (Logger) LoggerFactory.getLogger(ClientAddressFilter.class);
         private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        private final Level previousLevel = LOGGER.getLevel();
 
         static CapturedLines attach() {
             CapturedLines captured = new CapturedLines();
-            LOGGER.setLevel(Level.INFO);
             captured.appender.start();
             LOGGER.addAppender(captured.appender);
             return captured;
@@ -792,7 +785,6 @@ public class ClientAddressFilterTest {
         public void close() {
             LOGGER.detachAppender(appender);
             appender.stop();
-            LOGGER.setLevel(previousLevel);
         }
     }
 
