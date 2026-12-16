@@ -2,13 +2,10 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.util;
 
-import cn.hutool.extra.spring.SpringUtil;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.*;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -20,65 +17,18 @@ public class SqlTemplateGuardTest {
     /** Mutable property source behind the stub Environment. */
     private static final Map<String, String> SPRING_PROPERTIES = new HashMap<>();
 
+    /** What {@link #installEnvironment()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
+
     @Before
     public void installEnvironment() {
         SPRING_PROPERTIES.clear();
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                SqlTemplateGuardTest.class.getClassLoader(),
-                new Class[]{Environment.class}, (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && args != null && args.length >= 1) {
-                        String value = SPRING_PROPERTIES.get(String.valueOf(args[0]));
-                        if (value != null) {
-                            return value;
-                        }
-                        return args.length > 1 ? args[args.length - 1] : null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(SqlTemplateGuardTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] instanceof Class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        try {
-            Field field = SpringUtil.class.getDeclaredField("beanFactory");
-            field.setAccessible(true);
-            field.set(null, beanFactory);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(SPRING_PROPERTIES));
     }
 
     @After
     public void uninstallEnvironment() {
-        try {
-            Field field = SpringUtil.class.getDeclaredField("beanFactory");
-            field.setAccessible(true);
-            field.set(null, null);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        spring.close();
     }
 
     @Test
@@ -105,7 +55,7 @@ public class SqlTemplateGuardTest {
 
     @Test
     public void noSpringContextFallsBackToSafeDefaults() {
-        uninstallEnvironment();
+        spring.close();
         try {
             // Environment read failure falls back to defaults (true/true),
             // i.e. public APIs rejected, non-public APIs allowed

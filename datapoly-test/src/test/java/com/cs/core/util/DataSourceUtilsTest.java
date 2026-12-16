@@ -1,10 +1,11 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.util;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.enums.ProductTypeEnum;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.PoolConfig;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
 import org.junit.AfterClass;
@@ -160,59 +161,19 @@ public class DataSourceUtilsTest {
     }
 
     /**
-     * Reflectively injects a stub beanFactory into hutool SpringUtil (same pattern as TokenUtilsTest):
-     * getBean(Environment.class) answers the datasource encrypt switch and AES key from a fixed map.
-     * Cleared again in {@link #uninstallEnvironment()} so other test classes see the no-container default.
+     * Installs a container whose Environment answers the datasource encrypt switch and AES key from
+     * {@link #SPRING_PROPERTIES}; uninstalled again after every test so the registry holds what it held before.
      */
+    private Registration spring;
+
     @Before
-    public void installEnvironment() throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(DataSourceUtilsTest.class.getClassLoader(),
-                new Class[]{Environment.class}, (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && args != null && args.length >= 1) {
-                        String value = SPRING_PROPERTIES.get(String.valueOf(args[0]));
-                        if (value != null) {
-                            return value;
-                        }
-                        return args.length > 1 ? args[args.length - 1] : null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(DataSourceUtilsTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] instanceof Class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+    public void installEnvironment() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(SPRING_PROPERTIES));
     }
 
     @After
-    public void uninstallEnvironment() throws Exception {
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    public void uninstallEnvironment() {
+        spring.close();
     }
 
     /** Driver jar of this class, packed once; its directory and its class loader go away in the class teardown. */
@@ -672,21 +633,7 @@ public class DataSourceUtilsTest {
     public void testToolAesFallsBackToDefaultWhenEnvironmentReadFails() throws Exception {
         setToolAES(null);
         final int[] getBeanCalls = {0};
-        Environment failingAfterFirst = (Environment) Proxy.newProxyInstance(
-                DataSourceUtilsTest.class.getClassLoader(),
-                new Class[]{Environment.class}, (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && args != null && args.length >= 1) {
-                        String value = SPRING_PROPERTIES.get(String.valueOf(args[0]));
-                        return value != null ? value : (args.length > 1 ? args[args.length - 1] : null);
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    return null;
-                });
+        Environment failingAfterFirst = HutoolSpringStub.environment(SPRING_PROPERTIES);
         Object statefulBeanFactory = Proxy.newProxyInstance(DataSourceUtilsTest.class.getClassLoader(),
                 new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
                     if ("getBean".equals(method.getName()) && args != null && args.length == 1
@@ -704,11 +651,7 @@ public class DataSourceUtilsTest {
                     }
                     return null;
                 });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        Object previous = field.get(null);
-        field.set(null, statefulBeanFactory);
-        try {
+        try (Registration ignored = HutoolSpringStub.installBeanFactory(statefulBeanFactory)) {
             DataSourceEntity e = entity(19, ProductTypeEnum.MYSQL, "plain-secret");
             DataSourceUtils.encrypt(e);
             assertNotEquals("plain-secret", e.getPassword());
@@ -717,7 +660,6 @@ public class DataSourceUtilsTest {
                     .decryptStr(e.getPassword());
             assertEquals("plain-secret", recovered);
         } finally {
-            field.set(null, previous);
             setToolAES(null);
         }
     }

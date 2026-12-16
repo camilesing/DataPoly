@@ -1,32 +1,30 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
-import cn.hutool.extra.spring.SpringUtil;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.MessageSource;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
 public class I18nUtilsTest {
 
     /** SpringUtil's bean factory and the cached resolver are JVM-wide: what a test found here goes back afterwards. */
-    private Object previousBeanFactory;
+    private Registration spring;
     private Object previousMessageSource;
 
     @Before
     public void isolateGlobals() throws Exception {
-        previousBeanFactory = springUtilBeanFactory();
-        previousMessageSource = cachedMessageSource();
         // every test starts from "no container", whatever another class may have left behind
-        setSpringUtilBeanFactory(null);
+        spring = HutoolSpringStub.installNone();
+        previousMessageSource = cachedMessageSource();
         setCachedMessageSource(null);
     }
 
@@ -34,7 +32,7 @@ public class I18nUtilsTest {
     public void restoreGlobals() throws Exception {
         // back to what it was — nulling here used to wipe the factory a test's own finally had
         // just restored, i.e. whatever another test class had installed
-        setSpringUtilBeanFactory(previousBeanFactory);
+        spring.close();
         setCachedMessageSource(previousMessageSource);
     }
 
@@ -42,14 +40,6 @@ public class I18nUtilsTest {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         return field;
-    }
-
-    private static Object springUtilBeanFactory() throws Exception {
-        return staticField(SpringUtil.class, "beanFactory").get(null);
-    }
-
-    private static void setSpringUtilBeanFactory(Object value) throws Exception {
-        staticField(SpringUtil.class, "beanFactory").set(null, value);
     }
 
     private static Object cachedMessageSource() throws Exception {
@@ -77,7 +67,6 @@ public class I18nUtilsTest {
      */
     @Test
     public void testMessagesResolveThroughSpringMessageSourceAndCacheIt() throws Exception {
-        AtomicInteger beanLookups = new AtomicInteger();
         MessageSource source = (MessageSource) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{MessageSource.class},
                 (proxy, method, args) -> {
@@ -92,32 +81,16 @@ public class I18nUtilsTest {
                     }
                     return null;
                 });
-        Object beanFactory = Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && null != args && 1 == args.length
-                            && args[0] instanceof Class) {
-                        beanLookups.incrementAndGet();
-                        return source;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        setSpringUtilBeanFactory(beanFactory);
-
-        // the first call resolves the bean, every later one must serve from the cached field
-        assertEquals("translated:known.key", I18nUtils.getMessage("known.key"));
-        assertEquals("the first lookup asks the bean factory", 1, beanLookups.get());
-        assertEquals("translated:known.key", I18nUtils.getMessage("known.key"));
-        assertEquals("translated:known.key", I18nUtils.getMessage("known.key", "ignored default"));
-        assertEquals("translated:known.key", I18nUtils.getMessage("known.key", Locale.ENGLISH, "arg"));
-        assertEquals("the resolver is cached: one bean lookup however many lookups follow",
-                1, beanLookups.get());
-        assertSame("the cached resolver is the bean that was resolved", source, cachedMessageSource());
+        try (Registration container = HutoolSpringStub.install(source)) {
+            // the first call resolves the bean, every later one must serve from the cached field
+            assertEquals("translated:known.key", I18nUtils.getMessage("known.key"));
+            assertEquals("the first lookup asks the bean factory", 1, container.lookups());
+            assertEquals("translated:known.key", I18nUtils.getMessage("known.key"));
+            assertEquals("translated:known.key", I18nUtils.getMessage("known.key", "ignored default"));
+            assertEquals("translated:known.key", I18nUtils.getMessage("known.key", Locale.ENGLISH, "arg"));
+            assertEquals("the resolver is cached: one bean lookup however many lookups follow",
+                    1, container.lookups());
+            assertSame("the cached resolver is the bean that was resolved", source, cachedMessageSource());
+        }
     }
 }

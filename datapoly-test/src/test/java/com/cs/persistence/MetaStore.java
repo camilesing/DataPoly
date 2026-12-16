@@ -1,12 +1,13 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.config.GlobalConfig;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.cs.persistence.config.MybatisDatabaseConfiguration;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.github.pagehelper.PageInterceptor;
 import jakarta.annotation.Resource;
 import liquibase.Contexts;
@@ -77,6 +78,8 @@ final class MetaStore implements AutoCloseable {
     int changeSets;
     private final List<Class<?>> mappers = new java.util.ArrayList<>();
     private final Map<Class<?>, Object> daos = new HashMap<>();
+    /** What {@link #installSpringUtil()} registered; {@link #close()} puts the previous registry value back. */
+    private Registration springUtil;
 
     private MetaStore(Dialect dialect, DataSource dataSource) throws Exception {
         this.dialect = dialect;
@@ -84,7 +87,7 @@ final class MetaStore implements AutoCloseable {
         this.sqlSession = buildSqlSession(dataSource, mappers);
         wireDaos(new DataSourceTransactionManager(dataSource));
         // VersionCommitDao resolves itself through SpringUtil to reach its own transactional proxy
-        installSpringUtil();
+        springUtil = installSpringUtil();
     }
 
     static MetaStore migrate(Dialect dialect, String databaseName) throws Exception {
@@ -224,7 +227,7 @@ final class MetaStore implements AutoCloseable {
         }
     }
 
-    private Object installSpringUtil() throws Exception {
+    private Registration installSpringUtil() {
         Object beanFactory = Proxy.newProxyInstance(MetaStore.class.getClassLoader(),
                 new Class<?>[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
                     if ("getBean".equals(method.getName()) && null != args && 1 == args.length
@@ -242,17 +245,12 @@ final class MetaStore implements AutoCloseable {
                     }
                     return "toString".equals(method.getName()) ? "metaStoreBeanFactory" : null;
                 });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-        return beanFactory;
+        return HutoolSpringStub.installBeanFactory(beanFactory);
     }
 
     @Override
     public void close() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+        springUtil.close();
     }
 
     /**

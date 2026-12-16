@@ -1,17 +1,17 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.exception.CommonException;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.persistence.PersistenceTestSupport;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.mapper.VersionCommitMapper;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.lang.reflect.Proxy;
@@ -89,40 +89,21 @@ public class VersionCommitDaoTest {
         PersistenceTestSupport.initTableInfo(com.cs.persistence.entity.VersionCommitEntity.class);
     }
 
+    /** What {@link #setUp()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
+
     @Before
     public void setUp() throws Exception {
         recorder = new Recorder();
         dao = new VersionCommitDao();
         DataTaskTestSupport.setField(dao, "versionCommitMapper", recorder.create(VersionCommitMapper.class));
-        // createVersion resolves itself through SpringUtil: stub the bean factory to return this dao
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length == 1
-                            && a[0] == VersionCommitDao.class) {
-                        return dao;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    if ("toString".equals(m.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+        // createVersion resolves itself through SpringUtil: the container serves this dao
+        spring = HutoolSpringStub.install(dao);
     }
 
     @After
-    public void tearDown() throws Exception {
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    public void tearDown() {
+        spring.close();
     }
 
     @Test

@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.util;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.OutParam;
 import com.cs.common.enums.DataTypeFormatEnum;
 import com.cs.common.enums.ParamTypeEnum;
@@ -13,15 +12,14 @@ import com.cs.core.serdes.datetime.TimeValueSerializer;
 import com.cs.core.serdes.datetime.TimestampValueSerializer;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import java.io.StringWriter;
 import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Time;
@@ -44,58 +42,19 @@ public class JacksonUtilsTest {
     /** Mutable property source behind the stub Environment. */
     private static final Map<String, String> SPRING_PROPERTIES = new HashMap<>();
 
+    /** What {@link #installEnvironment()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
+
     @Before
     public void installEnvironment() throws Exception {
         SPRING_PROPERTIES.clear();
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                JacksonUtilsTest.class.getClassLoader(),
-                new Class[]{Environment.class}, (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && args != null && args.length >= 1) {
-                        String value = SPRING_PROPERTIES.get(String.valueOf(args[0]));
-                        if (value != null) {
-                            return value;
-                        }
-                        return args.length > 1 ? args[args.length - 1] : null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(JacksonUtilsTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] instanceof Class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(SPRING_PROPERTIES));
         clearTimezoneCache();
     }
 
     @After
     public void uninstallEnvironment() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+        spring.close();
         clearTimezoneCache();
     }
 

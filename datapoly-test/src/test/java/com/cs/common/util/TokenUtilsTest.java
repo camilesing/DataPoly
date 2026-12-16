@@ -2,10 +2,9 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
-import cn.hutool.extra.spring.SpringUtil;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.*;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.*;
@@ -13,9 +12,20 @@ import java.util.*;
 
 public class TokenUtilsTest {
 
+    /** The key of the query-param switch in the container's Environment. */
+    private static final String QUERY_PARAM_SWITCH = "datapoly.security.token-query-param-enabled";
+
+    /** What the test runs against: "no container" unless a test installs one; closed after every test. */
+    private Registration spring;
+
+    @Before
+    public void setUp() {
+        spring = HutoolSpringStub.installNone();
+    }
+
     @After
-    public void tearDown() throws Exception {
-        installEnvironment(null);
+    public void tearDown() {
+        spring.close();
     }
 
     private static HttpServletRequest request(Map<String, String> headers, Map<String, String> queryParams) {
@@ -44,74 +54,18 @@ public class TokenUtilsTest {
                 });
     }
 
-    /**
-     * Reflectively injects a stub beanFactory into hutool SpringUtil: getBean(Environment.class)
-     * returns a stub whose getProperty always yields the given value; null clears it (restores
-     * the no-container default path).
-     */
-    private static void installEnvironment(String propertyValue) throws Exception {
-        Object beanFactory;
-        if (null == propertyValue) {
-            beanFactory = null;
-        } else {
-            Environment environment = (Environment) Proxy.newProxyInstance(TokenUtilsTest.class.getClassLoader(),
-                    new Class[]{Environment.class}, (proxy, method, args) -> {
-                        if ("getProperty".equals(method.getName())) {
-                            return propertyValue;
-                        }
-                        if ("hashCode".equals(method.getName())) {
-                            return System.identityHashCode(proxy);
-                        }
-                        if ("toString".equals(method.getName())) {
-                            return "stubEnvironment";
-                        }
-                        return null;
-                    });
-            beanFactory = installBeanFactory(environment);
-        }
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+    /** Installs a container whose Environment answers the query-param switch with the given value. */
+    private void installEnvironment(String propertyValue) {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(
+                Collections.singletonMap(QUERY_PARAM_SWITCH, propertyValue)));
     }
 
     /**
-     * Same as {@link #installEnvironment(String)} but the stub Environment answers
-     * getProperty with null (property explicitly unset in the container).
+     * Same as {@link #installEnvironment(String)} but the container's Environment has no such property
+     * (property explicitly unset in the container).
      */
-    private static void installEnvironmentReturningNullProperty() throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(TokenUtilsTest.class.getClassLoader(),
-                new Class[]{Environment.class}, (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName())) {
-                        return null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubEnvironmentNullProperty";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, installBeanFactory(environment));
-    }
-
-    private static Object installBeanFactory(Environment environment) {
-        return Proxy.newProxyInstance(TokenUtilsTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class}, (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && null != args && 1 == args.length
-                            && args[0] instanceof Class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
+    private void installEnvironmentReturningNullProperty() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
     @Test
