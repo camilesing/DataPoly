@@ -6,14 +6,13 @@ import com.cs.common.consts.Constants;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.SystemParamEntity;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
@@ -64,74 +63,35 @@ public class ExecutorInterceptorApiDocSwitchTest {
 
     /** What the interceptor answered: whether it let the request through, the status it set, the body. */
     private static final class Answer {
-        final StringWriter body = new StringWriter();
+        final MockHttpServletResponse response = ServletTestSupport.response();
         boolean allowed;
-        /** -1 until the interceptor set one */
-        int status = -1;
-
-        HttpServletResponse response() {
-            return (HttpServletResponse) Proxy.newProxyInstance(
-                    ExecutorInterceptorApiDocSwitchTest.class.getClassLoader(),
-                    new Class<?>[]{HttpServletResponse.class}, (proxy, method, args) -> {
-                        switch (method.getName()) {
-                            case "getWriter":
-                                return new PrintWriter(body, true);
-                            case "setStatus":
-                                status = (Integer) args[0];
-                                return null;
-                            case "hashCode":
-                                return System.identityHashCode(proxy);
-                            case "equals":
-                                return proxy == args[0];
-                            case "toString":
-                                return "stubResponse";
-                            default:
-                                return null;
-                        }
-                    });
-        }
     }
 
     private static HttpServletRequest request(String uri) {
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                ExecutorInterceptorApiDocSwitchTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getRequestURI":
-                            return uri;
-                        case "getContextPath":
-                            return "";
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == args[0];
-                        case "toString":
-                            return "stubRequest";
-                        default:
-                            return null;
-                    }
-                });
+        return ServletTestSupport.request("GET", uri);
     }
 
     /** Sends one probe for the apidoc document; hands back what was answered. */
     private static Answer probe(ExecutorInterceptor interceptor) throws Exception {
         Answer answer = new Answer();
-        answer.allowed = interceptor.preHandle(request(APIDOC_URI), answer.response(), new Object());
+        answer.allowed = interceptor.preHandle(request(APIDOC_URI), answer.response, new Object());
         return answer;
     }
 
     private static void assertRefused(Answer answer) {
         assertFalse("the request must not reach the apidoc handlers", answer.allowed);
-        assertEquals("a closed switch answers 403", HttpServletResponse.SC_FORBIDDEN, answer.status);
+        assertEquals("a closed switch answers 403", HttpServletResponse.SC_FORBIDDEN, answer.response.getStatus());
         assertEquals("in the common envelope, with the forbidden code",
-                403, JSONUtil.parseObj(answer.body.toString()).getInt("code").intValue());
-        assertTrue(answer.body.toString(), answer.body.toString().contains("apidoc disabled"));
+                403, JSONUtil.parseObj(ServletTestSupport.body(answer.response)).getInt("code").intValue());
+        assertTrue(ServletTestSupport.body(answer.response),
+                ServletTestSupport.body(answer.response).contains("apidoc disabled"));
     }
 
     private static void assertServed(Answer answer) {
         assertTrue("an open switch lets the request through", answer.allowed);
-        assertEquals("nothing is written when the switch is open", -1, answer.status);
-        assertTrue("no body either", answer.body.toString().isEmpty());
+        assertEquals("nothing is written when the switch is open: the status stays the container's 200",
+                200, answer.response.getStatus());
+        assertTrue("no body either", ServletTestSupport.body(answer.response).isEmpty());
     }
 
     /** Ages the cached value past its window: the interceptor's own record of the read is moved back. */
@@ -168,7 +128,7 @@ public class ExecutorInterceptorApiDocSwitchTest {
         SwitchTable table = new SwitchTable("false");
         ExecutorInterceptor interceptor = new ExecutorInterceptor(table);
 
-        assertTrue(interceptor.preHandle(request("/api/anything"), new Answer().response(), new Object()));
+        assertTrue(interceptor.preHandle(request("/api/anything"), new Answer().response, new Object()));
         assertEquals(0, table.reads.get());
     }
 

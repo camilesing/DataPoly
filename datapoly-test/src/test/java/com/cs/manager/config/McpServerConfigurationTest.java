@@ -5,6 +5,7 @@ import com.cs.common.consts.Constants;
 import com.cs.persistence.dao.McpClientDao;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.ServletTestSupport;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.WebMvcSseServerAuthChecker;
 import io.modelcontextprotocol.server.transport.WebMvcSseServerTransportProvider;
@@ -217,9 +218,7 @@ public class McpServerConfigurationTest {
         }
         Map<String, Object> attributes = new HashMap<>();
         // what the method predicate consults to recognise a CORS pre-flight: the method, one header
-        HttpServletRequest servletRequest = (HttpServletRequest) Proxy.newProxyInstance(
-                McpServerConfigurationTest.class.getClassLoader(), new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> "getMethod".equals(method.getName()) ? "GET" : null);
+        HttpServletRequest servletRequest = ServletTestSupport.request("GET", "/");
         ServerRequest request = (ServerRequest) Proxy.newProxyInstance(
                 McpServerConfigurationTest.class.getClassLoader(), new Class<?>[]{ServerRequest.class},
                 (proxy, method, args) -> {

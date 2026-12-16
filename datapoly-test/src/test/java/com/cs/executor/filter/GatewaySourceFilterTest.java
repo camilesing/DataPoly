@@ -2,15 +2,14 @@
 package com.cs.executor.filter;
 
 import com.cs.common.consts.Constants;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,62 +26,22 @@ public class GatewaySourceFilterTest {
 
     private GatewaySourceFilter filter;
     private final AtomicInteger chainCalls = new AtomicInteger();
-    private StringWriter responseBody;
-    private HttpServletResponse response;
-    private final Map<String, String> responseHeaders = new HashMap<>();
-    private final Integer[] statusRef = new Integer[]{null};
+    /** What the filter answered: status, headers and body are read back from it. */
+    private MockHttpServletResponse response;
 
     @Before
     public void setUp() {
         filter = new GatewaySourceFilter();
         chainCalls.set(0);
-        responseBody = new StringWriter();
-        responseHeaders.clear();
-        statusRef[0] = null;
-        response = recorderResponse();
+        response = ServletTestSupport.response();
     }
 
-    private HttpServletResponse recorderResponse() {
-        return (HttpServletResponse) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getWriter":
-                            return new PrintWriter(responseBody, true);
-                        case "setStatus":
-                            statusRef[0] = (Integer) a[0];
-                            return null;
-                        case "getStatus":
-                            return statusRef[0];
-                        case "setContentType":
-                            responseHeaders.put("Content-Type", String.valueOf(a[0]));
-                            return null;
-                        case "setCharacterEncoding":
-                            responseHeaders.put("Character-Encoding", String.valueOf(a[0]));
-                            return null;
-                        default:
-                            return null;
-                    }
-                });
-    }
-
+    /** A GET /api/demo from {@code remoteAddr} carrying {@code headers}. */
     private HttpServletRequest request(String remoteAddr, Map<String, String> headers) {
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletRequest.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getRemoteAddr":
-                            return remoteAddr;
-                        case "getMethod":
-                            return "GET";
-                        case "getRequestURI":
-                            return "/api/demo";
-                        case "getHeader":
-                            return headers.get(String.valueOf(a[0]));
-                        default:
-                            return null;
-                    }
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("GET", "/api/demo");
+        request.setRemoteAddr(remoteAddr);
+        headers.forEach(request::addHeader);
+        return request;
     }
 
     private FilterChain chain() {
@@ -178,7 +137,7 @@ public class GatewaySourceFilterTest {
         configure(false, "127.0.0.1,::1", "");
         filter.doFilter(request("8.8.8.8", new HashMap<>()), response, chain());
         assertEquals(1, chainCalls.get());
-        assertTrue(responseBody.toString().isEmpty());
+        assertTrue(ServletTestSupport.body(response).isEmpty());
     }
 
     @Test
@@ -200,11 +159,11 @@ public class GatewaySourceFilterTest {
         configure(true, "127.0.0.1,::1", "");
         filter.doFilter(request("8.8.8.8", new HashMap<>()), response, chain());
         assertEquals("untrusted source must not reach the chain", 0, chainCalls.get());
-        assertEquals(Integer.valueOf(403), statusRef[0]);
-        assertEquals("application/json", responseHeaders.get("Content-Type"));
-        assertEquals("UTF-8", responseHeaders.get("Character-Encoding"));
-        assertTrue("403 body must be a ResultEntity JSON, was: " + responseBody,
-                responseBody.toString().contains("\"code\":403"));
+        assertEquals(403, response.getStatus());
+        assertTrue("application/json", String.valueOf(response.getContentType()).startsWith("application/json"));
+        assertEquals("UTF-8", response.getCharacterEncoding());
+        assertTrue("403 body must be a ResultEntity JSON, was: " + ServletTestSupport.body(response),
+                ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     /**
@@ -222,8 +181,8 @@ public class GatewaySourceFilterTest {
         filter.doFilter(request("8.8.8.8", headers), response, chain());
 
         assertEquals("a forged source must not reach the chain", 0, chainCalls.get());
-        assertEquals(Integer.valueOf(403), statusRef[0]);
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertEquals(403, response.getStatus());
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -231,7 +190,7 @@ public class GatewaySourceFilterTest {
         configure(true, " , ", "");
         filter.doFilter(request("127.0.0.1", new HashMap<>()), response, chain());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -239,7 +198,7 @@ public class GatewaySourceFilterTest {
         configure(true, "127.0.0.1,::1", "");
         filter.doFilter(request("", new HashMap<>()), response, chain());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -251,7 +210,7 @@ public class GatewaySourceFilterTest {
         assertEquals(2, chainCalls.get());
         filter.doFilter(request("11.0.0.1", new HashMap<>()), response, chain());
         assertEquals("address outside every configured CIDR is rejected", 2, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -268,7 +227,7 @@ public class GatewaySourceFilterTest {
         configure(true, "127.0.0.1,::1", "s3cr3t-token");
         filter.doFilter(request("127.0.0.1", new HashMap<>()), response, chain());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -278,7 +237,7 @@ public class GatewaySourceFilterTest {
         headers.put(GatewaySourceFilter.GATEWAY_TOKEN_HEADER, " ");
         filter.doFilter(request("127.0.0.1", headers), response, chain());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 
     @Test
@@ -288,6 +247,6 @@ public class GatewaySourceFilterTest {
         headers.put(GatewaySourceFilter.GATEWAY_TOKEN_HEADER, "wrong-token");
         filter.doFilter(request("127.0.0.1", headers), response, chain());
         assertEquals(0, chainCalls.get());
-        assertTrue(responseBody.toString().contains("\"code\":403"));
+        assertTrue(ServletTestSupport.body(response).contains("\"code\":403"));
     }
 }

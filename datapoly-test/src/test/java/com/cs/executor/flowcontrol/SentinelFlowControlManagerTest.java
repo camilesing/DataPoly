@@ -9,14 +9,12 @@ import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.service.FlowControlLease;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
-import jakarta.servlet.http.HttpServletResponse;
+import com.cs.testing.ServletTestSupport;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.lang.reflect.Proxy;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -33,17 +31,14 @@ public class SentinelFlowControlManagerTest {
 
     private SentinelFlowControlManager manager;
     private FakeApiOnlineDao apiOnlineDao;
-    private StringWriter responseBody;
-    private final Integer[] statusRef = new Integer[]{null};
-    private final Map<String, String> responseHeaders = new HashMap<>();
+    /** What the manager answered: status, headers and body are read back from it. */
+    private MockHttpServletResponse response;
 
     @Before
     public void setUp() throws Exception {
         manager = new SentinelFlowControlManager();
         apiOnlineDao = new FakeApiOnlineDao();
-        responseBody = new StringWriter();
-        responseHeaders.clear();
-        statusRef[0] = null;
+        response = ServletTestSupport.response();
         setField(manager, "apiOnlineDao", apiOnlineDao);
         FlowRuleManager.loadRules(new ArrayList<>());
     }
@@ -156,15 +151,15 @@ public class SentinelFlowControlManagerTest {
         apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "orders", RuleConstant.FLOW_GRADE_QPS, 100));
         manager.loadFlowRules();
 
-        FlowControlLease lease = manager.checkFlowControl("/api/orders[GET]", response());
+        FlowControlLease lease = manager.checkFlowControl("/api/orders[GET]", response);
         assertNotNull("limit 100 must admit the request", lease);
         lease.close();
         // after closing, another entry must still be admitted
-        FlowControlLease second = manager.checkFlowControl("/api/orders[GET]", response());
+        FlowControlLease second = manager.checkFlowControl("/api/orders[GET]", response);
         assertNotNull(second);
         second.close();
-        assertEquals(0, statusRef[0] == null ? 0 : statusRef[0]);
-        assertTrue(responseBody.toString().isEmpty());
+        assertEquals("an admitted request is answered with no error status", 200, response.getStatus());
+        assertTrue(ServletTestSupport.body(response).isEmpty());
     }
 
     /**
@@ -185,20 +180,20 @@ public class SentinelFlowControlManagerTest {
             manager.loadFlowRules();
 
             for (int admittedSoFar = 1; admittedSoFar <= 60; admittedSoFar++) {
-                FlowControlLease withinQuota = manager.checkFlowControl("/api/blocked[GET]", response());
+                FlowControlLease withinQuota = manager.checkFlowControl("/api/blocked[GET]", response);
                 assertNotNull("request " + admittedSoFar + " is still within the quota", withinQuota);
                 withinQuota.close();
             }
-            assertNull("nothing was blocked so far", statusRef[0]);
+            assertEquals("nothing was blocked so far", 200, response.getStatus());
 
-            FlowControlLease lease = manager.checkFlowControl("/api/blocked[GET]", response());
+            FlowControlLease lease = manager.checkFlowControl("/api/blocked[GET]", response);
             assertNull("the request over the quota must be blocked", lease);
-            assertEquals(Integer.valueOf(429), statusRef[0]);
-            assertEquals("application/json", responseHeaders.get("Content-Type"));
-            assertEquals("UTF-8", responseHeaders.get("Character-Encoding"));
-            assertTrue("body must be a 429 ResultEntity carrying the resource name, was: " + responseBody,
-                    responseBody.toString().contains("\"code\":429")
-                            && responseBody.toString().contains("/api/blocked[GET]"));
+            assertEquals(429, response.getStatus());
+            assertTrue("application/json", String.valueOf(response.getContentType()).startsWith("application/json"));
+            assertEquals("UTF-8", response.getCharacterEncoding());
+            assertTrue("body must be a 429 ResultEntity carrying the resource name, was: " + ServletTestSupport.body(response),
+                    ServletTestSupport.body(response).contains("\"code\":429")
+                            && ServletTestSupport.body(response).contains("/api/blocked[GET]"));
         } finally {
             // JVM-global again: the next test (and any other user of Sentinel) gets its one second back
             IntervalProperty.updateInterval(previousInterval);
@@ -208,7 +203,7 @@ public class SentinelFlowControlManagerTest {
     @Test
     public void checkFlowControlWithoutRulesAlwaysPasses() throws Exception {
         manager.loadFlowRules();
-        FlowControlLease lease = manager.checkFlowControl("/api/unconfigured[GET]", response());
+        FlowControlLease lease = manager.checkFlowControl("/api/unconfigured[GET]", response);
         assertNotNull(lease);
         lease.close();
     }
@@ -220,28 +215,6 @@ public class SentinelFlowControlManagerTest {
             }
         }
         return null;
-    }
-
-    private HttpServletResponse response() {
-        return (HttpServletResponse) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getWriter":
-                            return new PrintWriter(responseBody, true);
-                        case "setStatus":
-                            statusRef[0] = (Integer) a[0];
-                            return null;
-                        case "setContentType":
-                            responseHeaders.put("Content-Type", String.valueOf(a[0]));
-                            return null;
-                        case "setCharacterEncoding":
-                            responseHeaders.put("Character-Encoding", String.valueOf(a[0]));
-                            return null;
-                        default:
-                            return null;
-                    }
-                });
     }
 
     private ApiAssignmentEntity assignment(HttpMethodEnum method, String path, int grade, int count) {

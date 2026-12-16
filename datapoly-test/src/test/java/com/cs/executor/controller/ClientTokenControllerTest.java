@@ -9,12 +9,13 @@ import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.servlet.ClientTokenGuard;
 import com.cs.core.servlet.ClientTokenService;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -34,16 +35,15 @@ public class ClientTokenControllerTest {
     private ClientTokenController controller;
     private StubTokenService tokenService;
     private StubGuard guard;
-    private final Integer[] statusRef = new Integer[]{null};
-    private final List<Integer> statusesSet = new CopyOnWriteArrayList<>();
+    /** What the controller answered; a test reads the status back from it. */
+    private MockHttpServletResponse response;
 
     @Before
     public void setUp() throws Exception {
         controller = new ClientTokenController();
         tokenService = new StubTokenService();
         guard = new StubGuard();
-        statusRef[0] = null;
-        statusesSet.clear();
+        response = ServletTestSupport.response();
         setField(controller, "clientTokenService", tokenService);
         setField(controller, "clientTokenGuard", guard);
     }
@@ -53,11 +53,11 @@ public class ClientTokenControllerTest {
         AccessToken token = AccessToken.builder().appKey("client-1").accessToken("tk").build();
         tokenService.token = token;
 
-        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response());
+        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response);
 
         assertEquals(Integer.valueOf(0), result.getCode());
         assertSame(token, result.getData());
-        assertTrue("no error status must be set on success", statusesSet.isEmpty());
+        assertEquals("no error status must be set on success", 200, response.getStatus());
         assertEquals(Collections.singletonList("ok:client-1@10.1.2.3"), guard.events);
         assertEquals("client-1", tokenService.lastClientId);
         assertEquals("sec", tokenService.lastSecret);
@@ -67,10 +67,10 @@ public class ClientTokenControllerTest {
     public void guardRejectionReturns429WithoutTouchingTokenService() {
         guard.checkAllowedFailure = new CommonException(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, "token.rate.limited");
 
-        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response());
+        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response);
 
         assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS.getCode()), result.getCode());
-        assertEquals(Collections.singletonList(Integer.valueOf(429)), statusesSet);
+        assertEquals(429, response.getStatus());
         assertNull(tokenService.lastClientId);
         assertTrue("neither success nor failure bookkeeping happens when the guard rejects",
                 guard.events.isEmpty());
@@ -80,10 +80,10 @@ public class ClientTokenControllerTest {
     public void invalidCredentialsReturn403AndRecordFailure() {
         tokenService.generateFailure = new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.secret.invalid");
 
-        ResultEntity result = controller.generateToken(body("client-1", "bad"), request("10.1.2.3"), response());
+        ResultEntity result = controller.generateToken(body("client-1", "bad"), request("10.1.2.3"), response);
 
         assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN.getCode()), result.getCode());
-        assertEquals(Collections.singletonList(Integer.valueOf(403)), statusesSet);
+        assertEquals(403, response.getStatus());
         assertEquals(Collections.singletonList("fail:client-1@10.1.2.3"), guard.events);
     }
 
@@ -91,10 +91,10 @@ public class ClientTokenControllerTest {
     public void unexpectedFailureReturns500AndRecordFailure() {
         tokenService.generateFailure = new IllegalStateException("boom");
 
-        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response());
+        ResultEntity result = controller.generateToken(body("client-1", "sec"), request("10.1.2.3"), response);
 
         assertEquals(Integer.valueOf(ResponseErrorCode.ERROR_INTERNAL_ERROR.getCode()), result.getCode());
-        assertEquals(Collections.singletonList(Integer.valueOf(500)), statusesSet);
+        assertEquals(500, response.getStatus());
         assertEquals(Collections.singletonList("fail:client-1@10.1.2.3"), guard.events);
     }
 
@@ -102,7 +102,7 @@ public class ClientTokenControllerTest {
     public void missingClientIdIsPassedThroughAndFailsClosed() {
         tokenService.generateFailure = new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.id.invalid");
 
-        ResultEntity result = controller.generateToken(new HashMap<>(), request("10.1.2.3"), response());
+        ResultEntity result = controller.generateToken(new HashMap<>(), request("10.1.2.3"), response);
 
         assertNull(tokenService.lastClientId);
         assertEquals(Integer.valueOf(403), result.getCode());
@@ -123,8 +123,8 @@ public class ClientTokenControllerTest {
         injectTrustedCidrs(GATEWAY + ",192.0.2.0/24");
         tokenService.token = AccessToken.builder().appKey("client-1").accessToken("tk").build();
 
-        controller.generateToken(body("client-1", "sec"), request(GATEWAY, clientIp("203.0.113.5")), response());
-        controller.generateToken(body("client-1", "sec"), request("192.0.2.9", clientIp("203.0.113.6")), response());
+        controller.generateToken(body("client-1", "sec"), request(GATEWAY, clientIp("203.0.113.5")), response);
+        controller.generateToken(body("client-1", "sec"), request("192.0.2.9", clientIp("203.0.113.6")), response);
 
         assertEquals(Arrays.asList("ok:client-1@203.0.113.5", "ok:client-1@203.0.113.6"), guard.events);
     }
@@ -135,7 +135,7 @@ public class ClientTokenControllerTest {
         injectTrustedCidrs("192.0.2.0/24");
         tokenService.generateFailure = new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.secret.invalid");
 
-        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5")), response());
+        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5")), response);
 
         assertEquals("the peer address stays the key's dimension", Collections.singletonList("fail:client-1@" + GATEWAY),
                 guard.events);
@@ -149,8 +149,8 @@ public class ClientTokenControllerTest {
         headers.put("X-Forwarded-For", Collections.singletonList("203.0.113.5"));
         headers.put(Constants.REQUEST_HEADER_CLIENT_IP, Arrays.asList("203.0.113.5", "203.0.113.6"));
 
-        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5:8080")), response());
-        controller.generateToken(body("client-1", "bad"), request(GATEWAY, headers), response());
+        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5:8080")), response);
+        controller.generateToken(body("client-1", "bad"), request(GATEWAY, headers), response);
 
         assertEquals(Arrays.asList("fail:client-1@" + GATEWAY, "fail:client-1@" + GATEWAY), guard.events);
     }
@@ -159,7 +159,7 @@ public class ClientTokenControllerTest {
     public void withoutTrustedGatewaysTheHeaderIsIgnoredAndThePeerIsTheKey() {
         tokenService.generateFailure = new CommonException(ResponseErrorCode.ERROR_CLIENT_FORBIDDEN, "client.secret.invalid");
 
-        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5")), response());
+        controller.generateToken(body("client-1", "bad"), request(GATEWAY, clientIp("203.0.113.5")), response);
 
         assertEquals("the shipped default keeps the previous behavior", Collections.singletonList("fail:client-1@" + GATEWAY),
                 guard.events);
@@ -195,7 +195,7 @@ public class ClientTokenControllerTest {
 
     private Integer generate(String clientId, String peer, String... clientIp) {
         return controller.generateToken(body(clientId, "secret"), request(peer, clientIp.length > 0 ? clientIp(clientIp[0]) : Collections.emptyMap()),
-                response()).getCode();
+                response).getCode();
     }
 
     private void injectTrustedCidrs(String cidrs) {
@@ -221,38 +221,12 @@ public class ClientTokenControllerTest {
         return request(remoteAddr, Collections.emptyMap());
     }
 
+    /** A POST from {@code remoteAddr} carrying {@code headers} (name → every value of it). */
     private HttpServletRequest request(String remoteAddr, Map<String, List<String>> headers) {
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletRequest.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getRemoteAddr":
-                            return remoteAddr;
-                        case "getHeader": {
-                            List<String> values = headers.get(String.valueOf(a[0]));
-                            return null == values || values.isEmpty() ? null : values.get(0);
-                        }
-                        case "getHeaders": {
-                            List<String> values = headers.get(String.valueOf(a[0]));
-                            return null == values ? Collections.emptyEnumeration() : Collections.enumeration(values);
-                        }
-                        default:
-                            return null;
-                    }
-                });
-    }
-
-    private HttpServletResponse response() {
-        return (HttpServletResponse) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    if ("setStatus".equals(m.getName())) {
-                        statusesSet.add((Integer) a[0]);
-                        statusRef[0] = (Integer) a[0];
-                        return null;
-                    }
-                    return null;
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("POST", "/token/generate");
+        request.setRemoteAddr(remoteAddr);
+        headers.forEach((name, values) -> values.forEach(value -> request.addHeader(name, value)));
+        return request;
     }
 
     private static class StubTokenService extends ClientTokenService {

@@ -1,13 +1,14 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.util;
 
+import com.cs.testing.ServletTestSupport;
 import org.junit.After;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -15,41 +16,35 @@ import static org.junit.Assert.*;
 
 public class ServletUtilsTest {
 
+    /**
+     * A request whose {@code getRequestURL()} reads back as {@code url} (the mock rebuilds it from
+     * scheme, server and port, so those come from the URL) for the path {@code uri}, from
+     * {@code remoteAddr} (null: the default peer) carrying {@code headers}.
+     */
     private HttpServletRequest fakeRequest(String url, String uri, String remoteAddr, Map<String, String> headers) {
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getRequestURL":
-                            return new StringBuffer(url);
-                        case "getRequestURI":
-                            return uri;
-                        case "getRemoteAddr":
-                            return remoteAddr;
-                        case "getHeader":
-                            return headers.get(String.valueOf(args[0]));
-                        default:
-                            return null;
-                    }
-                });
+        java.net.URI parsed = java.net.URI.create(url);
+        MockHttpServletRequest request = ServletTestSupport.request("GET", uri);
+        request.setScheme(parsed.getScheme());
+        request.setServerName(parsed.getHost());
+        request.setServerPort(parsed.getPort() >= 0 ? parsed.getPort()
+                : "https".equals(parsed.getScheme()) ? 443 : 80);
+        if (null != remoteAddr) {
+            request.setRemoteAddr(remoteAddr);
+        }
+        headers.forEach(request::addHeader);
+        return request;
     }
 
-    /** Same fake, but every header lookup blows up: getIpAddr must fall back to 0.0.0.0. */
+    /** Same request, but every header lookup blows up: getIpAddr must fall back to 0.0.0.0. */
     private HttpServletRequest throwingHeaderRequest(String remoteAddr) {
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getRemoteAddr":
-                            return remoteAddr;
-                        case "getHeader":
-                            throw new IllegalStateException("header access exploded");
-                        default:
-                            return null;
-                    }
-                });
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/x") {
+            @Override
+            public String getHeader(String name) {
+                throw new IllegalStateException("header access exploded");
+            }
+        };
+        request.setRemoteAddr(remoteAddr);
+        return request;
     }
 
     private void bind(HttpServletRequest request) {

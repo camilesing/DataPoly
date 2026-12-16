@@ -9,10 +9,11 @@ import org.junit.After;
 import org.junit.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
+import com.cs.testing.ServletTestSupport;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -157,21 +158,8 @@ public class ClientAuthenticatorsTest {
     }
 
     private static ClientAuthenticationContext context(Map<String, String> headers) {
-        HttpServletRequest request = (HttpServletRequest) Proxy.newProxyInstance(
-                ClientAuthenticatorsTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> {
-                    if ("getHeader".equals(method.getName())) {
-                        return headers.get(String.valueOf(args[0]));
-                    }
-                    if ("getMethod".equals(method.getName())) {
-                        return "POST";
-                    }
-                    if ("getRequestURI".equals(method.getName())) {
-                        return "/api/test";
-                    }
-                    return null;
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("POST", "/api/test");
+        headers.forEach(request::addHeader);
         return new ClientAuthenticationContext() {
             @Override
             public HttpServletRequest request() {

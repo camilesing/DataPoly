@@ -5,10 +5,12 @@ package com.cs.executor.interceptor;
 import com.cs.common.enums.ParamTypeEnum;
 import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.SystemParamEntity;
+import com.cs.testing.ServletTestSupport;
 import org.junit.*;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.http.*;
-import java.lang.reflect.Proxy;
 
 public class ExecutorInterceptorTest {
 
@@ -44,107 +46,59 @@ public class ExecutorInterceptorTest {
 
     /** A request whose raw URI is {@code uri} and that the container mapped under {@code contextPath}. */
     private static HttpServletRequest apidocRequest(String uri, String contextPath) {
-        return (HttpServletRequest) Proxy.newProxyInstance(ExecutorInterceptorTest.class.getClassLoader(),
-                new Class[]{HttpServletRequest.class}, (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getRequestURI".equals(name)) {
-                        return uri;
-                    }
-                    if ("getContextPath".equals(name)) {
-                        return contextPath;
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(name)) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubRequest";
-                    }
-                    return null;
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("GET", uri);
+        request.setContextPath(contextPath);
+        return request;
     }
 
-    private static final HttpServletResponse RESPONSE = (HttpServletResponse) Proxy.newProxyInstance(
-            ExecutorInterceptorTest.class.getClassLoader(), new Class[]{HttpServletResponse.class},
-            (proxy, method, args) -> {
-                if ("getWriter".equals(method.getName())) {
-                    return new java.io.PrintWriter(new java.io.StringWriter());
-                }
-                if ("hashCode".equals(method.getName())) {
-                    return System.identityHashCode(proxy);
-                }
-                if ("toString".equals(method.getName())) {
-                    return "stubResponse";
-                }
-                return null;
-            });
+    /** A response nothing is read back from; the preHandle verdict is the only thing asserted. */
+    private static HttpServletResponse silentResponse() {
+        return ServletTestSupport.response();
+    }
 
     @Test
     public void missingParamFailsClosed() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(null));
-        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), RESPONSE, new Object()));
+        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), silentResponse(), new Object()));
     }
 
     @Test
     public void daoFailureFailsClosed() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(param("BROKEN")));
-        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), RESPONSE, new Object()));
+        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), silentResponse(), new Object()));
     }
 
     @Test
     public void explicitTrueAllows() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(param("true")));
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), RESPONSE, new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), silentResponse(), new Object()));
     }
 
     @Test
     public void explicitFalseRejects() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(param("false")));
-        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), RESPONSE, new Object()));
+        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), silentResponse(), new Object()));
     }
 
     @Test
     public void nonApidocPathAlwaysPasses() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(null));
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/api/anything"), RESPONSE, new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/api/anything"), silentResponse(), new Object()));
     }
 
     @Test
     public void percentEncodedPrefixIsDecodedBeforeCheck() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(null));
         // "/%61pidoc" is "/apidoc" after decoding — the lockdown must not be bypassable
-        Assert.assertFalse(interceptor.preHandle(apidocRequest("/%61pidoc/swagger.json"), RESPONSE, new Object()));
-        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apid%6Fc/swagger.json"), RESPONSE, new Object()));
+        Assert.assertFalse(interceptor.preHandle(apidocRequest("/%61pidoc/swagger.json"), silentResponse(), new Object()));
+        Assert.assertFalse(interceptor.preHandle(apidocRequest("/apid%6Fc/swagger.json"), silentResponse(), new Object()));
     }
 
     @Test
     public void plusInPathStaysLiteral() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(param("true")));
         // '+' is a literal character in a path, not an encoded space; "/api+doc" is not apidoc
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/api+doc/whatever"), RESPONSE, new Object()));
-    }
-
-    /** A response proxy that remembers the status it was given ({@code -1} when none was set). */
-    private static HttpServletResponse recordingResponse(final int[] status) {
-        return (HttpServletResponse) Proxy.newProxyInstance(ExecutorInterceptorTest.class.getClassLoader(),
-                new Class[]{HttpServletResponse.class}, (proxy, method, args) -> {
-                    if ("setStatus".equals(method.getName())) {
-                        status[0] = (Integer) args[0];
-                        return null;
-                    }
-                    if ("getWriter".equals(method.getName())) {
-                        return new java.io.PrintWriter(new java.io.StringWriter());
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "stubResponse";
-                    }
-                    return null;
-                });
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/api+doc/whatever"), silentResponse(), new Object()));
     }
 
     /**
@@ -158,14 +112,14 @@ public class ExecutorInterceptorTest {
         String[] uris = {"/ctx/apidoc/swagger.json", "/ctx/apidoc/knife4j/index.html",
                 "/ctx/%61pidoc/swagger.json", "/%63tx/apidoc/swagger.json"};
         for (String uri : uris) {
-            int[] status = {-1};
-            Assert.assertFalse(uri, interceptor.preHandle(apidocRequest(uri, "/ctx"),
-                    recordingResponse(status), new Object()));
-            Assert.assertEquals(uri + " must be answered with a 403", HttpServletResponse.SC_FORBIDDEN, status[0]);
+            MockHttpServletResponse response = ServletTestSupport.response();
+            Assert.assertFalse(uri, interceptor.preHandle(apidocRequest(uri, "/ctx"), response, new Object()));
+            Assert.assertEquals(uri + " must be answered with a 403", HttpServletResponse.SC_FORBIDDEN,
+                    response.getStatus());
         }
         // a path that only starts with the context path string is not a path inside the application
         Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctxapidoc/swagger.json", "/ctx"),
-                RESPONSE, new Object()));
+                silentResponse(), new Object()));
     }
 
     /**
@@ -193,12 +147,11 @@ public class ExecutorInterceptorTest {
                 // it is refused all the same — the check errs on the closed side
                 {"/ctx%3Bx=1/apidoc/knife4j/swagger.json", "/ctx%3Bx=1"}};
         for (String[] request : requests) {
-            int[] status = {-1};
+            MockHttpServletResponse response = ServletTestSupport.response();
             Assert.assertFalse(request[0] + " (context path " + request[1] + ")",
-                    interceptor.preHandle(apidocRequest(request[0], request[1]), recordingResponse(status),
-                            new Object()));
+                    interceptor.preHandle(apidocRequest(request[0], request[1]), response, new Object()));
             Assert.assertEquals(request[0] + " must be answered with a 403", HttpServletResponse.SC_FORBIDDEN,
-                    status[0]);
+                    response.getStatus());
         }
     }
 
@@ -208,29 +161,30 @@ public class ExecutorInterceptorTest {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(null));
 
         Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx;x=1/api/anything", "/ctx;x=1"),
-                RESPONSE, new Object()));
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx/api;x=1/anything", "/ctx"), RESPONSE, new Object()));
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/%63tx/api/anything", "/%63tx"), RESPONSE, new Object()));
+                silentResponse(), new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx/api;x=1/anything", "/ctx"), silentResponse(), new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/%63tx/api/anything", "/%63tx"), silentResponse(), new Object()));
         // the context path alone (with its parameter) is not apidoc either
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx;x=1", "/ctx;x=1"), RESPONSE, new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx;x=1", "/ctx;x=1"), silentResponse(), new Object()));
     }
 
     @Test
     public void openSwitchStillServesApidocBehindAContextPath() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(param("true")));
-        int[] status = {-1};
+        MockHttpServletResponse response = ServletTestSupport.response();
 
         Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx/apidoc/swagger.json", "/ctx"),
-                recordingResponse(status), new Object()));
-        Assert.assertEquals("nothing is written when the switch is open", -1, status[0]);
+                response, new Object()));
+        Assert.assertEquals("the response is left as it was when the switch is open", 200, response.getStatus());
+        Assert.assertEquals("", response.getContentAsString());
     }
 
     @Test
     public void nonApidocPathsBehindAContextPathPassWithTheSwitchClosed() throws Exception {
         ExecutorInterceptor interceptor = new ExecutorInterceptor(daoReturning(null));
 
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx/api/anything", "/ctx"), RESPONSE, new Object()));
-        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx", "/ctx"), RESPONSE, new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx/api/anything", "/ctx"), silentResponse(), new Object()));
+        Assert.assertTrue(interceptor.preHandle(apidocRequest("/ctx", "/ctx"), silentResponse(), new Object()));
     }
 
     @Test
@@ -245,7 +199,7 @@ public class ExecutorInterceptorTest {
         };
         ExecutorInterceptor interceptor = new ExecutorInterceptor(countingDao);
         for (int i = 0; i < 5; i++) {
-            Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), RESPONSE, new Object()));
+            Assert.assertFalse(interceptor.preHandle(apidocRequest("/apidoc/swagger.json"), silentResponse(), new Object()));
         }
         Assert.assertEquals("closed-switch probes within the TTL must hit the DB once",
                 1, calls[0]);

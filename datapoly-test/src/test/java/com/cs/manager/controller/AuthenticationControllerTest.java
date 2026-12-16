@@ -10,10 +10,11 @@ import com.cs.core.dto.UserLoginRequest;
 import com.cs.core.service.SystemUserService;
 import com.cs.manager.WarnLogCapture;
 import com.cs.manager.config.LoginGuard;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 
-import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -38,28 +39,11 @@ public class AuthenticationControllerTest {
     }
 
     /** A request of peer {@code remoteAddr} carrying the given headers (name → values). */
-    private static HttpServletRequest requestFrom(final String remoteAddr, final Map<String, List<String>> headers) {
-        return (HttpServletRequest) Proxy.newProxyInstance(AuthenticationControllerTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
-                    if ("getRemoteAddr".equals(m.getName())) {
-                        return remoteAddr;
-                    }
-                    if ("getHeaders".equals(m.getName())) {
-                        List<String> values = headers.get(String.valueOf(a[0]));
-                        return null == values ? Collections.emptyEnumeration() : Collections.enumeration(values);
-                    }
-                    if ("getHeader".equals(m.getName())) {
-                        List<String> values = headers.get(String.valueOf(a[0]));
-                        return null == values || values.isEmpty() ? null : values.get(0);
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
+    private static HttpServletRequest requestFrom(String remoteAddr, Map<String, List<String>> headers) {
+        MockHttpServletRequest request = ServletTestSupport.request("POST", "/user/login");
+        request.setRemoteAddr(remoteAddr);
+        headers.forEach((name, values) -> values.forEach(value -> request.addHeader(name, value)));
+        return request;
     }
 
     private static Map<String, List<String>> clientIp(String... values) {

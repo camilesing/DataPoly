@@ -4,7 +4,9 @@ package com.cs.common.util;
 
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.ServletTestSupport;
 import org.junit.*;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.*;
@@ -28,30 +30,12 @@ public class TokenUtilsTest {
         spring.close();
     }
 
+    /** A request carrying {@code headers} and the single-valued {@code queryParams}. */
     private static HttpServletRequest request(Map<String, String> headers, Map<String, String> queryParams) {
-        Map<String, String[]> params = new HashMap<>();
-        queryParams.forEach((k, v) -> params.put(k, new String[]{v}));
-        return (HttpServletRequest) Proxy.newProxyInstance(TokenUtilsTest.class.getClassLoader(),
-                new Class[]{HttpServletRequest.class}, (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getHeader".equals(name)) {
-                        return headers.get((String) args[0]);
-                    }
-                    if ("getParameter".equals(name)) {
-                        String[] values = params.get((String) args[0]);
-                        return (null == values || 0 == values.length) ? null : values[0];
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(name)) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubHttpServletRequest";
-                    }
-                    return null;
-                });
+        MockHttpServletRequest request = ServletTestSupport.request("GET", "/");
+        headers.forEach(request::addHeader);
+        queryParams.forEach(request::addParameter);
+        return request;
     }
 
     /** Installs a container whose Environment answers the query-param switch with the given value. */
