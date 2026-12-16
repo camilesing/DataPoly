@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.service;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.common.exception.CommonException;
@@ -21,6 +20,8 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiModuleEntity;
 import com.cs.persistence.entity.McpClientEntity;
 import com.cs.persistence.entity.McpToolEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import io.modelcontextprotocol.server.McpAsyncServer;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -32,10 +33,9 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.util.*;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
 import static org.junit.Assert.*;
 
 /**
@@ -53,6 +53,8 @@ public class McpManageServiceTest {
     private StubOnlineDao onlineDao;
     private RecordingSyncServer syncServer;
     private McpManageService service;
+    /** What {@code setUp} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     @Before
     public void setUp() throws Exception {
@@ -63,47 +65,28 @@ public class McpManageServiceTest {
         onlineDao = new StubOnlineDao();
         syncServer = new RecordingSyncServer();
         service = new McpManageService();
-        inject("mcpClientDao", clientDao);
-        inject("mcpToolDao", toolDao);
-        inject("apiModuleDao", moduleDao);
-        inject("apiAssignmentDao", assignmentDao);
-        inject("apiOnlineDao", onlineDao);
-        inject("mcpSyncServer", syncServer);
-        inject("serviceUrlResolver", new FixedManagerResolver("http://manager.example.com:8090"));
+        setField(service, "mcpClientDao", clientDao);
+        setField(service, "mcpToolDao", toolDao);
+        setField(service, "apiModuleDao", moduleDao);
+        setField(service, "apiAssignmentDao", assignmentDao);
+        setField(service, "apiOnlineDao", onlineDao);
+        setField(service, "mcpSyncServer", syncServer);
+        setField(service, "serviceUrlResolver", new FixedManagerResolver("http://manager.example.com:8090"));
 
         // McpToolCallHandler pulls its collaborators from the static hutool
-        // SpringUtil registry; a dynamic proxy bean factory serves a stub for
-        // SystemParamService and null for everything else (never invoked).
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length == 1
-                            && a[0] == SystemParamService.class) {
-                        return new SystemParamService() {
-                            @Override
-                            public Integer getIntByParamKey(String key, int defaultValue) {
-                                return defaultValue;
-                            }
-                        };
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        Field beanFactoryField = SpringUtil.class.getDeclaredField("beanFactory");
-        beanFactoryField.setAccessible(true);
-        beanFactoryField.set(null, beanFactory);
+        // SpringUtil registry; the container serves a stub for SystemParamService
+        // and nothing else (never asked for).
+        spring = HutoolSpringStub.install(new SystemParamService() {
+            @Override
+            public Integer getIntByParamKey(String key, int defaultValue) {
+                return defaultValue;
+            }
+        });
     }
 
     @After
-    public void tearDown() throws Exception {
-        Field beanFactoryField = SpringUtil.class.getDeclaredField("beanFactory");
-        beanFactoryField.setAccessible(true);
-        beanFactoryField.set(null, null);
+    public void tearDown() {
+        spring.close();
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -116,7 +99,7 @@ public class McpManageServiceTest {
 
     @Test
     public void mcpEndpointPrefixesUseResolvedManagerUrl() throws Exception {
-        inject("serviceUrlResolver", new FixedManagerResolver("https://mgr.example.com"));
+        setField(service, "serviceUrlResolver", new FixedManagerResolver("https://mgr.example.com"));
 
         McpServerAddrResponse endpoint = service.getMcpServerEndpoint();
 
@@ -128,7 +111,7 @@ public class McpManageServiceTest {
 
     @Test
     public void mcpEndpointPropagatesResolverFailure() throws Exception {
-        inject("serviceUrlResolver", new ServiceUrlResolver() {
+        setField(service, "serviceUrlResolver", new ServiceUrlResolver() {
             @Override
             public String resolveManager() {
                 throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, "manager.not.found");
@@ -582,12 +565,6 @@ public class McpManageServiceTest {
     private static ApiAssignmentEntity assignment(Long id, String name, HttpMethodEnum method) {
         return ApiAssignmentEntity.builder()
                 .id(id).name(name).method(method).path(name).build();
-    }
-
-    private void inject(String name, Object value) throws Exception {
-        Field field = McpManageService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
     }
 
     /** Resolver stub: the real priority matrix lives in ServiceUrlResolverTest. */

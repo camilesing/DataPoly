@@ -2,7 +2,8 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.exec.engine.impl;
 
-import cn.hutool.extra.spring.SpringUtil;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import groovy.lang.*;
 import org.codehaus.groovy.control.CompilationFailedException;
 import org.junit.*;
@@ -12,9 +13,10 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Callable;
@@ -376,50 +378,18 @@ public class ScriptSandboxConfigurationTest {
 
     @Test
     public void blankPropertyValuesFallBackToTheDefaults() throws Exception {
-        Object environment = Proxy.newProxyInstance(
-                ScriptSandboxConfigurationTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.core.env.Environment.class},
-                (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && null != args && args.length >= 1) {
-                        return "   "; // blank: must be treated as unset
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "blankEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(
-                ScriptSandboxConfigurationTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && null != args && 1 == args.length
-                            && args[0] == org.springframework.core.env.Environment.class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "blankBeanFactory";
-                    }
-                    return null;
-                });
-        Field beanFactoryField = SpringUtil.class.getDeclaredField("beanFactory");
-        beanFactoryField.setAccessible(true);
-        Object previousFactory = beanFactoryField.get(null);
+        // blank: must be treated as unset
+        Map<String, String> properties = new HashMap<>();
+        properties.put("datapoly.executor.script.sandbox-enabled", "   ");
+        properties.put("datapoly.executor.script.timeout-seconds", "   ");
         Object previousEnabled = readStatic("sandboxEnabled");
         Object previousTimeout = readStatic("timeoutSeconds");
-        beanFactoryField.set(null, beanFactory);
-        try {
+        try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
             Assert.assertTrue("blank value must fall back to the enabled default",
                     ScriptSandboxConfiguration.isSandboxEnabled());
             Assert.assertEquals("blank value must fall back to the timeout default",
                     60L, ScriptSandboxConfiguration.getScriptTimeoutSeconds());
         } finally {
-            beanFactoryField.set(null, previousFactory);
             writeStatic("sandboxEnabled", previousEnabled);
             writeStatic("timeoutSeconds", previousTimeout);
         }
@@ -438,50 +408,12 @@ public class ScriptSandboxConfigurationTest {
 
     @Test
     public void configuredPropertyValuesAreUsedWhenPresent() throws Exception {
-        Object environment = Proxy.newProxyInstance(
-                ScriptSandboxConfigurationTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.core.env.Environment.class},
-                (proxy, method, args) -> {
-                    if ("getProperty".equals(method.getName()) && null != args && args.length >= 1) {
-                        if ("datapoly.executor.script.sandbox-enabled".equals(args[0])) {
-                            return "true";
-                        }
-                        if ("datapoly.executor.script.timeout-seconds".equals(args[0])) {
-                            return "33";
-                        }
-                        return null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "configuredEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(
-                ScriptSandboxConfigurationTest.class.getClassLoader(),
-                new Class<?>[]{org.springframework.beans.factory.config.ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && null != args && 1 == args.length
-                            && args[0] == org.springframework.core.env.Environment.class) {
-                        return environment;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "configuredBeanFactory";
-                    }
-                    return null;
-                });
-        Field beanFactoryField = SpringUtil.class.getDeclaredField("beanFactory");
-        beanFactoryField.setAccessible(true);
-        Object previousFactory = beanFactoryField.get(null);
+        Map<String, String> properties = new HashMap<>();
+        properties.put("datapoly.executor.script.sandbox-enabled", "true");
+        properties.put("datapoly.executor.script.timeout-seconds", "33");
         Object previousEnabled = readStatic("sandboxEnabled");
         Object previousTimeout = readStatic("timeoutSeconds");
-        beanFactoryField.set(null, beanFactory);
-        try {
+        try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
             writeStatic("sandboxEnabled", null);
             writeStatic("timeoutSeconds", null);
             Assert.assertTrue("a configured value must win over the default",
@@ -489,7 +421,6 @@ public class ScriptSandboxConfigurationTest {
             Assert.assertEquals("a configured timeout must win over the default",
                     33L, ScriptSandboxConfiguration.getScriptTimeoutSeconds());
         } finally {
-            beanFactoryField.set(null, previousFactory);
             writeStatic("sandboxEnabled", previousEnabled);
             writeStatic("timeoutSeconds", previousTimeout);
         }

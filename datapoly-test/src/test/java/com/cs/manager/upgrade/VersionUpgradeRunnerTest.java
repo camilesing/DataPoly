@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.upgrade;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.enums.HttpMethodEnum;
 import com.cs.persistence.dao.ApiAssignmentDao;
 import com.cs.persistence.dao.ApiOnlineDao;
@@ -9,13 +8,12 @@ import com.cs.persistence.dao.VersionCommitDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiOnlineEntity;
 import com.cs.persistence.entity.VersionCommitEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -106,6 +104,8 @@ public class VersionUpgradeRunnerTest {
     private FakeApiAssignmentDao assignmentDao;
     private FakeVersionCommitDao versionCommitDao;
     private FakeApiOnlineDao apiOnlineDao;
+    /** What {@code setUp} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     @Before
     public void setUp() throws Exception {
@@ -116,38 +116,13 @@ public class VersionUpgradeRunnerTest {
         setField(runner, "apiAssignmentDao", assignmentDao);
         setField(runner, "versionCommitDao", versionCommitDao);
         setField(runner, "apiOnlineDao", apiOnlineDao);
-        installSpringUtil(runner);
+        // the runner resolves its own transactional proxy through the container
+        spring = HutoolSpringStub.install(runner);
     }
 
     @After
-    public void tearDown() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
-    }
-
-    private void installSpringUtil(VersionUpgradeRunner target) throws Exception {
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] == VersionUpgradeRunner.class) {
-                        return target;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "fake-bean-factory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+    public void tearDown() {
+        spring.close();
     }
 
     private static ApiAssignmentEntity assignment(long id, String name) {

@@ -8,20 +8,18 @@ import com.cs.common.enums.ProductTypeEnum;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.persistence.entity.ApiContextEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
-import cn.hutool.extra.spring.SpringUtil;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -53,6 +51,8 @@ public class GraphqlExecutorServiceTest {
     /** Keys of the JVM-wide schema cache when the test started: none the test adds may survive it. */
     private Set<String> cacheKeysBefore;
     private static Set<String> cacheKeysBeforeClass;
+    /** The container the test runs against: none unless {@link #installEnvironment(Map)} swaps it; closed after every test. */
+    private Registration spring;
 
     @BeforeClass
     public static void rememberTheSchemaCache() throws Exception {
@@ -76,6 +76,7 @@ public class GraphqlExecutorServiceTest {
             statement.execute("INSERT INTO t_user(name, age, birthday) VALUES ('carol', 25, '1999-01-31')");
         }
         cacheKeysBefore = new HashSet<>(schemaCache().keySet());
+        spring = HutoolSpringStub.installNone();
     }
 
     @After
@@ -86,7 +87,7 @@ public class GraphqlExecutorServiceTest {
         if (null != dataSource) {
             dataSource.close();
         }
-        clearSpringUtil();
+        spring.close();
     }
 
     @AfterClass
@@ -307,54 +308,14 @@ public class GraphqlExecutorServiceTest {
         return result;
     }
 
-    private static void installEnvironment(Map<String, String> properties) throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                GraphqlExecutorServiceTest.class.getClassLoader(), new Class[]{Environment.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getProperty".equals(name) && null != args && args.length >= 1) {
-                        String value = properties.get(args[0]);
-                        if (null != value) {
-                            return value;
-                        }
-                        return args.length > 1 ? args[1] : null;
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(GraphqlExecutorServiceTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getBean".equals(name) && null != args && 1 == args.length
-                            && args[0] == Environment.class) {
-                        return environment;
-                    }
-                    if ("getBeansOfType".equals(name)) {
-                        return Collections.emptyMap();
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-    }
-
-    private static void clearSpringUtil() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    /**
+     * Swaps the container for one whose Environment carries {@code properties}: the executor reads
+     * its switches through it. The registration of the previous container is closed first, so the
+     * one handed out here puts back what was there before the test.
+     */
+    private void installEnvironment(Map<String, String> properties) {
+        spring.close();
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(properties));
     }
 
     @Test

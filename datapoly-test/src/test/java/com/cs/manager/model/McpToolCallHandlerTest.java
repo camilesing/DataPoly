@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.model;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.ItemParam;
 import com.cs.common.dto.BaseParam;
@@ -16,13 +15,13 @@ import com.cs.manager.EnglishMessages;
 import com.cs.manager.WarnLogCapture;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.junit.After;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -37,6 +36,8 @@ public class McpToolCallHandlerTest {
 
     /** What every failure that is not a business answer looks like, resolved from the English bundle. */
     private static final String GENERIC_FAILURE_TEXT = "操作异常，JSON格式的响应数据为:\n internal error";
+    /** What {@link #installBeans(FakeSystemParamService)} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     private static String textOf(CallToolResult result) {
         return ((McpSchema.TextContent) result.getContent().get(0)).getText();
@@ -72,41 +73,14 @@ public class McpToolCallHandlerTest {
     }
 
     @After
-    public void tearDown() throws Exception {
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    public void tearDown() {
+        spring.close();
     }
 
-    private FakeApiExecuteService installBeans(FakeSystemParamService paramService) throws Exception {
+    /** Serves the handler the two beans it pulls from the container; the registration is closed after the test. */
+    private FakeApiExecuteService installBeans(FakeSystemParamService paramService) {
         FakeApiExecuteService executeService = new FakeApiExecuteService();
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] instanceof Class) {
-                        if (args[0] == ApiExecuteService.class) {
-                            return executeService;
-                        }
-                        if (args[0] == SystemParamService.class) {
-                            return paramService;
-                        }
-                        return null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "fake-bean-factory";
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+        spring = HutoolSpringStub.install(executeService, paramService);
         return executeService;
     }
 

@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.exec.engine.impl;
 
-import cn.hutool.extra.spring.SpringUtil;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -22,16 +21,14 @@ import com.cs.core.util.DataSourceUtils;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import java.io.File;
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -41,19 +38,22 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.cs.testing.ReflectionTestSupport.setField;
+import static com.cs.testing.ReflectionTestSupport.setStatic;
 
 /**
  * SCRIPT engine end-to-end over an in-memory H2 database: request parameters and var
  * modules (req/env/db/ds) bound into the sandboxed Groovy shell, transaction handling via
  * {@code db.beginTx()} incl. the leftover-rollback hook, error/timeout/interruption
  * propagation from the dedicated bounded thread pool, and the static completion tables.
- * hutool SpringUtil gets a stub bean factory (same pattern as TokenUtilsTest) because the
- * module wiring of the engine resolves its collaborators through it.
+ * hutool SpringUtil gets a stub container (HutoolSpringStub) because the module wiring of the
+ * engine resolves its collaborators through it.
  */
 public class ScriptExecutorServiceTest {
 
     private HikariDataSource dataSource;
     private ScriptExecutorService engine;
+    /** What {@link #installStubBeanFactory()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
     /** Pools registered in the JVM-wide DataSourceUtils registry before the test: none may outlive it. */
     private Set<Long> pooledBefore;
 
@@ -78,8 +78,7 @@ public class ScriptExecutorServiceTest {
 
     @After
     public void tearDown() throws Exception {
-        restoreScriptTimeout();
-        clearSpringUtil();
+        spring.close();
         // ds.getDB(SECONDARY_DS_ID) pools the secondary datasource in the static registry of DataSourceUtils;
         // without the drop its pool and housekeeper thread outlive this class (they used to be closed only
         // when some later test class cleaned the registry up in passing)
@@ -127,35 +126,12 @@ public class ScriptExecutorServiceTest {
     }
 
     /**
-     * Installs a stub bean factory into hutool SpringUtil: getBean(Class) serves the engine's
-     * collaborators (DataSourceDao, DriverLoadService, ExecutorMetadataCache, Environment),
-     * getBeansOfType returns no VarModuleInterface beans (the per-execution instances are
-     * created by the engine itself). null clears the stub.
+     * Installs the container the engine resolves its collaborators from: an Environment carrying the
+     * one script-env property the tests read, the datasource DAO, the driver loader and the metadata
+     * cache, plus one Spring-managed VarModuleInterface bean that exercises the bean-matching loop
+     * (the per-execution instances are created by the engine itself). Closed after every test.
      */
-    private static void installStubBeanFactory() throws Exception {
-        Map<String, String> properties = new HashMap<>();
-        properties.put("datapoly.script.env.greeting", "hello");
-
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                ScriptExecutorServiceTest.class.getClassLoader(), new Class[]{Environment.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getProperty".equals(name) && null != args && args.length >= 1) {
-                        Object value = properties.get(args[0]);
-                        if (null != value) {
-                            return value;
-                        }
-                        return args.length > 1 ? args[1] : null;
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-
+    private void installStubBeanFactory() throws Exception {
         DriverLoadService driverLoadService = new DriverLoadService();
         Map<ProductTypeEnum, Map<String, File>> drivers = new HashMap<>();
         drivers.put(ProductTypeEnum.MYSQL, Collections.singletonMap("test", h2DriverDir()));
@@ -181,63 +157,10 @@ public class ScriptExecutorServiceTest {
             }
         };
 
-        Object beanFactory = Proxy.newProxyInstance(ScriptExecutorServiceTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getBean".equals(name) && null != args && 1 == args.length && args[0] instanceof Class) {
-                        Class<?> type = (Class<?>) args[0];
-                        if (Environment.class.isAssignableFrom(type)) {
-                            return environment;
-                        }
-                        if (DataSourceDao.class.isAssignableFrom(type)) {
-                            return dataSourceDao;
-                        }
-                        if (DriverLoadService.class.isAssignableFrom(type)) {
-                            return driverLoadService;
-                        }
-                        if (ExecutorMetadataCache.class.isAssignableFrom(type)) {
-                            return metadataCache;
-                        }
-                        return null;
-                    }
-                    if ("getBeansOfType".equals(name)) {
-                        // one Spring-managed VarModuleInterface bean: exercises the bean-matching loop
-                        if (null != args && 1 == args.length
-                                && com.cs.common.service.VarModuleInterface.class.isAssignableFrom((Class<?>) args[0])) {
-                            Map<String, Object> beans = new HashMap<>();
-                            beans.put("logVarModule", new com.cs.core.exec.module.LogVarModule());
-                            return beans;
-                        }
-                        return Collections.emptyMap();
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-    }
-
-    private static void clearSpringUtil() throws Exception {
-        Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
-    }
-
-    private static void setScriptTimeout(Long seconds) throws Exception {
-        Field field = ScriptSandboxConfiguration.class.getDeclaredField("timeoutSeconds");
-        field.setAccessible(true);
-        field.set(null, seconds);
-    }
-
-    private static void restoreScriptTimeout() throws Exception {
-        setScriptTimeout(null);
+        spring = HutoolSpringStub.install(
+                HutoolSpringStub.environment(Collections.singletonMap("datapoly.script.env.greeting", "hello")),
+                dataSourceDao, driverLoadService, metadataCache,
+                new com.cs.core.exec.module.LogVarModule());
     }
 
     // ------------------------------------------------------------------ tests
@@ -350,16 +273,14 @@ public class ScriptExecutorServiceTest {
 
     @Test
     public void scriptTimeoutCancelsInfiniteLoop() throws Exception {
-        setScriptTimeout(1L);
-        try {
+        // the handle puts the configured timeout back however the test exits
+        try (AutoCloseable ignored = setStatic(ScriptSandboxConfiguration.class, "timeoutSeconds", 1L)) {
             run("while (true) { }");
             Assert.fail("infinite loop must hit the timeout");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
             Assert.assertTrue("message must mention the timeout: " + e.getMessage(),
                     e.getMessage().contains("timeout"));
-        } finally {
-            restoreScriptTimeout();
         }
     }
 

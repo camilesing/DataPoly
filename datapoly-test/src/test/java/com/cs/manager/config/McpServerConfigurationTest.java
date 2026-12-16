@@ -1,9 +1,10 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.config;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.consts.Constants;
 import com.cs.persistence.dao.McpClientDao;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.WebMvcSseServerAuthChecker;
 import io.modelcontextprotocol.server.transport.WebMvcSseServerTransportProvider;
@@ -11,7 +12,6 @@ import io.modelcontextprotocol.server.transport.WebMvcStreamHttpServerProvider;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.server.RequestPath;
 import org.springframework.util.LinkedMultiValueMap;
@@ -41,14 +41,13 @@ public class McpServerConfigurationTest {
     private static final String VERSION_CACHE_KEY = "version=";
 
     /** What the tests replace on the JVM level, put back after each of them. */
-    private Object previousBeanFactory;
+    private Registration spring;
     private String previousProjectVersion;
 
     @Before
     public void rememberGlobals() throws Exception {
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        previousBeanFactory = field.get(null);
+        // the tests start from "no container", whatever another class may have left behind
+        spring = HutoolSpringStub.installNone();
         previousProjectVersion = projectVersionCache().get(VERSION_CACHE_KEY);
     }
 
@@ -61,9 +60,7 @@ public class McpServerConfigurationTest {
         } else {
             projectVersionCache().put(VERSION_CACHE_KEY, previousProjectVersion);
         }
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, previousBeanFactory);
+        spring.close();
     }
 
     @SuppressWarnings("unchecked")
@@ -74,33 +71,10 @@ public class McpServerConfigurationTest {
         return (Map<String, String>) cacheField.get(null);
     }
 
-    private void installSpringUtil(Object... beans) throws Exception {
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    if ("getBean".equals(method.getName()) && args != null && args.length == 1
-                            && args[0] instanceof Class) {
-                        for (Object bean : beans) {
-                            if (((Class<?>) args[0]).isInstance(bean)) {
-                                return bean;
-                            }
-                        }
-                        return null;
-                    }
-                    if ("hashCode".equals(method.getName())) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("equals".equals(method.getName())) {
-                        return proxy == args[0];
-                    }
-                    if ("toString".equals(method.getName())) {
-                        return "fake-bean-factory";
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
+    /** Serves the checkers the given beans; the registration puts the previous registry value back after the test. */
+    private void installSpringUtil(Object... beans) {
+        spring.close();
+        spring = HutoolSpringStub.install(beans);
     }
 
     @Test

@@ -1,7 +1,6 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.manager.mcp;
 
-import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.dto.PageResult;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
@@ -13,6 +12,8 @@ import com.cs.manager.service.McpManageService;
 import com.cs.persistence.dao.McpClientDao;
 import com.cs.persistence.entity.ApiGroupEntity;
 import com.cs.persistence.entity.ApiModuleEntity;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -20,12 +21,9 @@ import io.modelcontextprotocol.server.transport.WebMvcSseServerAuthChecker;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpServerTransportProvider;
-import org.junit.After;
 import org.junit.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import reactor.core.publisher.Mono;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -1108,38 +1106,12 @@ public class McpAdminToolsTest {
                 return "manage-token".equals(accessToken);
             }
         };
-        Object beanFactory = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{ConfigurableListableBeanFactory.class},
-                (p, m, a) -> {
-                    if ("getBean".equals(m.getName()) && a != null && a.length == 1
-                            && a[0] == McpClientDao.class) {
-                        return dao;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-        try {
+        // the admin checker resolves the client DAO through the container
+        try (Registration ignored = HutoolSpringStub.install(dao)) {
             WebMvcSseServerAuthChecker checker = new McpAdminServerConfiguration().mcpAdminAuthChecker();
             assertEquals("token", checker.getTokenParamName());
             assertTrue(checker.checkTokenValid("manage-token"));
             assertFalse(checker.checkTokenValid("data-only-token"));
-        } finally {
-            field.set(null, null);
         }
-    }
-
-    @After
-    public void tearDown() throws Exception {
-        java.lang.reflect.Field field = SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
     }
 }

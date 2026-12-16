@@ -23,18 +23,17 @@ import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.util.JsonUtils;
+import com.cs.testing.HutoolSpringStub;
+import com.cs.testing.HutoolSpringStub.Registration;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.env.Environment;
 
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -208,6 +207,8 @@ public class ApiExecuteServiceTest {
     private RecordingEngine recordingEngine;
     /** Non-null while the factory's engine map holds the recording engine; closing it puts the original back. */
     private AutoCloseable engineSwap;
+    /** What {@link #installStubEnvironment()} registered; closed after every test so the registry holds what it held before. */
+    private Registration spring;
 
     @Before
     public void setUp() throws Exception {
@@ -236,7 +237,7 @@ public class ApiExecuteServiceTest {
     @After
     public void tearDown() throws Exception {
         RequestParamLogger.getAndClear();
-        clearSpringUtil();
+        spring.close();
         if (engineSwap != null) {
             engineSwap.close();
             engineSwap = null;
@@ -247,49 +248,8 @@ public class ApiExecuteServiceTest {
         USED_DS_IDS.clear();
     }
 
-    private static void installStubEnvironment() throws Exception {
-        Environment environment = (Environment) Proxy.newProxyInstance(
-                ApiExecuteServiceTest.class.getClassLoader(), new Class[]{Environment.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getProperty".equals(name) && null != args && args.length > 1) {
-                        return args[1];
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubEnvironment";
-                    }
-                    return null;
-                });
-        Object beanFactory = Proxy.newProxyInstance(ApiExecuteServiceTest.class.getClassLoader(),
-                new Class[]{ConfigurableListableBeanFactory.class},
-                (proxy, method, args) -> {
-                    String name = method.getName();
-                    if ("getBean".equals(name) && null != args && 1 == args.length && args[0] instanceof Class) {
-                        return Environment.class.isAssignableFrom((Class<?>) args[0]) ? environment : null;
-                    }
-                    if ("getBeansOfType".equals(name)) {
-                        return Collections.emptyMap();
-                    }
-                    if ("hashCode".equals(name)) {
-                        return System.identityHashCode(proxy);
-                    }
-                    if ("toString".equals(name)) {
-                        return "stubBeanFactory";
-                    }
-                    return null;
-                });
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, beanFactory);
-    }
-
-    private static void clearSpringUtil() throws Exception {
-        Field field = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
-        field.setAccessible(true);
-        field.set(null, null);
+    private void installStubEnvironment() {
+        spring = HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
     private static DataSourceEntity dataSourceEntity() {
