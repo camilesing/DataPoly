@@ -8,26 +8,22 @@ import com.cs.persistence.dao.LoginTokenDao;
 import com.cs.persistence.dao.SystemUserDao;
 import com.cs.persistence.entity.LoginTokenEntity;
 import com.cs.persistence.entity.SystemUserEntity;
+import com.cs.testing.ServletTestSupport;
 import org.junit.*;
-
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Token gate of the manager (filter-chain edition), exercised with hand-written request/response
- * proxies and fake DAOs (no Spring context). Sessions are given the shape they have in production
+ * Token gate of the manager (filter-chain edition), exercised with mock requests and responses
+ * and fake DAOs (no Spring context). Sessions are given the shape they have in production
  * — a row in the login token table — so every case runs through the same path a restarted manager
  * takes. The MCP case pins the reason exempt paths skip the gate entirely: an MCP bearer token is
  * not a login token and must reach the MCP handler unanswered.
@@ -99,17 +95,17 @@ public class TokenAuthenticationFilterTest {
         persistSession();
         userDao.user.setRole("USER");
 
-        Map<String, Object> attributes = new HashMap<>();
+        HttpServletRequest request = request("POST", "/datapoly/manager/api/v1/data-task/list", TOKEN);
         RecordingChain chain = new RecordingChain();
-        filter.doFilter(request("POST", "/datapoly/manager/api/v1/data-task/list", TOKEN, attributes),
-                response().response, chain);
+        filter.doFilter(request, response().response, chain);
 
         Assert.assertTrue(chain.invoked);
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         Assert.assertEquals("test", authentication.getName());
         Assert.assertTrue(authentication.getAuthorities()
                 .contains(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")));
-        Assert.assertEquals("test", attributes.get("username"));
+        Assert.assertEquals("the identity is published for the handlers behind the gate", "test",
+                request.getAttribute("username"));
     }
 
     @Test
@@ -162,13 +158,12 @@ public class TokenAuthenticationFilterTest {
         persistSession();
         CacheUtils.clear();
 
-        Map<String, Object> attributes = new HashMap<>();
+        HttpServletRequest request = request("POST", "/datapoly/manager/api/v1/data-task/list", TOKEN);
         RecordingChain chain = new RecordingChain();
-        filter.doFilter(request("POST", "/datapoly/manager/api/v1/data-task/list", TOKEN, attributes),
-                response().response, chain);
+        filter.doFilter(request, response().response, chain);
 
         Assert.assertTrue(chain.invoked);
-        Assert.assertEquals("test", attributes.get("username"));
+        Assert.assertEquals("test", request.getAttribute("username"));
     }
 
     @Test
@@ -214,7 +209,7 @@ public class TokenAuthenticationFilterTest {
         FakeResponse rejected = response();
         filter.doFilter(request("GET", "/datapoly/manager/api/v1/user/list", TOKEN), rejected.response, protectedChain);
         Assert.assertFalse(protectedChain.invoked);
-        Assert.assertEquals(401, rejected.status);
+        Assert.assertEquals(401, rejected.status());
     }
 
     /** A concrete request path that the given permit pattern matches. */
@@ -241,7 +236,7 @@ public class TokenAuthenticationFilterTest {
         legacy.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", "not-a-token"),
                 unknownToken.response, unknownChain);
         Assert.assertFalse(unknownChain.invoked);
-        Assert.assertEquals(200, unknownToken.status);
+        Assert.assertEquals(200, unknownToken.status());
         Assert.assertTrue(unknownToken.body(), unknownToken.body().contains("\"code\":401"));
 
         userDao.user = null;
@@ -250,7 +245,7 @@ public class TokenAuthenticationFilterTest {
         legacy.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", TOKEN),
                 deletedUser.response, deletedChain);
         Assert.assertFalse(deletedChain.invoked);
-        Assert.assertEquals(200, deletedUser.status);
+        Assert.assertEquals(200, deletedUser.status());
         Assert.assertTrue(deletedUser.body(), deletedUser.body().contains("\"code\":403"));
 
         // the mapping only changes the status line: an open session still passes
@@ -266,8 +261,8 @@ public class TokenAuthenticationFilterTest {
         filter.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", token),
                 fake.response, chain);
         Assert.assertFalse(chain.invoked);
-        Assert.assertEquals(expectedStatus, fake.status);
-        Assert.assertEquals("application/json;charset=UTF-8", fake.contentType);
+        Assert.assertEquals(expectedStatus, fake.status());
+        Assert.assertEquals("application/json;charset=UTF-8", fake.contentType());
         // the ResultEntity body carries the same business code the ExceptionController would
         Assert.assertTrue(fake.body(), fake.body().contains("\"code\":" + expectedStatus));
     }
@@ -300,96 +295,35 @@ public class TokenAuthenticationFilterTest {
         return entity;
     }
 
+    /** A request with a bearer {@code token} (null: none), mapped at the root context. */
     private static HttpServletRequest request(String method, String uri, String token) {
-        return request(method, uri, token, new HashMap<String, Object>());
-    }
-
-    @SuppressWarnings("unchecked")
-    private static HttpServletRequest request(String method, String uri, String token, Map<String, Object> attributes) {
-        InvocationHandler handler = new InvocationHandler() {
-            @Override
-            public Object invoke(Object proxy, Method called, Object[] args) {
-                switch (called.getName()) {
-                    case "getMethod":
-                        return method;
-                    case "getRequestURI":
-                    case "getServletPath":
-                        return uri;
-                    case "getPathInfo":
-                        return "";
-                    case "getContextPath":
-                        return "";
-                    case "getCharacterEncoding":
-                    case "getParameter":
-                        return null;
-                    case "getHeader":
-                        return "Authorization".equalsIgnoreCase(String.valueOf(args[0])) && null != token
-                                ? "Bearer " + token
-                                : null;
-                    case "getAttribute":
-                        return attributes.get(args[0]);
-                    case "setAttribute":
-                        attributes.put((String) args[0], args[1]);
-                        return null;
-                    case "toString":
-                        return "fake-request";
-                    case "hashCode":
-                        return System.identityHashCode(proxy);
-                    case "equals":
-                        return proxy == args[0];
-                    default:
-                        return null;
-                }
-            }
-        };
-        return (HttpServletRequest) Proxy.newProxyInstance(
-                TokenAuthenticationFilterTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, handler);
+        MockHttpServletRequest request = ServletTestSupport.request(method, uri);
+        request.setServletPath(uri);
+        request.setPathInfo("");
+        if (null != token) {
+            request.addHeader("Authorization", "Bearer " + token);
+        }
+        return request;
     }
 
     private static FakeResponse response() {
-        FakeResponse holder = new FakeResponse();
-        holder.response = (HttpServletResponse) Proxy.newProxyInstance(
-                TokenAuthenticationFilterTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class},
-                new InvocationHandler() {
-                    @Override
-                    public Object invoke(Object proxy, Method called, Object[] args) {
-                        switch (called.getName()) {
-                            case "isCommitted":
-                                return false;
-                            case "setStatus":
-                                holder.status = (Integer) args[0];
-                                return null;
-                            case "setContentType":
-                                holder.contentType = (String) args[0];
-                                return null;
-                            case "getWriter":
-                                return new PrintWriter(holder.buffer, true);
-                            case "getCharacterEncoding":
-                                return "UTF-8";
-                            case "toString":
-                                return "fake-response";
-                            case "hashCode":
-                                return System.identityHashCode(proxy);
-                            case "equals":
-                                return proxy == args[0];
-                            default:
-                                return null;
-                        }
-                    }
-                });
-        return holder;
+        return new FakeResponse();
     }
 
+    /** What the filter answered: the mock records it, the accessors read it back. */
     private static final class FakeResponse {
-        HttpServletResponse response;
-        final StringWriter buffer = new StringWriter();
-        int status = 200;
-        String contentType;
+        final MockHttpServletResponse response = ServletTestSupport.response();
+
+        int status() {
+            return response.getStatus();
+        }
+
+        String contentType() {
+            return response.getContentType();
+        }
 
         String body() {
-            return buffer.toString();
+            return ServletTestSupport.body(response);
         }
     }
 

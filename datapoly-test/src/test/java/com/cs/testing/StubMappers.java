@@ -35,7 +35,12 @@ public final class StubMappers {
         }));
     }
 
-    static Object defaultValue(Class<?> type) {
+    /**
+     * What a proxy should answer for {@code type} when it has nothing: {@code null}, or the type's
+     * default for a primitive — a proxy returning {@code null} for a primitive fails with a
+     * NullPointerException.
+     */
+    public static Object defaultValue(Class<?> type) {
         if (type == boolean.class) {
             return false;
         }

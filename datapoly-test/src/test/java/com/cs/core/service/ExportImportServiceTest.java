@@ -15,13 +15,15 @@ import com.cs.persistence.entity.*;
 import com.cs.persistence.util.JsonUtils;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
-import jakarta.servlet.ServletOutputStream;
-import jakarta.servlet.WriteListener;
+import com.cs.testing.ServletTestSupport;
+import com.cs.testing.StubMappers;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -51,11 +53,11 @@ public class ExportImportServiceTest {
         harness.module.all = Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build());
 
         RecordingResponse response = new RecordingResponse();
-        harness.service.exportAssignments(Collections.singletonList(1L), response.proxy);
+        harness.service.exportAssignments(Collections.singletonList(1L), response.response);
 
-        assertEquals("application/json;charset=utf-8", response.contentType);
-        assertEquals("attachment; filename=datapoly_assignments.json", response.headers.get("Content-Disposition"));
-        String json = new String(response.bodyBytes.toByteArray(), StandardCharsets.UTF_8);
+        assertEquals("application/json;charset=utf-8", response.contentType());
+        assertEquals("attachment; filename=datapoly_assignments.json", response.header("Content-Disposition"));
+        String json = response.body();
         assertTrue("exported payload embeds the assignment", json.contains("\"name\":\"demo\""));
         assertTrue("group name travels for import-side matching", json.contains("\"groupName\":\"core\""));
         assertTrue("module name travels for import-side matching", json.contains("\"moduleName\":\"orders\""));
@@ -76,9 +78,9 @@ public class ExportImportServiceTest {
         DataTaskTestSupport.setField(harness.service, "dsEncryptEnabled", true);
 
         RecordingResponse response = new RecordingResponse();
-        harness.service.exportAssignments(Collections.singletonList(1L), response.proxy);
+        harness.service.exportAssignments(Collections.singletonList(1L), response.response);
 
-        String json = new String(response.bodyBytes.toByteArray(), StandardCharsets.UTF_8);
+        String json = response.body();
         assertTrue("with DATAPOLY_DS_ENCRYPT on, the stored ciphertext is exported verbatim",
                 json.contains("\"password\":\"secret-pw\""));
     }
@@ -89,9 +91,9 @@ public class ExportImportServiceTest {
         harness.assignment.byId = null;
 
         RecordingResponse response = new RecordingResponse();
-        harness.service.exportAssignments(Arrays.asList(1L, 2L), response.proxy);
+        harness.service.exportAssignments(Arrays.asList(1L, 2L), response.response);
 
-        String json = new String(response.bodyBytes.toByteArray(), StandardCharsets.UTF_8);
+        String json = response.body();
         assertEquals("a null lookup must not produce a row", "[]", json.replaceAll("\\s+", ""));
     }
 
@@ -103,30 +105,16 @@ public class ExportImportServiceTest {
         harness.group.all = new ArrayList<>(Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build()));
         harness.module.all = new ArrayList<>(Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build()));
 
+        // a response whose stream closes underneath the writer, as a client hanging up mid-export;
+        // a proxy, because the mock's getOutputStream declares no IOException to throw
         HttpServletResponse broken = (HttpServletResponse) Proxy.newProxyInstance(
                 ExportImportServiceTest.class.getClassLoader(),
                 new Class<?>[]{HttpServletResponse.class},
                 (p, m, a) -> {
                     if ("getOutputStream".equals(m.getName())) {
-                        throw new java.io.IOException("pipe closed");
+                        throw new IOException("pipe closed");
                     }
-                    if ("setContentType".equals(m.getName()) || "setHeader".equals(m.getName())) {
-                        return null;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
+                    return StubMappers.defaultValue(m.getReturnType());
                 });
         try {
             harness.service.exportAssignments(Collections.singletonList(1L), broken);
@@ -446,75 +434,20 @@ public class ExportImportServiceTest {
         }
     }
 
+    /** A mock response the export writes into; the accessors read back what was set on it. */
     private static final class RecordingResponse {
-        final ByteArrayOutputStreamish bodyBytes = new ByteArrayOutputStreamish();
-        String contentType;
-        final Map<String, String> headers = new LinkedHashMap<>();
-        HttpServletResponse proxy;
+        final MockHttpServletResponse response = ServletTestSupport.response();
 
-        RecordingResponse() {
-            proxy = (HttpServletResponse) Proxy.newProxyInstance(
-                    ExportImportServiceTest.class.getClassLoader(),
-                    new Class<?>[]{HttpServletResponse.class},
-                    (p, m, a) -> {
-                        switch (m.getName()) {
-                            case "getOutputStream":
-                                return bodyBytes.stream();
-                            case "setContentType":
-                                contentType = String.valueOf(a[0]);
-                                return null;
-                            case "setHeader":
-                                headers.put(String.valueOf(a[0]), String.valueOf(a[1]));
-                                return null;
-                            case "setStatus":
-                            case "setCharacterEncoding":
-                                return null;
-                            case "getStatus":
-                                return 200;
-                            case "hashCode":
-                                return System.identityHashCode(p);
-                            case "equals":
-                                return p == a[0];
-                            case "toString":
-                                return "recordingResponse";
-                            default:
-                                Class<?> rt = m.getReturnType();
-                                if (rt == boolean.class) {
-                                    return false;
-                                }
-                                if (rt == int.class) {
-                                    return 0;
-                                }
-                                return null;
-                        }
-                    });
-        }
-    }
-
-    /** Minimal byte sink handing the servlet output stream back to the test. */
-    private static final class ByteArrayOutputStreamish {
-        private final java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-
-        ServletOutputStream stream() {
-            return new ServletOutputStream() {
-                @Override
-                public boolean isReady() {
-                    return true;
-                }
-
-                @Override
-                public void setWriteListener(WriteListener writeListener) {
-                }
-
-                @Override
-                public void write(int b) {
-                    buffer.write(b);
-                }
-            };
+        String contentType() {
+            return response.getContentType();
         }
 
-        byte[] toByteArray() {
-            return buffer.toByteArray();
+        String header(String name) {
+            return response.getHeader(name);
+        }
+
+        String body() {
+            return ServletTestSupport.body(response);
         }
     }
 }

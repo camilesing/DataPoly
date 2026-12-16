@@ -8,6 +8,7 @@ import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.core.dto.*;
 import com.cs.core.service.ApiAssignmentService;
 import com.cs.core.service.ExportImportService;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotEmpty;
 import org.junit.Before;
@@ -58,24 +59,7 @@ public class ApiAssignmentControllerTest {
     }
 
     private static HttpServletResponse response() {
-        return (HttpServletResponse) Proxy.newProxyInstance(ApiAssignmentControllerTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
+        return ServletTestSupport.response();
     }
 
     private static MultipartFile file() {

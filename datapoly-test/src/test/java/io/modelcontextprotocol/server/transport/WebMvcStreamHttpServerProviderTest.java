@@ -8,6 +8,7 @@ import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpServerSession;
+import com.cs.testing.ServletTestSupport;
 import io.modelcontextprotocol.spec.McpServerTransportProvider;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -15,17 +16,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 import reactor.core.publisher.Mono;
 
-import jakarta.servlet.ServletOutputStream;
-import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -41,7 +39,7 @@ import static org.junit.Assert.*;
 
 /**
  * Drives the dual-era Streamable HTTP transport through its package-private handlers with
- * hand-rolled fakes: a Proxy {@link ServerRequest}, a Proxy servlet response that captures
+ * hand-rolled fakes: a Proxy {@link ServerRequest}, a mock servlet response that captures
  * the rendered body, and a no-op transport provider feeding a real {@link McpSyncServer}.
  */
 public class WebMvcStreamHttpServerProviderTest {
@@ -482,58 +480,13 @@ public class WebMvcStreamHttpServerProviderTest {
                 });
     }
 
-    /** Renders the response body the way the MVC adapter would: through a Jackson converter onto the servlet output stream. */
+    /** Renders the response body the way the MVC adapter would: through a Jackson converter onto a mock servlet response. */
     private static String renderBody(ServerResponse response) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Map<String, List<String>> writtenHeaders = new LinkedHashMap<>();
-        HttpServletResponse servletResponse = (HttpServletResponse) Proxy.newProxyInstance(
-                WebMvcStreamHttpServerProviderTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class}, (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getOutputStream":
-                            return capturingOutputStream(out);
-                        case "setHeader":
-                        case "addHeader":
-                            writtenHeaders.computeIfAbsent((String) args[0], key -> new ArrayList<>())
-                                    .add((String) args[1]);
-                            return null;
-                        case "getHeaderNames":
-                            return Collections.enumeration(writtenHeaders.keySet());
-                        case "getHeader":
-                            List<String> values = writtenHeaders.get((String) args[0]);
-                            return values == null || values.isEmpty() ? null : values.get(0);
-                        case "isCommitted":
-                            return false;
-                        default:
-                            return defaultValue(method.getReturnType());
-                    }
-                });
-        HttpServletRequest servletRequest = (HttpServletRequest) Proxy.newProxyInstance(
-                WebMvcStreamHttpServerProviderTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (proxy, method, args) -> "getMethod".equals(method.getName())
-                        ? "POST" : defaultValue(method.getReturnType()));
+        MockHttpServletResponse servletResponse = ServletTestSupport.response();
+        HttpServletRequest servletRequest = ServletTestSupport.request("POST", "/");
         response.writeTo(servletRequest, servletResponse, () -> Collections.singletonList(
                 (HttpMessageConverter<?>) new MappingJackson2HttpMessageConverter(MAPPER)));
-        return out.toString(StandardCharsets.UTF_8);
-    }
-
-    private static ServletOutputStream capturingOutputStream(ByteArrayOutputStream out) {
-        return new ServletOutputStream() {
-            @Override
-            public boolean isReady() {
-                return true;
-            }
-
-            @Override
-            public void setWriteListener(WriteListener writeListener) {
-            }
-
-            @Override
-            public void write(int b) {
-                out.write(b);
-            }
-        };
+        return ServletTestSupport.body(servletResponse);
     }
 
     private static Object defaultValue(Class<?> type) {

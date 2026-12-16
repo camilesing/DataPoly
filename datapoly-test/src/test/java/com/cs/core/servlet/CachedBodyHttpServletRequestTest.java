@@ -1,13 +1,12 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.servlet;
 
-import jakarta.servlet.ReadListener;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 
-import java.io.ByteArrayInputStream;
-import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,44 +28,11 @@ import static org.junit.Assert.*;
  * Request wrapper installed for authenticators that need the body. Besides replaying the cached
  * bytes for readers, a form body — which the container can no longer parse once the wrapper
  * drained it — is decoded lazily from those bytes and merged with the query string parameters.
- * The wrapped request is a hand-written proxy fake, like the other servlet tests of this package
- * (no spring-test on the classpath).
+ * The wrapped request is a spring-test mock request, like the other servlet tests of this package.
  */
 public class CachedBodyHttpServletRequestTest {
 
     private static final String FORM = "application/x-www-form-urlencoded";
-
-    private static class StubServletInputStream extends ServletInputStream {
-        private final ByteArrayInputStream delegate;
-
-        StubServletInputStream(byte[] body) {
-            this.delegate = new ByteArrayInputStream(null == body ? new byte[0] : body);
-        }
-
-        @Override
-        public int read() {
-            return delegate.read();
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) {
-            return delegate.read(b, off, len);
-        }
-
-        @Override
-        public boolean isFinished() {
-            return delegate.available() == 0;
-        }
-
-        @Override
-        public boolean isReady() {
-            return true;
-        }
-
-        @Override
-        public void setReadListener(ReadListener readListener) {
-        }
-    }
 
     /** Wrapped request answering from its query string only, exactly like a drained container request. */
     private static HttpServletRequest wrapped(String contentType, String encoding,
@@ -79,38 +45,22 @@ public class CachedBodyHttpServletRequestTest {
      */
     private static HttpServletRequest wrapped(String contentType, Supplier<String> encoding,
                                               Map<String, String[]> queryParameters, byte[] body) {
-        return (HttpServletRequest) Proxy.newProxyInstance(CachedBodyHttpServletRequestTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getContentType":
-                            return contentType;
-                        case "getCharacterEncoding":
-                            return encoding.get();
-                        case "getParameterMap": {
-                            Map<String, String[]> copy = new LinkedHashMap<>();
-                            queryParameters.forEach((name, values) -> copy.put(name, values.clone()));
-                            return copy;
-                        }
-                        case "getParameterValues":
-                            return queryParameters.get((String) args[0]);
-                        case "getParameter": {
-                            String[] values = queryParameters.get((String) args[0]);
-                            return null == values || 0 == values.length ? null : values[0];
-                        }
-                        case "getParameterNames":
-                            return Collections.enumeration(queryParameters.keySet());
-                        case "getInputStream":
-                            return new StubServletInputStream(body);
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == args[0];
-                        case "toString":
-                            return "stubWrappedRequest";
-                        default:
-                            return null;
-                    }
-                });
+        // the body is served through getInputStream alone: handed to the mock as content it would be
+        // parsed into the parameters, which is exactly what a drained container request no longer does
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/") {
+            @Override
+            public String getCharacterEncoding() {
+                return encoding.get();
+            }
+
+            @Override
+            public ServletInputStream getInputStream() {
+                return ServletTestSupport.inputStream(null == body ? new byte[0] : body);
+            }
+        };
+        request.setContentType(contentType);
+        queryParameters.forEach((name, values) -> request.addParameter(name, values));
+        return request;
     }
 
     private static CachedBodyHttpServletRequest wrap(String contentType, String encoding,

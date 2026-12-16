@@ -1,12 +1,11 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.core.exec.extractor;
 
+import com.cs.testing.ServletTestSupport;
 import org.junit.Test;
 import org.springframework.http.MediaType;
 
-import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
@@ -15,27 +14,7 @@ import static org.junit.Assert.*;
 public class JsonHttpRequestBodyExtractorTest {
 
     private ServletInputStream stream(String body) {
-        ByteArrayInputStream bytes = new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
-        return new ServletInputStream() {
-            @Override
-            public int read() {
-                return bytes.read();
-            }
-
-            @Override
-            public boolean isFinished() {
-                return bytes.available() == 0;
-            }
-
-            @Override
-            public boolean isReady() {
-                return true;
-            }
-
-            @Override
-            public void setReadListener(ReadListener readListener) {
-            }
-        };
+        return ServletTestSupport.inputStream(body.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

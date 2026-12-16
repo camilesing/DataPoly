@@ -15,6 +15,7 @@ import com.cs.core.service.ApiAssignmentService;
 import com.cs.manager.service.PermissionService;
 import com.cs.persistence.util.PageUtils;
 import com.github.pagehelper.Page;
+import com.cs.testing.ServletTestSupport;
 import com.github.pagehelper.PageHelper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.After;
@@ -22,7 +23,6 @@ import org.junit.Before;
 import org.junit.Test;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -202,28 +202,11 @@ public class DataTaskControllerTest {
                         new NamedSink("oss"), new NamedSink("file"))));
     }
 
-    private static HttpServletRequest requestWithUser(final Object username) {
-        return (HttpServletRequest) Proxy.newProxyInstance(DataTaskControllerTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class},
-                (p, m, a) -> {
-                    if ("getAttribute".equals(m.getName())) {
-                        return "username".equals(a[0]) ? username : null;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    Class<?> rt = m.getReturnType();
-                    if (rt == boolean.class) {
-                        return false;
-                    }
-                    if (rt == int.class) {
-                        return 0;
-                    }
-                    return null;
-                });
+    /** The request the token filter leaves behind: {@code username} as the "username" attribute. */
+    private static HttpServletRequest requestWithUser(Object username) {
+        HttpServletRequest request = ServletTestSupport.request("GET", "/");
+        request.setAttribute("username", username);
+        return request;
     }
 
     @Test

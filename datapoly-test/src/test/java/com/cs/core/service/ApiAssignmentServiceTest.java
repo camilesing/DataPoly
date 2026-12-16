@@ -47,6 +47,8 @@ import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.util.JsonUtils;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.ServletTestSupport;
+import org.springframework.mock.web.MockHttpServletResponse;
 import com.github.pagehelper.PageHelper;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
@@ -58,13 +60,9 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import com.cs.common.util.I18nUtils;
 
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.File;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Proxy;
 import java.util.*;
 
 /**
@@ -1651,16 +1649,15 @@ public class ApiAssignmentServiceTest {
         ApiDebugExecuteRequest request = debugRequest();
         request.setFormatMap(new ArrayList<>(Collections.singletonList(
                 formatValue(DataTypeFormatEnum.LOCAL_DATE_TIME, "b"))));
-        StringWriter body = new StringWriter();
-        RecordingResponse response = response(body);
+        RecordingResponse response = response();
         try {
-            harness.service.debugExecute(request, response.proxy);
+            harness.service.debugExecute(request, response.response);
             fail("the run must stop before the SQL for a format that cannot be serialized");
         } catch (CommonException e) {
             assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
         assertTrue("no post-debug hook: execution was never reached", harness.debugHooks.isEmpty());
-        assertEquals("nothing is written to the response", 0, body.getBuffer().length());
+        assertEquals("nothing is written to the response", "", response.body());
     }
 
     @Test
@@ -1684,13 +1681,12 @@ public class ApiAssignmentServiceTest {
             ApiDebugExecuteRequest request = debugRequest();
             request.setFormatMap(null);
 
-            StringWriter body = new StringWriter();
-            RecordingResponse response = response(body);
-            harness.service.debugExecute(request, response.proxy);
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response);
 
-            Assert.assertEquals(200, response.status);
+            Assert.assertEquals(200, response.status());
             Assert.assertTrue("the answer is written although no format was configured",
-                    body.toString().contains("answer"));
+                    response.body().contains("answer"));
             Assert.assertEquals(1, harness.debugHooks.size());
             Assert.assertTrue(harness.debugHooks.get(0).isSuccess());
         } finally {
@@ -1710,7 +1706,7 @@ public class ApiAssignmentServiceTest {
         ApiDebugExecuteRequest request = debugRequest();
         request.setDataSourceId(404L);
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("missing datasource must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, e.getCode());
@@ -1726,7 +1722,7 @@ public class ApiAssignmentServiceTest {
         param.setType(ParamTypeEnum.STRING);
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("blank param name must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
@@ -1742,7 +1738,7 @@ public class ApiAssignmentServiceTest {
         param.setType(null);
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("null param type must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
@@ -1760,7 +1756,7 @@ public class ApiAssignmentServiceTest {
         param.setValue(" ");
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("blank required param must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
@@ -1780,7 +1776,7 @@ public class ApiAssignmentServiceTest {
         param.setArrayValues(Collections.emptyList());
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("empty required array must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
@@ -1803,7 +1799,7 @@ public class ApiAssignmentServiceTest {
         param.setChildren(new ArrayList<>(Collections.singletonList(child)));
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("blank required object child must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
@@ -1822,7 +1818,7 @@ public class ApiAssignmentServiceTest {
         withArrayChild.setChildren(new ArrayList<>(Collections.singletonList(arrayChild)));
         request.setParamValues(new ArrayList<>(Collections.singletonList(withArrayChild)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("empty required array child must be rejected");
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
@@ -1929,11 +1925,10 @@ public class ApiAssignmentServiceTest {
                 DataTypeFormatMapValue.builder().key(DataTypeFormatEnum.DATE).value("yyyy-MM-dd").build(),
                 DataTypeFormatMapValue.builder().key(DataTypeFormatEnum.DATE).value("yyyy/MM/dd").build())));
 
-        StringWriter body = new StringWriter();
-        RecordingResponse response = response(body);
-        harness.service.debugExecute(request, response.proxy);
+        RecordingResponse response = response();
+        harness.service.debugExecute(request, response.response);
 
-        String json = body.toString();
+        String json = response.body();
         Assert.assertTrue("engine failure must be reported as a failed result",
                 json.contains("\"code\"") && json.toLowerCase().contains("datasource entity id"));
         Assert.assertEquals(1, harness.debugHooks.size());
@@ -1954,7 +1949,7 @@ public class ApiAssignmentServiceTest {
         param.setValue("not-a-number");
         request.setParamValues(new ArrayList<>(Collections.singletonList(param)));
         try {
-            harness.service.debugExecute(request, response(null).proxy);
+            harness.service.debugExecute(request, response().response);
             Assert.fail("invalid numeric value must surface a conversion error");
         } catch (RuntimeException e) {
             Assert.assertTrue(e.getMessage(), e.getMessage().contains("[num] value type invalid"));
@@ -2007,12 +2002,11 @@ public class ApiAssignmentServiceTest {
                 engineMap.put(ExecuteEngineEnum.SQL, throwingEngine);
         try (Registration ignored = environmentOnly()) {
             ApiDebugExecuteRequest request = debugRequest();
-            StringWriter body = new StringWriter();
-            RecordingResponse response = response(body);
+            RecordingResponse response = response();
 
-            harness.service.debugExecute(request, response.proxy);
+            harness.service.debugExecute(request, response.response);
 
-            String json = body.toString();
+            String json = response.body();
             Assert.assertTrue(json, json.contains("StackOverflowError"));
             Assert.assertEquals("the hook must be told about the failed run", 1, harness.debugHooks.size());
             ApiDebugPostContext context = harness.debugHooks.get(0);
@@ -2047,13 +2041,12 @@ public class ApiAssignmentServiceTest {
             ApiDebugExecuteRequest request = debugRequest();
             request.setContextList(Arrays.asList("select 1", "select 2"));
 
-            StringWriter body = new StringWriter();
-            RecordingResponse response = response(body);
-            harness.service.debugExecute(request, response.proxy);
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response);
 
-            Assert.assertEquals(200, response.status);
-            Assert.assertEquals("application/json", response.contentType);
-            String json = body.toString();
+            Assert.assertEquals(200, response.status());
+            Assert.assertTrue("application/json", String.valueOf(response.contentType()).startsWith("application/json"));
+            String json = response.body();
             Assert.assertTrue("success payload must carry the answer", json.contains("answer"));
             Assert.assertTrue(json.contains("logs"));
             Assert.assertTrue(json.contains("types"));
@@ -2298,12 +2291,11 @@ public class ApiAssignmentServiceTest {
 
             request.setParamValues(params);
 
-            StringWriter body = new StringWriter();
-            RecordingResponse response = response(body);
-            harness.service.debugExecute(request, response.proxy);
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response);
 
             Assert.assertEquals(1, harness.debugHooks.size());
-            Assert.assertTrue("the full matrix must run green: " + body, harness.debugHooks.get(0).isSuccess());
+            Assert.assertTrue("the full matrix must run green: " + response.body(), harness.debugHooks.get(0).isSuccess());
             // the mapping is what this test is about: every mapped value is read back from the row
             List<?> rows = (List<?>) harness.debugHooks.get(0).getAnswer();
             Assert.assertEquals(1, rows.size());
@@ -2340,8 +2332,7 @@ public class ApiAssignmentServiceTest {
             ApiDebugExecuteRequest request = debugRequest();
             request.setContextList(Collections.emptyList()); // zero scripts: zero results
 
-            StringWriter body = new StringWriter();
-            harness.service.debugExecute(request, response(body).proxy);
+            harness.service.debugExecute(request, response().response);
 
             Assert.assertTrue(harness.debugHooks.get(0).isSuccess());
             Assert.assertNull("no script means no answer payload",
@@ -2374,8 +2365,7 @@ public class ApiAssignmentServiceTest {
             request.setEngine(ExecuteEngineEnum.SCRIPT);
             request.setContextList(Collections.singletonList("1+1")); // evaluates to a scalar
 
-            StringWriter body = new StringWriter();
-            harness.service.debugExecute(request, response(body).proxy);
+            harness.service.debugExecute(request, response().response);
 
             // an HTTP datasource with a non-list answer: the unwrap branch must not fire
             Assert.assertTrue(harness.debugHooks.get(0).isSuccess());
@@ -2408,9 +2398,9 @@ public class ApiAssignmentServiceTest {
             // which is the row list of the first script
             ApiDebugExecuteRequest twoScripts = debugRequest();
             twoScripts.setContextList(Arrays.asList("select 1", "select 2"));
-            StringWriter body = new StringWriter();
-            harness.service.debugExecute(twoScripts, response(body).proxy);
-            Assert.assertTrue("multi-script HTTP debug must succeed: " + body,
+            RecordingResponse two = response();
+            harness.service.debugExecute(twoScripts, two.response);
+            Assert.assertTrue("multi-script HTTP debug must succeed: " + two.body(),
                     harness.debugHooks.get(0).isSuccess());
             Assert.assertEquals("the list of the two script results is unwrapped to the first script's rows",
                     Collections.singletonList(Collections.singletonMap("1", 1)),
@@ -2419,8 +2409,7 @@ public class ApiAssignmentServiceTest {
             // one script: its single result is a row list too, so the unwrap hands out the first row, not a list
             ApiDebugExecuteRequest oneScript = debugRequest();
             oneScript.setContextList(Collections.singletonList("select 1"));
-            StringWriter singleBody = new StringWriter();
-            harness.service.debugExecute(oneScript, response(singleBody).proxy);
+            harness.service.debugExecute(oneScript, response().response);
             Assert.assertTrue(harness.debugHooks.get(1).isSuccess());
             Assert.assertEquals("a single script's row list is unwrapped to its first row",
                     Collections.singletonMap("1", 1), harness.debugHooks.get(1).getAnswer());
@@ -2477,61 +2466,25 @@ public class ApiAssignmentServiceTest {
         return request;
     }
 
-    private static RecordingResponse response(StringWriter body) {
-        RecordingResponse recorder = new RecordingResponse();
-        if (null == body) {
-            recorder.body = new StringWriter();
-        } else {
-            recorder.body = body;
-        }
-        recorder.proxy = (HttpServletResponse) Proxy.newProxyInstance(
-                ApiAssignmentServiceTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletResponse.class},
-                (p, m, a) -> {
-                    switch (m.getName()) {
-                        case "getWriter":
-                            return new PrintWriter(recorder.body, true);
-                        case "setStatus":
-                            recorder.status = (Integer) a[0];
-                            return null;
-                        case "getStatus":
-                            return recorder.status;
-                        case "setContentType":
-                            recorder.contentType = String.valueOf(a[0]);
-                            return null;
-                        case "setCharacterEncoding":
-                            recorder.characterEncoding = String.valueOf(a[0]);
-                            return null;
-                        case "setHeader":
-                            recorder.headers.put(String.valueOf(a[0]), String.valueOf(a[1]));
-                            return null;
-                        case "hashCode":
-                            return System.identityHashCode(p);
-                        case "equals":
-                            return p == a[0];
-                        case "toString":
-                            return "recordingResponse";
-                        default:
-                            Class<?> rt = m.getReturnType();
-                            if (rt == boolean.class) {
-                                return false;
-                            }
-                            if (rt == int.class) {
-                                return 0;
-                            }
-                            return null;
-                    }
-                });
-        return recorder;
+    private static RecordingResponse response() {
+        return new RecordingResponse();
     }
 
+    /** A mock response the debug path answers into; the accessors read back what was set on it. */
     private static final class RecordingResponse {
-        StringWriter body;
-        HttpServletResponse proxy;
-        int status = 200;
-        String contentType;
-        String characterEncoding;
-        final Map<String, String> headers = new LinkedHashMap<>();
+        final MockHttpServletResponse response = ServletTestSupport.response();
+
+        int status() {
+            return response.getStatus();
+        }
+
+        String contentType() {
+            return response.getContentType();
+        }
+
+        String body() {
+            return ServletTestSupport.body(response);
+        }
     }
 
     /////////////////////////////////////////////////////////////////////////////////////

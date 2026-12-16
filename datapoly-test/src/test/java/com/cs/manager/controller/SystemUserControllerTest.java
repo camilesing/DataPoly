@@ -10,17 +10,13 @@ import com.cs.core.dto.SystemUserDetailResponse;
 import com.cs.core.service.SystemUserService;
 import com.cs.manager.config.LoginGuard;
 import com.cs.manager.service.PermissionService;
+import com.cs.testing.ServletTestSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authorization.AuthorizationDeniedException;
-
-import java.lang.reflect.Proxy;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
 
 import static org.junit.Assert.*;
 
@@ -51,22 +47,15 @@ public class SystemUserControllerTest {
 
     /** A request of {@code username}, as the token filter leaves it behind; remote address 10.0.0.9. */
     private static HttpServletRequest caller(String username) {
-        return (HttpServletRequest) Proxy.newProxyInstance(SystemUserControllerTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
-                    if ("getAttribute".equals(m.getName())) {
-                        return username;
-                    }
-                    if ("getRemoteAddr".equals(m.getName())) {
-                        return REMOTE_ADDR;
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
+        return requestOf(username, REMOTE_ADDR);
+    }
+
+    /** The request the token filter leaves behind: the caller's name as the "username" attribute, from {@code remoteAddr}. */
+    private static MockHttpServletRequest requestOf(String username, String remoteAddr) {
+        MockHttpServletRequest request = ServletTestSupport.request("GET", "/");
+        request.setAttribute("username", username);
+        request.setRemoteAddr(remoteAddr);
+        return request;
     }
 
     @Test
@@ -177,32 +166,11 @@ public class SystemUserControllerTest {
 
     /** A request of {@code username} from peer {@code remoteAddr} carrying the given client-IP header values. */
     private static HttpServletRequest proxiedCaller(String username, String remoteAddr, String... clientIpHeaders) {
-        Map<String, List<String>> headers =
-                Collections.singletonMap(Constants.REQUEST_HEADER_CLIENT_IP, Arrays.asList(clientIpHeaders));
-        return (HttpServletRequest) Proxy.newProxyInstance(SystemUserControllerTest.class.getClassLoader(),
-                new Class<?>[]{HttpServletRequest.class}, (p, m, a) -> {
-                    if ("getAttribute".equals(m.getName())) {
-                        return username;
-                    }
-                    if ("getRemoteAddr".equals(m.getName())) {
-                        return remoteAddr;
-                    }
-                    if ("getHeaders".equals(m.getName())) {
-                        List<String> values = headers.get(String.valueOf(a[0]));
-                        return null == values ? Collections.emptyEnumeration() : Collections.enumeration(values);
-                    }
-                    if ("getHeader".equals(m.getName())) {
-                        List<String> values = headers.get(String.valueOf(a[0]));
-                        return null == values || values.isEmpty() ? null : values.get(0);
-                    }
-                    if ("hashCode".equals(m.getName())) {
-                        return System.identityHashCode(p);
-                    }
-                    if ("equals".equals(m.getName())) {
-                        return p == a[0];
-                    }
-                    return null;
-                });
+        MockHttpServletRequest request = requestOf(username, remoteAddr);
+        for (String clientIpHeader : clientIpHeaders) {
+            request.addHeader(Constants.REQUEST_HEADER_CLIENT_IP, clientIpHeader);
+        }
+        return request;
     }
 
     /**
