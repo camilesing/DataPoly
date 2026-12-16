@@ -40,11 +40,13 @@ import java.util.regex.Pattern;
  * services' lockout keys; see {@code ClientAddressResolver}). The client address is the TCP peer of
  * the gateway's own connection, never a header the client sent.
  *
- * <p>It is also where every request gets its trace id ({@code X-DATAPOLY-Trace-Id}, minted here and
- * overwriting whatever the caller sent), and the bookends of the request in the log: one line when
- * the request is let through, one when the answer has gone out — with the status and the time it
- * took. The services behind bind the id to their MDC, so the id is what ties the three logs
- * together; see {@code TraceIdFilter}.
+ * <p>It is also where every request has its trace id settled ({@code X-DATAPOLY-Trace-Id}): the
+ * one the caller sent when it is shaped like an id, a fresh one otherwise — written as the single
+ * value of the header on the routed request, so an external caller's own id runs the whole chain
+ * (this filter's lines, the services, the script threads) and comes back on the answer. And it is
+ * where the bookends of the request are logged: one line when the request is let through, one when
+ * the answer has gone out — with the status and the time it took. The services behind bind the id
+ * to their MDC, so the id is what ties the three logs together; see {@code TraceIdFilter}.
  */
 @Slf4j
 @Component
@@ -90,11 +92,14 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         String clientHostAddr = request.getRemoteAddress().getHostString();
-        // One id per request, minted here — the entry point — never taken from the caller: whatever
-        // it sent is overwritten, so no caller picks the id its logs are searched by (the policy of
-        // the client address header below). It rides the request to the routed service, comes back
-        // on the response, and ends both of this filter's lines for the request.
-        String traceId = TraceIdUtils.generate();
+        // One id per request, settled here at the entry point: the caller's own when it is shaped like
+        // an id, a fresh one otherwise (TraceIdUtils is the judge — a malformed value never reaches a
+        // log line). Unlike the client address header below, the caller's value is kept on purpose: an
+        // external system that brings its own id finds every line of the call — the two of this filter,
+        // the services' and the script threads' — under it. Correlation only, nothing decides on it.
+        // It rides the request to the routed service, comes back on the response, and ends both of
+        // this filter's lines for the request.
+        String traceId = TraceIdUtils.resolve(request.getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
         long startNanos = System.nanoTime();
         ServerHttpResponse response = exchange.getResponse();
         // Written last, at commit: the routed service's headers have been copied in by then
@@ -156,8 +161,9 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
                 clientHostAddr, path, method, traceId);
         ServerHttpRequest newRequest = request.mutate()
                 .header(Constants.REQUEST_HEADER_GATEWAY_IP, InetUtils.getLocalIpStr())
-                // The trace id as a single value, for the same reason as the client address: the
-                // caller's own spelling of it is gone from the routed request
+                // The trace id as a single value under the one spelling: whatever else the caller sent
+                // under this name — other spellings, further values — is gone from the routed request,
+                // and what is left is the id the whole chain runs under
                 .header(Constants.REQUEST_HEADER_TRACE_ID, traceId)
                 // The client address this gateway saw, so the services behind it can key their lockouts on
                 // the client instead of on the gateway. Set, never appended: the builder replaces every

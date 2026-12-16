@@ -20,9 +20,10 @@ public abstract class Constants {
 
     /**
      * The id that ties the log lines of one request together across gateway → executor/manager.
-     * Minted by the gateway's {@code ClientAddressFilter} for every request (over whatever the
-     * caller sent), carried on the routed request and written back on the response. Correlation
-     * only: no decision reads it. The servlet services bind it to the MDC ({@link #TRACE_ID_MDC_KEY}).
+     * Settled by the gateway's {@code ClientAddressFilter} for every request: the caller's own value
+     * when well formed, a minted one otherwise; carried as the single value on the routed request and
+     * written back on the response. Correlation only: no decision reads it. The servlet services bind
+     * it to the MDC ({@link #TRACE_ID_MDC_KEY}).
      */
     public static final String REQUEST_HEADER_TRACE_ID = "X-DATAPOLY-Trace-Id";
 

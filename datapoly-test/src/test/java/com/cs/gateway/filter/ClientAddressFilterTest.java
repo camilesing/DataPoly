@@ -527,18 +527,19 @@ public class ClientAddressFilterTest {
     private static final String UUID = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 
     /**
-     * The id is the gateway's, minted per request, and the caller's spelling of the header is gone
-     * from the routed request — the policy of the client address header — so no caller picks the id
-     * its own logs are searched by, nor hides in another request's.
+     * The caller may bring its own id — an external system that has one wants the whole call filed
+     * under it. The well-formed value is kept, as the single value under the one spelling: the
+     * caller's other spellings and further values are gone from the routed request, and the incoming
+     * request is never written to.
      */
     @Test
-    public void theForwardedRequestCarriesOneFreshTraceIdWhateverTheCallerSent() throws Exception {
+    public void aWellFormedTraceIdFromTheCallerIsKeptAsTheSingleValue() throws Exception {
         firewall.loaded = true;
         firewall.accessible = true;
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/demo")
                 .remoteAddress(new InetSocketAddress("203.0.113.7", 34567))
-                .header("x-datapoly-trace-id", "forged-by-the-caller")
-                .header("X-Datapoly-Trace-Id", "also-forged", "and-this"));
+                .header("x-datapoly-trace-id", "caller-chosen-id")
+                .header("X-Datapoly-Trace-Id", "also-sent", "and-this"));
 
         filter.filter(exchange, chain).block(Duration.ofSeconds(5));
 
@@ -546,11 +547,72 @@ public class ClientAddressFilterTest {
         List<String> spellings = seen.keySet().stream()
                 .filter(Constants.REQUEST_HEADER_TRACE_ID::equalsIgnoreCase).toList();
         assertEquals("one spelling of the name", Collections.singletonList(Constants.REQUEST_HEADER_TRACE_ID), spellings);
-        String traceId = seen.getFirst(Constants.REQUEST_HEADER_TRACE_ID);
-        assertNotEquals("the caller's value does not survive", "forged-by-the-caller", traceId);
-        assertTrue("a canonical UUID: " + traceId, traceId.matches(UUID));
-        // the incoming request is never written to
-        assertEquals("forged-by-the-caller", exchange.getRequest().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+        assertEquals("the caller's id, alone", Collections.singletonList("caller-chosen-id"),
+                seen.get(Constants.REQUEST_HEADER_TRACE_ID));
+        // the incoming request is never written to: it still carries everything the caller sent
+        assertEquals(Arrays.asList("caller-chosen-id", "also-sent", "and-this"),
+                exchange.getRequest().getHeaders().get(Constants.REQUEST_HEADER_TRACE_ID));
+    }
+
+    /**
+     * A value that must never reach a log line — a line break, a bracket, a space, an over-long or
+     * an empty one, or several ids a proxy joined with commas — is replaced by a fresh id, and the
+     * replacement is what rides on: the caller's own id is honoured only when it is shaped like one.
+     */
+    @Test
+    public void aMalformedTraceIdFromTheCallerIsReplacedByAFreshOne() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        for (String value : new String[]{"abc\r\n[INFO ] [main] forged", "with space", "x".repeat(65), "",
+                "[traceId]", "a,b"}) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/demo")
+                    .remoteAddress(new InetSocketAddress("203.0.113.7", 34567))
+                    .header(Constants.REQUEST_HEADER_TRACE_ID, value));
+
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+
+            String traceId = chain.calls.get(chain.calls.size() - 1).getRequest()
+                    .getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID);
+            assertNotEquals(value, traceId);
+            assertTrue(value + " was replaced by " + traceId, traceId.matches(UUID));
+            assertEquals(Collections.singletonList(traceId),
+                    chain.calls.get(chain.calls.size() - 1).getRequest().getHeaders().get(Constants.REQUEST_HEADER_TRACE_ID));
+        }
+    }
+
+    /**
+     * One id end to end: the id the caller brought is on the access line, on the routed request,
+     * back on the answer, and on the closing line — so a caller that reports its id finds every line
+     * of the call, at the gateway and (through the MDC binding) behind it.
+     */
+    @Test
+    public void theCallersTraceIdRunsThroughBothLinesTheRoutedRequestAndTheAnswer() throws Exception {
+        firewall.loaded = true;
+        firewall.accessible = true;
+        AtomicReference<ServerWebExchange> routed = new AtomicReference<>();
+        GatewayFilterChain answering = passing -> {
+            routed.set(passing);
+            passing.getResponse().setStatusCode(HttpStatus.OK);
+            return passing.getResponse().writeWith(Mono.just(
+                    passing.getResponse().bufferFactory().wrap("ok".getBytes(StandardCharsets.UTF_8))));
+        };
+        try (CapturedLines lines = CapturedLines.attach()) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/x")
+                    .remoteAddress(new InetSocketAddress("10.9.9.9", 34567))
+                    .header(Constants.REQUEST_HEADER_TRACE_ID, "order-4711"));
+
+            filter.filter(exchange, answering).block(Duration.ofSeconds(5));
+
+            assertEquals(Collections.singletonList("order-4711"),
+                    routed.get().getRequest().getHeaders().get(Constants.REQUEST_HEADER_TRACE_ID));
+            assertEquals("and the caller gets its own id back", "order-4711",
+                    exchange.getResponse().getHeaders().getFirst(Constants.REQUEST_HEADER_TRACE_ID));
+            List<String> messages = lines.messages();
+            assertEquals(messages.toString(), 2, messages.size());
+            assertTrue(messages.get(0), messages.get(0).endsWith("method : POST, traceId : order-4711"));
+            assertTrue(messages.get(1), messages.get(1).matches("access api completed, client : 10\\.9\\.9\\.9, path : /api/x, "
+                    + "method : POST, status : 200, cost : \\d+\\.\\d{3} s, signal : onComplete, traceId : order-4711"));
+        }
     }
 
     @Test

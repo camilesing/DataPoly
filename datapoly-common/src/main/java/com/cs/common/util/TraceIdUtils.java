@@ -8,10 +8,11 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * The one judge of what a trace id is. The gateway mints one per request
- * ({@link Constants#REQUEST_HEADER_TRACE_ID}); the servlet services accept the value a request
- * carries when it is shaped like an id and mint their own otherwise — a direct caller that sent
- * none, or one that sent something that must never reach a log line.
+ * The one judge of what a trace id is. Both the gateway and the servlet services take the value a
+ * request carries under {@link Constants#REQUEST_HEADER_TRACE_ID} when it is shaped like an id, and
+ * mint their own otherwise — a caller that sent none, or one that sent something that must never
+ * reach a log line. So an external caller's well-formed id is the one the whole chain runs under;
+ * the gateway's own id is simply the one it minted for a caller that brought none.
  */
 @UtilityClass
 public class TraceIdUtils {
