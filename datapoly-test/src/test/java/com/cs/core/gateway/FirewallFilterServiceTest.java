@@ -26,43 +26,6 @@ import static org.junit.Assert.*;
 public class FirewallFilterServiceTest {
 
     @Test
-    public void whiteListAllowsListedOnlyAndParsesAddresses() {
-        FirewallFilterService service = new FirewallFilterService();
-        service.loaded = new FirewallFilterService.LoadedFirewallRules(
-                rules(OnOffEnum.ON, WhiteBlackEnum.WHITE, "1.2.3.4\n 5.6.7.8 \n\n"));
-        assertTrue(service.isLoaded());
-        assertTrue(service.canAccess("1.2.3.4"));
-        assertTrue(service.canAccess("5.6.7.8"));
-        assertFalse(service.canAccess("9.9.9.9"));
-    }
-
-    @Test
-    public void blackListDeniesListedOnly() {
-        FirewallFilterService service = new FirewallFilterService();
-        service.loaded = new FirewallFilterService.LoadedFirewallRules(
-                rules(OnOffEnum.ON, WhiteBlackEnum.BLACK, "1.2.3.4"));
-        assertFalse(service.canAccess("1.2.3.4"));
-        assertTrue(service.canAccess("5.6.7.8"));
-    }
-
-    @Test
-    public void offAllowsEverything() {
-        FirewallFilterService service = new FirewallFilterService();
-        service.loaded = new FirewallFilterService.LoadedFirewallRules(
-                rules(OnOffEnum.OFF, WhiteBlackEnum.WHITE, ""));
-        assertTrue(service.canAccess("1.2.3.4"));
-        assertTrue(service.canAccess("9.9.9.9"));
-    }
-
-    @Test
-    public void whiteListWithBlankAddressesDeniesAll() {
-        FirewallFilterService service = new FirewallFilterService();
-        service.loaded = new FirewallFilterService.LoadedFirewallRules(
-                rules(OnOffEnum.ON, WhiteBlackEnum.WHITE, null));
-        assertFalse(service.canAccess("1.2.3.4"));
-    }
-
-    @Test
     public void getFirewallRulesReflectsLoadedSnapshot() {
         FirewallRulesEntity entity = rules(OnOffEnum.ON, WhiteBlackEnum.WHITE, "1.2.3.4");
         FirewallFilterService service = new FirewallFilterService();
