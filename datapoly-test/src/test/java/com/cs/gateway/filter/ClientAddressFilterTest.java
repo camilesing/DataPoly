@@ -6,9 +6,11 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.cs.common.consts.Constants;
+import com.cs.testing.RestoreLocale;
 import com.cs.core.gateway.FirewallFilterService;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -690,18 +692,17 @@ public class ClientAddressFilterTest {
         }
     }
 
+    /** The default locale is JVM-wide; the rule puts it back after every test. */
+    @Rule
+    public RestoreLocale restoreLocale = new RestoreLocale();
+
     /** Seconds with three decimals and a point — the same in every locale, so the logs stay greppable. */
     @Test
     public void elapsedSecondsAreWrittenWithAPointInEveryLocale() {
-        Locale previous = Locale.getDefault();
-        try {
-            Locale.setDefault(Locale.GERMANY); // German writes a decimal with a comma
-            assertEquals("0.000", ClientAddressFilter.elapsedSeconds(System.nanoTime()));
-            String oneAndAHalf = ClientAddressFilter.elapsedSeconds(System.nanoTime() - 1_500_000_000L);
-            assertTrue(oneAndAHalf, oneAndAHalf.startsWith("1.50"));
-        } finally {
-            Locale.setDefault(previous);
-        }
+        Locale.setDefault(Locale.GERMANY); // German writes a decimal with a comma
+        assertEquals("0.000", ClientAddressFilter.elapsedSeconds(System.nanoTime()));
+        String oneAndAHalf = ClientAddressFilter.elapsedSeconds(System.nanoTime() - 1_500_000_000L);
+        assertTrue(oneAndAHalf, oneAndAHalf.startsWith("1.50"));
     }
 
     /* ---------------------------------- helpers ---------------------------------- */

@@ -6,11 +6,14 @@ import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.PoolConfig;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.RestoreStatic;
+import com.cs.testing.RestoreSystemProperties;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
@@ -165,6 +168,12 @@ public class DataSourceUtilsTest {
      * {@link #SPRING_PROPERTIES}; uninstalled again after every test so the registry holds what it held before.
      */
     private Registration spring;
+
+    /** JVM-wide state a test bends: the driver flags it sets, and the cached AES the tests reset to re-read the key. */
+    @Rule
+    public RestoreSystemProperties restoreSystemProperties = new RestoreSystemProperties();
+    @Rule
+    public RestoreStatic restoreToolAES = new RestoreStatic(DataSourceUtils.class, "toolAES");
 
     @Before
     public void installEnvironment() {
@@ -322,8 +331,7 @@ public class DataSourceUtilsTest {
         HikariDataSource oracle = DataSourceUtils.createDataSource(entity(5, ProductTypeEnum.ORACLE, "pw"), driverJarDir());
         assertEquals("SELECT 'Hello' from DUAL", oracle.getConnectionTestQuery());
         assertEquals("the Oracle pool switches the driver to J2EE compliance",
-                "true", System.getProperty("oracle.jdbc.J2EE13Compliant"));
-        System.clearProperty("oracle.jdbc.J2EE13Compliant"); // a JVM-wide flag: not this test's to leave behind
+                "true", System.getProperty("oracle.jdbc.J2EE13Compliant")); // JVM-wide: put back by the rule
         oracle.close();
 
         // INCEPTOR has no test sql: no connection test query is configured
@@ -399,18 +407,14 @@ public class DataSourceUtilsTest {
         long id = 4301L;
         System.setProperty("fakeDriver.invalid", "true");
         try {
-            try {
-                // INCEPTOR has no validation SQL: the isValid(2) probe decides
-                DataSourceUtils.getHikariDataSource(entity(id, ProductTypeEnum.INCEPTOR, "pw"), driverJarDir());
-                fail("invalid connection must be rejected");
-            } catch (RuntimeException e) {
-                assertTrue(e.getMessage(), e.getMessage().contains("Connection is invalid"));
-            }
-            assertFalse("failed pool must not be cached",
-                    DataSourceUtils.getAllDataSourceIdSet().contains(id));
-        } finally {
-            System.clearProperty("fakeDriver.invalid");
+            // INCEPTOR has no validation SQL: the isValid(2) probe decides
+            DataSourceUtils.getHikariDataSource(entity(id, ProductTypeEnum.INCEPTOR, "pw"), driverJarDir());
+            fail("invalid connection must be rejected");
+        } catch (RuntimeException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("Connection is invalid"));
         }
+        assertFalse("failed pool must not be cached",
+                DataSourceUtils.getAllDataSourceIdSet().contains(id));
     }
 
     @Test
@@ -419,18 +423,14 @@ public class DataSourceUtilsTest {
         long id = 4302L;
         System.setProperty("fakeDriver.executeFail", "true");
         try {
-            try {
-                DataSourceUtils.getHikariDataSource(entity(id, ProductTypeEnum.MYSQL, "pw"), driverJarDir());
-                fail("failing validation statement must be rejected");
-            } catch (RuntimeException e) {
-                assertTrue("cause must be the original SQLException, got: " + e.getCause(),
-                        e.getCause() instanceof SQLException);
-            }
-            assertFalse("failed pool must not be cached",
-                    DataSourceUtils.getAllDataSourceIdSet().contains(id));
-        } finally {
-            System.clearProperty("fakeDriver.executeFail");
+            DataSourceUtils.getHikariDataSource(entity(id, ProductTypeEnum.MYSQL, "pw"), driverJarDir());
+            fail("failing validation statement must be rejected");
+        } catch (RuntimeException e) {
+            assertTrue("cause must be the original SQLException, got: " + e.getCause(),
+                    e.getCause() instanceof SQLException);
         }
+        assertFalse("failed pool must not be cached",
+                DataSourceUtils.getAllDataSourceIdSet().contains(id));
     }
 
     @Test
@@ -466,7 +466,6 @@ public class DataSourceUtilsTest {
             assertEquals("plain-secret", recovered);
         } finally {
             SPRING_PROPERTIES.put("datapoly.datasource.aes-key", "0123456789ABCDEF0123456789ABCDEF");
-            setToolAES(null);
         }
     }
 
@@ -659,8 +658,6 @@ public class DataSourceUtilsTest {
                     "6635BC05BC357FEC7A85FDB9C972AD01".getBytes(java.nio.charset.StandardCharsets.UTF_8))
                     .decryptStr(e.getPassword());
             assertEquals("plain-secret", recovered);
-        } finally {
-            setToolAES(null);
         }
     }
 
@@ -704,11 +701,6 @@ public class DataSourceUtilsTest {
             assertEquals("plain-secret", e.getPassword());
         } finally {
             SPRING_PROPERTIES.put("datapoly.datasource.aes-key", "0123456789ABCDEF0123456789ABCDEF");
-            try {
-                setToolAES(null);
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
         }
     }
 

@@ -1,6 +1,8 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
+import com.cs.testing.RestoreSystemProperties;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -20,6 +22,10 @@ import static org.junit.Assert.*;
  * and malformed endpoints. The URL templates and their samples live in {@link JdbcUrlUtilsPatternTest}.
  */
 public class JdbcUrlUtilsTest {
+
+    /** The proxy settings are JVM-wide: the rule puts them back after every test. */
+    @Rule
+    public RestoreSystemProperties restoreSystemProperties = new RestoreSystemProperties();
 
     @Test
     public void testReachableAgainstOpenAndClosedLocalPorts() throws Exception {
@@ -47,16 +53,9 @@ public class JdbcUrlUtilsTest {
         // With a SOCKS proxy in effect the JDK forwards an unresolved host as a domain name instead of failing,
         // and a proxy that answers CONNECT before dialling makes Socket.connect() return normally
         try (AcceptingSocks5Proxy proxy = new AcceptingSocks5Proxy()) {
-            String previousHost = System.getProperty("socksProxyHost");
-            String previousPort = System.getProperty("socksProxyPort");
             System.setProperty("socksProxyHost", proxy.host());
             System.setProperty("socksProxyPort", proxy.port());
-            try {
-                assertFalse(JdbcUrlUtils.reachable("no-such-host.invalid", "80"));
-            } finally {
-                restoreSystemProperty("socksProxyHost", previousHost);
-                restoreSystemProperty("socksProxyPort", previousPort);
-            }
+            assertFalse(JdbcUrlUtils.reachable("no-such-host.invalid", "80"));
         }
     }
 
@@ -88,14 +87,6 @@ public class JdbcUrlUtilsTest {
         assertTrue(out.contains("sqlite file:D:\\Project\\Test\\phone.db"));
         assertTrue(out.contains("mongodb database:admin"));
         assertTrue(out.contains("clickhouse database:default"));
-    }
-
-    private static void restoreSystemProperty(String key, String value) {
-        if (value == null) {
-            System.clearProperty(key);
-        } else {
-            System.setProperty(key, value);
-        }
     }
 
     /**

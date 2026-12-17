@@ -1,10 +1,10 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
-import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assume;
-import org.junit.Before;
+import com.cs.testing.RestoreSystemProperties;
+import org.junit.Rule;
 import org.junit.FixMethodOrder;
 import org.junit.Test;
 import org.junit.runners.MethodSorters;
@@ -47,22 +47,9 @@ public class InetUtilsTest {
     /** The hosts file the resolver of this JVM keeps reading; removed once the class is done. */
     private static Path hostsFile;
 
-    private String previousPreferIpv6;
-
-    @Before
-    public void rememberSystemProperties() {
-        previousPreferIpv6 = System.getProperty("java.net.preferIPv6Addresses");
-    }
-
-    @After
-    public void restoreSystemProperties() {
-        // it used to be cleared outright, which also dropped a value the JVM was started with
-        if (null == previousPreferIpv6) {
-            System.clearProperty("java.net.preferIPv6Addresses");
-        } else {
-            System.setProperty("java.net.preferIPv6Addresses", previousPreferIpv6);
-        }
-    }
+    /** JVM-wide: puts back what the JVM was started with, instead of clearing it outright as was once done. */
+    @Rule
+    public RestoreSystemProperties restoreSystemProperties = new RestoreSystemProperties();
 
     @AfterClass
     public static void deleteHostsFile() throws Exception {
@@ -189,8 +176,8 @@ public class InetUtilsTest {
         writeHostsFile(hostsFile, "127.0.0.1 localhost\n"
                 + "127.0.0.1 datapoly-poison-probe.invalid\n");
 
-        String previousTtl = System.setProperty("networkaddress.cache.ttl", "0");
-        String previousNegativeTtl = System.setProperty("networkaddress.cache.negative.ttl", "0");
+        System.setProperty("networkaddress.cache.ttl", "0");
+        System.setProperty("networkaddress.cache.negative.ttl", "0");
         System.setProperty("jdk.net.hosts.file", hostsFile.toString());
         try {
             // if InetAddress was class-loaded before us, the resolver is already fixed
@@ -233,7 +220,7 @@ public class InetUtilsTest {
 
             // 3) IPv6 preferred: unreachable scoped link-local addresses on tunnel
             //    interfaces exercise the not-reachable branch before a reachable pick
-            // the property itself is put back by restoreSystemProperties()
+            // the property itself is put back by the rule
             System.setProperty("java.net.preferIPv6Addresses", "true");
             resetLocalAddressCache();
             InetAddress v6Pick = InetUtils.getLocalAddress();
@@ -243,17 +230,6 @@ public class InetUtilsTest {
             // run in this class resolve against the safe localhost mapping; deleteHostsFile()
             // takes the file away once the class is done
             writeHostsFile(hostsFile, "127.0.0.1 localhost\n::1 localhost\n");
-            System.clearProperty("jdk.net.hosts.file");
-            if (previousTtl == null) {
-                System.clearProperty("networkaddress.cache.ttl");
-            } else {
-                System.setProperty("networkaddress.cache.ttl", previousTtl);
-            }
-            if (previousNegativeTtl == null) {
-                System.clearProperty("networkaddress.cache.negative.ttl");
-            } else {
-                System.setProperty("networkaddress.cache.negative.ttl", previousNegativeTtl);
-            }
             // re-populate the cache through the normal path for the remaining tests
             resetLocalAddressCache();
             try {
