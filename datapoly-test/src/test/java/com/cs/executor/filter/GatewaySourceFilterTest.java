@@ -56,79 +56,8 @@ public class GatewaySourceFilterTest {
 
     /* ------------------------------ static matching ------------------------------ */
 
-    @Test
-    public void exactMatch() {
-        assertTrue(GatewaySourceFilter.matches("172.28.0.40", "172.28.0.40"));
-        assertTrue(GatewaySourceFilter.matches("::1", "::1"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.40", "172.28.0.41"));
-    }
-
-    @Test
-    public void loopbackAliases() {
-        assertTrue(GatewaySourceFilter.matches("127.0.0.1", "0:0:0:0:0:0:0:1"));
-        assertTrue(GatewaySourceFilter.matches("::1", "127.0.0.1"));
-    }
-
-    @Test
-    public void cidrMatch() {
-        assertTrue(GatewaySourceFilter.matches("172.28.0.0/24", "172.28.0.40"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/24", "172.28.1.40"));
-        assertTrue(GatewaySourceFilter.matches("10.0.0.0/8", "10.99.8.7"));
-        assertTrue(GatewaySourceFilter.matches("192.168.1.5/32", "192.168.1.5"));
-        assertFalse(GatewaySourceFilter.matches("192.168.1.5/32", "192.168.1.6"));
-        assertTrue(GatewaySourceFilter.matches("0.0.0.0/0", "8.8.8.8"));
-    }
-
-    @Test
-    public void invalidInputsNeverMatch() {
-        assertFalse(GatewaySourceFilter.matches("", "1.2.3.4"));
-        assertFalse(GatewaySourceFilter.matches("not-a-cidr/xx", "1.2.3.4"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/24", "not-an-ip"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/24", "::1"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/33", "172.28.0.1"));
-    }
-
-    @Test
-    public void malformedOrUnparsableEntriesFailClosed() {
-        // no prefix length after the slash — previously an ArrayIndexOutOfBoundsException
-        assertFalse(GatewaySourceFilter.matches("10.0.0.0/", "10.0.0.1"));
-        // blank network base before the slash
-        assertFalse(GatewaySourceFilter.matches("/24", "1.2.3.4"));
-        // negative prefix length
-        assertFalse(GatewaySourceFilter.matches("10.0.0.0/-1", "10.0.0.1"));
-        // unparsable network base
-        assertFalse(GatewaySourceFilter.matches("not-an-ip/8", "1.2.3.4"));
-        // unparsable octet
-        assertFalse(GatewaySourceFilter.matches("10.0.0.a/8", "10.0.0.1"));
-        // negative and out-of-range octets in the network and in the address
-        assertFalse(GatewaySourceFilter.matches("10.-1.0.1/24", "10.0.0.1"));
-        assertFalse(GatewaySourceFilter.matches("10.0.0.300/24", "10.0.0.1"));
-        assertFalse(GatewaySourceFilter.matches("10.0.0.0/8", "-1.2.3.4"));
-        assertFalse(GatewaySourceFilter.matches("10.0.0.0/8", "300.2.3.4"));
-        // blank address
-        assertFalse(GatewaySourceFilter.matches("10.0.0.0/8", " "));
-    }
-
-    @Test
-    public void ipv4MappedPrefixWithoutDotIsLeftUnchanged() {
-        // "::ffff:abc" has the mapped prefix but no dotted quad — returned as-is, exact match applies
-        assertTrue(GatewaySourceFilter.matches("::ffff:abc", "::ffff:abc"));
-        assertFalse(GatewaySourceFilter.matches("127.0.0.1", "::ffff:abc"));
-    }
-
-    @Test
-    public void ipv4MappedIpv6IsNormalizedToIpv4() {
-        // dual-stack listeners report the remote as ::ffff:a.b.c.d — IPv4 rules must still apply
-        assertTrue(GatewaySourceFilter.matches("127.0.0.1", "::ffff:127.0.0.1"));
-        assertTrue(GatewaySourceFilter.matches("::ffff:127.0.0.1", "127.0.0.1"));
-        assertTrue(GatewaySourceFilter.matches("172.28.0.0/24", "::ffff:172.28.0.40"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/24", "::ffff:172.28.1.40"));
-        assertFalse(GatewaySourceFilter.matches("172.28.0.40", "::ffff:172.28.0.41"));
-        // prefix match is case-insensitive
-        assertTrue(GatewaySourceFilter.matches("10.0.0.0/8", "::FFFF:10.99.8.7"));
-        // a real (non-mapped) IPv6 address still fails IPv4-only rules — fail-closed
-        assertFalse(GatewaySourceFilter.matches("172.28.0.0/24", "2001:db8::1"));
-    }
+    // The static matching moved to com.cs.common.util.AddressMatchingMatrixTest, which runs every
+    // rule through InetUtils.matches and through GatewaySourceFilter.matches side by side.
 
     /* -------------------------------- doFilter -------------------------------- */
 
