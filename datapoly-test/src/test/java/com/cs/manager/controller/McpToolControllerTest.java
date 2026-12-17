@@ -19,6 +19,8 @@ import com.cs.persistence.entity.UserPermissionEntity;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -29,7 +31,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
 
@@ -185,9 +186,7 @@ public class McpToolControllerTest {
     /** What the manager answers for such a denial: the 403 of the advice with the status mapping on. */
     private static HttpStatusCode statusAnsweredTo(AccessDeniedException denied) throws Exception {
         ExceptionController advice = new ExceptionController();
-        Field flag = ExceptionController.class.getDeclaredField("httpStatusMappingEnabled");
-        flag.setAccessible(true);
-        flag.set(advice, true);
+        setField(advice, "httpStatusMappingEnabled", true);
 
         ResponseEntity<ResultEntity> response = advice.accessDeniedException(denied);
 

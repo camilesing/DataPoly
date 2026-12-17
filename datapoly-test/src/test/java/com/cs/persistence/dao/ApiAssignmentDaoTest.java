@@ -11,6 +11,7 @@ import com.cs.persistence.entity.ModuleAssignmentEntity;
 import com.cs.persistence.mapper.ApiAssignmentMapper;
 import com.cs.persistence.mapper.ApiContextMapper;
 import com.cs.testing.MapperRecorder;
+import com.cs.testing.fixtures.ApiAssignments;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -49,7 +50,7 @@ public class ApiAssignmentDaoTest {
 
     @Test
     public void testInsertRewiresContextRows() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(77L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(77L);
         entity.setContextList(new ArrayList<>(Collections.singletonList(context(1L, 999L))));
         dao.insert(entity);
         assertEquals(1, assignmentRecorder.count("insert"));
@@ -60,14 +61,14 @@ public class ApiAssignmentDaoTest {
 
     @Test
     public void testInsertWithoutContextsSkipsBatch() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(1L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(1L);
         dao.insert(entity);
         assertEquals(0, contextRecorder.count("insert"));
     }
 
     @Test
     public void testUpdateReplacesContexts() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(77L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(77L);
         entity.setContextList(new ArrayList<>(Collections.singletonList(context(1L, 999L))));
         dao.update(entity);
         assertEquals(1, assignmentRecorder.count("updateById"));
@@ -79,7 +80,7 @@ public class ApiAssignmentDaoTest {
 
     @Test
     public void testGetByIdWithAndWithoutSql() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(3L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(3L);
         assignmentRecorder.stub("selectById", entity, entity);
         contextRecorder.stub("selectList",
                 Collections.singletonList(context(1L, 3L)), Collections.<ApiContextEntity>emptyList());
@@ -93,7 +94,7 @@ public class ApiAssignmentDaoTest {
 
     @Test
     public void testGetByIdsAndModuleAssignments() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(1L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(1L);
         assignmentRecorder.stub("selectBatchIds", Collections.singletonList(entity));
         assertEquals(entity, dao.getByIds(Collections.singletonList(1L)).get(0));
 
@@ -104,7 +105,7 @@ public class ApiAssignmentDaoTest {
 
     @Test
     public void testGetByUkLoadsContexts() {
-        ApiAssignmentEntity entity = ApiAssignmentEntity.builder().id(3L).build();
+        ApiAssignmentEntity entity = ApiAssignments.stored(3L);
         assignmentRecorder.stub("selectOne", entity, (Object) null);
         contextRecorder.stub("selectList", Collections.singletonList(context(1L, 3L)));
 

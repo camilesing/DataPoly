@@ -10,11 +10,12 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 
 import java.io.OutputStream;
-import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -446,10 +447,8 @@ public class NodeServiceTest {
                 .add(instance(serviceId, instanceId, "127.0.0.1", servicePortPort(), Collections.emptyMap()));
     }
 
-    private void inject(String name, Object value) throws Exception {
-        Field field = NodeService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
+    private void inject(String name, Object value) {
+        setField(service, name, value);
     }
 
     private static ServiceInstance instance(String serviceId, String instanceId, String host, int port,

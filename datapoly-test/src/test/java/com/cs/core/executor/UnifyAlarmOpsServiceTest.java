@@ -12,6 +12,8 @@ import com.cs.manager.EnglishMessages;
 import com.cs.persistence.entity.UnifyAlarmEntity;
 import org.junit.Before;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -21,7 +23,6 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -115,10 +116,8 @@ public class UnifyAlarmOpsServiceTest {
         inject("restTemplate", restTemplate);
     }
 
-    private void inject(String name, Object value) throws Exception {
-        Field field = UnifyAlarmOpsService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
+    private void inject(String name, Object value) {
+        setField(service, name, value);
     }
 
     private static UnifyAlarmEntity config(OnOffEnum status, String endpoint, String template) {
@@ -561,13 +560,7 @@ public class UnifyAlarmOpsServiceTest {
                 throw new org.springframework.web.client.ResourceAccessException("connection refused");
             }
         };
-        try {
-            Field field = UnifyAlarmOpsService.class.getDeclaredField("restTemplate");
-            field.setAccessible(true);
-            field.set(service, failing);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        setField(service, "restTemplate", failing);
 
         // failure is caught and logged: the alert path must never break the API call
         service.triggerAlarm(Collections.singletonMap("name", "x"));
@@ -680,12 +673,8 @@ public class UnifyAlarmOpsServiceTest {
             }
         };
         UnifyAlarmOpsService target = new UnifyAlarmOpsService();
-        Field restTemplateField = UnifyAlarmOpsService.class.getDeclaredField("restTemplate");
-        restTemplateField.setAccessible(true);
-        restTemplateField.set(target, failing);
-        Field daoField = UnifyAlarmOpsService.class.getDeclaredField("unifyAlarmDao");
-        daoField.setAccessible(true);
-        daoField.set(target, dao);
+        setField(target, "restTemplate", failing);
+        setField(target, "unifyAlarmDao", dao);
 
         for (int i = 0; i < 20; i++) {
             target.triggerAlarm(Collections.singletonMap("path", "/api/a")); // failures are only logged

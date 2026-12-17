@@ -7,9 +7,10 @@ import com.cs.core.dto.DatabaseTypeDriverResponse;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -221,10 +222,8 @@ public class DriverLoadServiceTest {
         service.loadDrivers();
     }
 
-    private static void setBasePath(DriverLoadService target, String path) throws Exception {
-        Field field = DriverLoadService.class.getDeclaredField("driversBasePath");
-        field.setAccessible(true);
-        field.set(target, path);
+    private static void setBasePath(DriverLoadService target, String path) {
+        setField(target, "driversBasePath", path);
     }
 
 }

@@ -34,6 +34,10 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
+import static com.cs.testing.ReflectionTestSupport.setStatic;
+import static com.cs.testing.ReflectionTestSupport.staticValue;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -106,7 +110,8 @@ public class DataApiBodyFaultAnswerTest {
     private final Map<String, ApiAssignmentEntity> onlineApis = new HashMap<>();
     private final List<Object[]> accessRecords = new CopyOnWriteArrayList<>();
     private final List<Map<String, String>> alarms = new CopyOnWriteArrayList<>();
-    private Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> originalEngineMap;
+    /** Non-null while the factory's engine map holds the recording engine; closing it puts the original back. */
+    private AutoCloseable engineSwap;
     /** What {@link #installStubEnvironment()} registered; closed after every test so the registry holds what it held before. */
     private Registration spring;
 
@@ -170,24 +175,20 @@ public class DataApiBodyFaultAnswerTest {
     @After
     public void tearDown() throws Exception {
         RequestContextHolder.resetRequestAttributes();
-        Field engineMap = ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
-        engineMap.setAccessible(true);
-        engineMap.set(null, originalEngineMap);
+        if (null != engineSwap) {
+            engineSwap.close();
+            engineSwap = null;
+        }
         spring.close();
         DataSourceUtils.dropHikariDataSource(H2_DS_ID);
         DataSourceUtils.dropHikariDataSource(HTTP_DS_ID);
     }
 
-    @SuppressWarnings("unchecked")
-    private void swapEngine() throws Exception {
-        Field field = ApiExecutorEngineFactory.class.getDeclaredField("engineMap");
-        field.setAccessible(true);
-        originalEngineMap = (Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>>)
-                field.get(null);
+    private void swapEngine() {
         Map<ExecuteEngineEnum, BiFunction<HikariDataSource, ProductTypeEnum, ApiExecutorEngine>> replacement =
-                new HashMap<>(originalEngineMap);
+                new HashMap<>(staticValue(ApiExecutorEngineFactory.class, "engineMap"));
         replacement.put(ExecuteEngineEnum.SQL, (ds, type) -> engine);
-        field.set(null, replacement);
+        engineSwap = setStatic(ApiExecutorEngineFactory.class, "engineMap", replacement);
     }
 
     /** Installs a container whose Environment returns every default, i.e. "credentials are not AES-encrypted". */

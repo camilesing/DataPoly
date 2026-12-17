@@ -9,7 +9,8 @@ import org.junit.FixMethodOrder;
 import org.junit.Test;
 import org.junit.runners.MethodSorters;
 
-import java.lang.reflect.Field;
+import static com.cs.testing.ReflectionTestSupport.setStatic;
+
 import java.lang.reflect.Method;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -326,9 +327,7 @@ public class InetUtilsTest {
         return (InetAddress) method.invoke(null, address);
     }
 
-    private static void resetLocalAddressCache() throws Exception {
-        Field field = InetUtils.class.getDeclaredField("LOCAL_ADDRESS");
-        field.setAccessible(true);
-        field.set(null, null);
+    private static void resetLocalAddressCache() {
+        setStatic(InetUtils.class, "LOCAL_ADDRESS", null);
     }
 }

@@ -34,7 +34,8 @@ import io.swagger.v3.oas.models.tags.Tag;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.lang.reflect.Field;
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -582,10 +583,8 @@ public class ApiSwaggerServiceTest {
         return (ObjectSchema) openAPI.getComponents().getSchemas().get(expectedName);
     }
 
-    private void inject(String name, Object value) throws Exception {
-        Field field = ApiSwaggerService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
+    private void inject(String name, Object value) {
+        setField(service, name, value);
     }
 
     private static SystemParamEntity entity(String key, String value) {

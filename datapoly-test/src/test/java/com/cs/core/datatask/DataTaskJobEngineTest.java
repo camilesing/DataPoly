@@ -31,11 +31,12 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -1588,8 +1589,6 @@ public class DataTaskJobEngineTest {
         return dirs;
     }
 
-
-
     private DataTaskJobEngine previewEngine(final DataSourceEntity entity) {
         DataTaskJobEngine engineInstance = new DataTaskJobEngine();
         DataSourceDao dao = new DataSourceDao() {
@@ -2393,9 +2392,7 @@ public class DataTaskJobEngineTest {
         // worker is blocked on the engine monitor, so the inner null check must see it
         java.util.concurrent.ScheduledExecutorService preinstalled =
                 java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
-        Field keeperField = DataTaskJobEngine.class.getDeclaredField("leaseKeeper");
-        keeperField.setAccessible(true);
-        keeperField.set(engineInstance, null);
+        setField(engineInstance, "leaseKeeper", null);
 
         final java.util.concurrent.atomic.AtomicReference<Object> seen = new java.util.concurrent.atomic.AtomicReference<>();
         Thread worker = new Thread(() -> {
@@ -2413,7 +2410,7 @@ public class DataTaskJobEngineTest {
             }
             Assert.assertEquals("worker must be parked on the engine monitor",
                     Thread.State.BLOCKED, worker.getState());
-            keeperField.set(engineInstance, preinstalled);
+            setField(engineInstance, "leaseKeeper", preinstalled);
         }
         worker.join(5000L);
         Assert.assertSame("the inner check must return the pre-cached keeper",

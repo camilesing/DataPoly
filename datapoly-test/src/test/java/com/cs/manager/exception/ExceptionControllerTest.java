@@ -22,6 +22,8 @@ import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
 import org.apache.ibatis.builder.BuilderException;
 import org.junit.*;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -44,7 +46,6 @@ import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -64,9 +65,7 @@ public class ExceptionControllerTest {
     @Before
     public void setUp() throws Exception {
         controller = new ExceptionController();
-        Field field = ExceptionController.class.getDeclaredField("httpStatusMappingEnabled");
-        field.setAccessible(true);
-        field.set(controller, true);
+        setField(controller, "httpStatusMappingEnabled", true);
     }
 
     @Test
@@ -243,9 +242,7 @@ public class ExceptionControllerTest {
 
     @Test
     public void httpStatusMappingCanBeDisabledForLegacyFrontends() throws Exception {
-        Field flag = ExceptionController.class.getDeclaredField("httpStatusMappingEnabled");
-        flag.setAccessible(true);
-        flag.set(controller, false);
+        setField(controller, "httpStatusMappingEnabled", false);
 
         ResponseEntity<ResultEntity> response = controller.errorHandler(new IllegalStateException("boom"));
         Assert.assertEquals(HttpStatus.OK, response.getStatusCode());

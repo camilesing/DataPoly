@@ -15,6 +15,8 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setStatic;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.core.env.Environment;
 
@@ -716,10 +718,8 @@ public class DataSourceUtilsTest {
         DataSourceUtils.closeHikariDataSource(boom);
     }
 
-    private static void setToolAES(Object value) throws Exception {
-        java.lang.reflect.Field field = DataSourceUtils.class.getDeclaredField("toolAES");
-        field.setAccessible(true);
-        field.set(null, value);
+    private static void setToolAES(Object value) {
+        setStatic(DataSourceUtils.class, "toolAES", value);
     }
 
     /** The class loader DataSourceUtils registered for the driver path (null: none). */

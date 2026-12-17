@@ -10,6 +10,7 @@ import com.cs.persistence.entity.ApiOnlineEntity;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
+import com.cs.testing.fixtures.ApiAssignments;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -96,7 +97,7 @@ public class VersionUpgradeRunnerTest {
         @Override
         public void upsert(ApiOnlineEntity entity) {
             upserts.add(entity);
-            online.put(entity.getApiId(), ApiAssignmentEntity.builder().id(entity.getApiId()).build());
+            online.put(entity.getApiId(), ApiAssignments.stored(entity.getApiId()));
         }
     }
 

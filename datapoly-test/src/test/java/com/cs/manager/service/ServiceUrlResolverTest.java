@@ -10,10 +10,11 @@ import com.cs.manager.model.ServiceUrlItemResponse;
 import com.cs.persistence.dao.SystemParamDao;
 import com.cs.persistence.entity.SystemParamEntity;
 import org.junit.*;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 
-import java.lang.reflect.Field;
 import java.net.URI;
 import java.util.*;
 
@@ -170,10 +171,8 @@ public class ServiceUrlResolverTest {
                 .build();
     }
 
-    private void inject(String name, Object value) throws Exception {
-        Field field = ServiceUrlResolver.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(resolver, value);
+    private void inject(String name, Object value) {
+        setField(resolver, name, value);
     }
 
     private static final class StubParamDao extends SystemParamDao {

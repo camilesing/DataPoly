@@ -13,6 +13,8 @@ import com.cs.core.exec.ExecutorMetadataCache;
 import com.cs.persistence.dao.AppClientDao;
 import com.cs.persistence.entity.AppClientEntity;
 import org.junit.*;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -656,10 +658,8 @@ public class ClientTokenServiceTest {
         return sb.toString();
     }
 
-    private void inject(String name, Object value) throws Exception {
-        Field field = ClientTokenService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
+    private void inject(String name, Object value) {
+        setField(service, name, value);
     }
 
     private static class FakeAppClientDao extends AppClientDao {

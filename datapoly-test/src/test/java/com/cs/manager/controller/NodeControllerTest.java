@@ -9,7 +9,8 @@ import com.cs.core.dto.TopologyNodeResponse;
 import com.cs.core.service.SystemParamService;
 import org.junit.*;
 
-import java.lang.reflect.Field;
+import static com.cs.testing.ReflectionTestSupport.setField;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -29,9 +30,7 @@ public class NodeControllerTest {
     public void setUp() throws Exception {
         systemParamService = new RecordingSystemParamService();
         controller = new NodeController();
-        Field field = NodeController.class.getDeclaredField("systemParamService");
-        field.setAccessible(true);
-        field.set(controller, systemParamService);
+        setField(controller, "systemParamService", systemParamService);
     }
 
     @Test
@@ -113,9 +112,7 @@ public class NodeControllerTest {
                 TopologyNodeResponse.builder().serviceId("manager").build(),
                 TopologyNodeResponse.builder().serviceId("executor").build());
         NodeController topologyController = new NodeController();
-        Field nodeService = NodeController.class.getDeclaredField("nodeService");
-        nodeService.setAccessible(true);
-        nodeService.set(topologyController, new com.cs.manager.service.NodeService() {
+        setField(topologyController, "nodeService", new com.cs.manager.service.NodeService() {
             @Override
             public List<TopologyNodeResponse> getNodesTopology() {
                 return nodes;

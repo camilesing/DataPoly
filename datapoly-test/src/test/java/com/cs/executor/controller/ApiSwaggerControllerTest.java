@@ -5,6 +5,8 @@ import com.cs.common.consts.Constants;
 import com.cs.executor.config.ExecutorCrossConfig;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.Test;
+
+import static com.cs.testing.ReflectionTestSupport.setField;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.AntPathMatcher;
@@ -13,7 +15,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
@@ -66,9 +67,7 @@ public class ApiSwaggerControllerTest {
 
         // the global mapping: one registration for /** that carries the configured whitelist
         ExecutorCrossConfig config = new ExecutorCrossConfig();
-        Field origins = ExecutorCrossConfig.class.getDeclaredField("allowedOrigins");
-        origins.setAccessible(true);
-        origins.set(config, "https://app.example.com");
+        setField(config, "allowedOrigins", "https://app.example.com");
         ExposedCorsRegistry registry = new ExposedCorsRegistry();
         config.addCorsMappings(registry);
 

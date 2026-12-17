@@ -9,9 +9,11 @@ import org.codehaus.groovy.control.CompilationFailedException;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 
+import static com.cs.testing.ReflectionTestSupport.setStatic;
+import static com.cs.testing.ReflectionTestSupport.staticValue;
+
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -242,16 +244,12 @@ public class ScriptSandboxConfigurationTest {
 
     // ------------------------------------------------------------------ cache/DCL branches
 
-    private static Object readStatic(String fieldName) throws Exception {
-        Field field = ScriptSandboxConfiguration.class.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        return field.get(null);
+    private static Object readStatic(String fieldName) {
+        return staticValue(ScriptSandboxConfiguration.class, fieldName);
     }
 
-    private static void writeStatic(String fieldName, Object value) throws Exception {
-        Field field = ScriptSandboxConfiguration.class.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        field.set(null, value);
+    private static void writeStatic(String fieldName, Object value) {
+        setStatic(ScriptSandboxConfiguration.class, fieldName, value);
     }
 
     /**
