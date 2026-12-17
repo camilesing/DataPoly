@@ -157,8 +157,7 @@ public class ApiAssignmentServiceTest {
                 + "<if test='dt != null'> and dt >= #{dt} </if>"
                 + "<if test='amount != null and amount <= 100'> and amount <= #{amount} </if>"
                 + "</where> and name like 'A&B%'";
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setContextList(Collections.singletonList(sql));
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withContextList(Collections.singletonList(sql));
 
         harness.service.updateAssignment(request);
 
@@ -329,8 +328,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentRequiresPathAndMethod() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setPath(" ");
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withPath(" ");
         try {
             harness.service.createAssignment(request);
             Assert.fail("blank path must be rejected");
@@ -355,8 +353,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentRejectsBodyParamOnGet() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setMethod(HttpMethodEnum.GET);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withMethod(HttpMethodEnum.GET);
         com.cs.common.dto.ItemParam bodyParam = new com.cs.common.dto.ItemParam();
         bodyParam.setName("body");
         bodyParam.setType(ParamTypeEnum.STRING);
@@ -411,8 +408,7 @@ public class ApiAssignmentServiceTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
 
-        ApiAssignmentSaveRequest nullDs = validCreateRequest();
-        nullDs.setDatasourceId(null);
+        ApiAssignments.SaveRequest nullDs = ApiAssignments.saveRequest().withDatasourceId(null);
         try {
             harness.service.createAssignment(nullDs);
             Assert.fail("null datasource must be rejected");
@@ -424,8 +420,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentRequiresContextList() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setContextList(Collections.emptyList());
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withContextList(Collections.emptyList());
         try {
             harness.service.createAssignment(request);
             Assert.fail("empty context list must be rejected");
@@ -501,9 +496,9 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentAutoCacheRequiresPositiveExpireSeconds() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
-        request.setCacheExpireSeconds(0L);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.AUTO)
+                .withCacheExpireSeconds(0L);
         try {
             harness.service.createAssignment(request);
             Assert.fail("cache without expire seconds must be rejected");
@@ -523,10 +518,10 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentSpelCacheRequiresExpression() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.SPEL);
-        request.setCacheExpireSeconds(60L);
-        request.setCacheKeyExpr(" ");
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.SPEL)
+                .withCacheExpireSeconds(60L)
+                .withCacheKeyExpr(" ");
         try {
             harness.service.createAssignment(request);
             Assert.fail("SPEL cache without expression must be rejected");
@@ -538,10 +533,10 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentAutoCacheDropsExpressionAndKeepsExpire() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
-        request.setCacheExpireSeconds(120L);
-        request.setCacheKeyExpr("#{stray}");
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.AUTO)
+                .withCacheExpireSeconds(120L)
+                .withCacheKeyExpr("#{stray}");
 
         harness.service.createAssignment(request);
 
@@ -554,10 +549,10 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentWithoutCacheZeroesExpireAndExpression() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setCacheKeyType(null);
-        request.setCacheExpireSeconds(999L);
-        request.setCacheKeyExpr("#{stray}");
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withCacheKeyType(null)
+                .withCacheExpireSeconds(999L)
+                .withCacheKeyExpr("#{stray}");
 
         Long id = harness.service.createAssignment(request);
 
@@ -571,10 +566,10 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentSpelKeepsExpression() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.SPEL);
-        request.setCacheExpireSeconds(60L);
-        request.setCacheKeyExpr("#user.id");
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.SPEL)
+                .withCacheExpireSeconds(60L)
+                .withCacheKeyExpr("#user.id");
 
         harness.service.createAssignment(request);
 
@@ -617,8 +612,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentAcceptsQueryParamsAndOutputsOnGet() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setMethod(HttpMethodEnum.GET);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withMethod(HttpMethodEnum.GET);
         com.cs.common.dto.ItemParam queryParam = new com.cs.common.dto.ItemParam();
         queryParam.setName("id");
         queryParam.setType(ParamTypeEnum.LONG);
@@ -661,8 +655,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentDoesNotRejectDollarSyntaxOnTheScriptEngine() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setEngine(ExecuteEngineEnum.SCRIPT);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withEngine(ExecuteEngineEnum.SCRIPT);
         String script = "return db.selectOne('select ${x} from t')";
         request.setContextList(Collections.singletonList(script));
 
@@ -678,8 +671,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentDoesNotRejectDollarSubstitutionOnPrivateApis() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setOpen(false);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withOpen(false);
         String sql = "select * from t where name = '${name}'";
         request.setContextList(Collections.singletonList(sql));
 
@@ -694,8 +686,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentDoesNotRejectDollarSubstitutionOnOpenApis() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setOpen(true);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withOpen(true);
         String sql = "select * from t where name = '${name}'";
         request.setContextList(Collections.singletonList(sql));
 
@@ -739,8 +730,7 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentRequiresContextList() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setContextList(Collections.emptyList());
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withContextList(Collections.emptyList());
         try {
             harness.service.updateAssignment(request);
             Assert.fail("empty context list must be rejected");
@@ -766,9 +756,9 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentRejectsCacheWithoutExpire() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
-        request.setCacheExpireSeconds(0L);
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.AUTO)
+                .withCacheExpireSeconds(0L);
         try {
             harness.service.updateAssignment(request);
             Assert.fail("cache without expire seconds must be rejected");
@@ -780,8 +770,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRequiresPathAndMethod() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setPath("");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withPath("");
         try {
             harness.service.updateAssignment(request);
             Assert.fail("blank path must be rejected on update");
@@ -844,10 +833,10 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentSpelCacheRequiresExpression() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.SPEL);
-        request.setCacheExpireSeconds(60L);
-        request.setCacheKeyExpr("");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.SPEL)
+                .withCacheExpireSeconds(60L)
+                .withCacheKeyExpr("");
         try {
             harness.service.updateAssignment(request);
             Assert.fail("SPEL cache without expression must be rejected on update");
@@ -860,10 +849,10 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentAutoCacheDropsExpression() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
-        request.setCacheExpireSeconds(60L);
-        request.setCacheKeyExpr("#{stray}");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.AUTO)
+                .withCacheExpireSeconds(60L)
+                .withCacheKeyExpr("#{stray}");
 
         harness.service.updateAssignment(request);
 
@@ -883,10 +872,10 @@ public class ApiAssignmentServiceTest {
 
         // switched to AUTO: the submitted expression is dropped, and the stored one with it
         UpdateHarness auto = wireUpdateService(exists);
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setCacheKeyType(CacheKeyTypeEnum.AUTO);
-        request.setCacheExpireSeconds(120L);
-        request.setCacheKeyExpr("#{stray}");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withCacheKeyType(CacheKeyTypeEnum.AUTO)
+                .withCacheExpireSeconds(120L)
+                .withCacheKeyExpr("#{stray}");
         auto.service.updateAssignment(request);
         Assert.assertNull("the stored expression must not outlive the switch to AUTO", auto.stored.getCacheKeyExpr());
         Assert.assertEquals(CacheKeyTypeEnum.AUTO, auto.stored.getCacheKeyType());
@@ -936,10 +925,10 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentGraphqlValidatesSdl() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setMethod(HttpMethodEnum.POST);
-        request.setEngine(ExecuteEngineEnum.GRAPHQL);
-        request.setContextList(Collections.singletonList("type Query {"));
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withMethod(HttpMethodEnum.POST)
+                .withEngine(ExecuteEngineEnum.GRAPHQL)
+                .withContextList(Collections.singletonList("type Query {"));
         try {
             harness.service.updateAssignment(request);
             Assert.fail("invalid SDL must be rejected on update");
@@ -952,10 +941,10 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentGraphqlReplacesParamsOnValidSdl() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setMethod(HttpMethodEnum.POST);
-        request.setEngine(ExecuteEngineEnum.GRAPHQL);
-        request.setContextList(Collections.singletonList(VALID_SDL));
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest()
+                .withMethod(HttpMethodEnum.POST)
+                .withEngine(ExecuteEngineEnum.GRAPHQL)
+                .withContextList(Collections.singletonList(VALID_SDL));
 
         harness.service.updateAssignment(request);
 
@@ -1391,8 +1380,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentTreatsAMissingFormatMapAsNoFormats() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setFormatMap(null);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withFormatMap(null);
 
         Assert.assertNotNull(harness.service.createAssignment(request));
 
@@ -1403,8 +1391,7 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentTreatsAMissingFormatMapAsNoFormats() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setFormatMap(null);
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withFormatMap(null);
 
         harness.service.updateAssignment(request);
 
@@ -2051,9 +2038,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void createAssignmentRejectsNullMethodWithAValidPath() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setPath("demo");
-        request.setMethod(null);
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withPath("demo").withMethod(null);
         try {
             harness.service.createAssignment(request);
             Assert.fail("null method must be rejected");
@@ -2065,8 +2050,7 @@ public class ApiAssignmentServiceTest {
     @Test
     public void updateAssignmentRejectsNullMethodWithAValidPath() {
         Harness harness = new Harness();
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setMethod(null);
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withMethod(null);
         try {
             harness.service.updateAssignment(request);
             Assert.fail("null method must be rejected on update");
@@ -2079,8 +2063,7 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentRejectsNullDatasourceId() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setDatasourceId(null);
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withDatasourceId(null);
         try {
             harness.service.updateAssignment(request);
             Assert.fail("null datasource id must be rejected");
@@ -2093,8 +2076,7 @@ public class ApiAssignmentServiceTest {
     public void updateAssignmentAcceptsPostBodyParamsAndKeepsExplicitNaming() {
         Harness harness = new Harness();
         harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.POST, "/demo");
-        ApiAssignmentSaveRequest request = validUpdateRequest();
-        request.setMethod(HttpMethodEnum.POST);
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withMethod(HttpMethodEnum.POST);
         // POST keeps REQUEST_BODY parameters legal: the no-body guard is skipped
         com.cs.common.dto.ItemParam bodyParam = new com.cs.common.dto.ItemParam();
         bodyParam.setName("payload");
@@ -2459,10 +2441,10 @@ public class ApiAssignmentServiceTest {
     }
 
     private static ApiAssignmentSaveRequest validGraphqlRequest() {
-        ApiAssignmentSaveRequest request = validCreateRequest();
-        request.setEngine(ExecuteEngineEnum.GRAPHQL);
-        request.setMethod(HttpMethodEnum.POST);
-        request.setContextList(Collections.singletonList(VALID_SDL));
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest()
+                .withEngine(ExecuteEngineEnum.GRAPHQL)
+                .withMethod(HttpMethodEnum.POST)
+                .withContextList(Collections.singletonList(VALID_SDL));
         return request;
     }
 
