@@ -534,91 +534,65 @@ public class ClientTokenServiceTest {
 
     /* ------------------------- startup rehydration (init) ------------------------- */
 
+    /**
+     * Startup rehydration: a row's token is restored into the cache only while it can still be served —
+     * a reusable token with no expiry; a time-value token that has nothing to expire on, that expired,
+     * or a one-time token is left out, and the ones that died on their expiry are cleared in the row.
+     * Whatever happens to the token, the secret is masked for display.
+     */
     @Test
-    public void initRestoresReusableTokensAndMasksSecrets() {
-        String token = buildToken("init");
-        AppClientEntity entity = entity("app-init", DurationTimeEnum.FOR_EVER);
-        entity.setAccessToken(token);
-        appClientDao.allRows.add(entity);
-        appClientDao.byAccessToken.put(token, entity);
+    public void initRehydratesOnlyTheTokensThatCanStillBeServed() throws Exception {
+        Object[][] rows = {
+                // case, duration, what to set on the row, has a token, restored, cleared in the row
+                {"a reusable token", DurationTimeEnum.FOR_EVER, (java.util.function.Consumer<AppClientEntity>) e -> {}, true, true, false},
+                {"a row without a token", DurationTimeEnum.FOR_EVER, (java.util.function.Consumer<AppClientEntity>) e -> {}, false, false, false},
+                {"a time-value token with no expireAt", DurationTimeEnum.TIME_VALUE, (java.util.function.Consumer<AppClientEntity>) e -> e.setExpireAt(null), true, false, true},
+                {"a time-value token with expireAt 0", DurationTimeEnum.TIME_VALUE, (java.util.function.Consumer<AppClientEntity>) e -> e.setExpireAt(0L), true, false, true},
+                {"a time-value token that expired", DurationTimeEnum.TIME_VALUE,
+                        (java.util.function.Consumer<AppClientEntity>) e -> e.setExpireAt(System.currentTimeMillis() / 1000L - 10), true, false, true},
+                {"a one-time token", DurationTimeEnum.ONLY_ONCE, (java.util.function.Consumer<AppClientEntity>) e -> {}, true, false, false},
+        };
+        for (int i = 0; i < rows.length; i++) {
+            // every row is rehydrated on its own: the cache and the DAO start from scratch
+            service = new ClientTokenService();
+            appClientDao = new FakeAppClientDao();
+            cacheMap = new ConcurrentHashMap<>();
+            CacheFactory cacheFactory = new CacheFactory() {
+                @Override
+                @SuppressWarnings("unchecked")
+                public <T> Map<String, T> getCacheMap(String key, Class<T> clazz) {
+                    return (Map<String, T>) cacheMap;
+                }
 
-        service.init();
+                @Override
+                public DistributedCache getDistributedCache(String name) {
+                    return null;
+                }
+            };
+            inject("appClientDao", appClientDao);
+            inject("cacheFactory", cacheFactory);
 
-        Assert.assertTrue("reusable token must be restored into the cache", cacheMap.containsKey(token));
-        Assert.assertEquals("app-init", cacheMap.get(token).getAppKey());
-        Assert.assertEquals("secret must be masked after rehydration", "******", entity.getAppSecret());
-        Assert.assertTrue(appClientDao.clearedAppKeys.isEmpty());
-    }
+            String appKey = "app-" + i;
+            String token = buildToken("init" + i);
+            AppClientEntity entity = entity(appKey, (DurationTimeEnum) rows[i][1]);
+            ((java.util.function.Consumer<AppClientEntity>) rows[i][2]).accept(entity);
+            if ((Boolean) rows[i][3]) {
+                entity.setAccessToken(token);
+                appClientDao.byAccessToken.put(token, entity);
+            }
+            appClientDao.allRows.add(entity);
 
-    @Test
-    public void initSkipsRowsWithoutToken() {
-        AppClientEntity noToken = entity("app-notok", DurationTimeEnum.FOR_EVER);
-        appClientDao.allRows.add(noToken);
+            service.init();
 
-        service.init();
-
-        Assert.assertTrue(cacheMap.isEmpty());
-        Assert.assertTrue(appClientDao.clearedAppKeys.isEmpty());
-        Assert.assertEquals("secret still masked for display", "******", noToken.getAppSecret());
-    }
-
-    @Test
-    public void initDropsTimeValueTokensWithNullExpireAt() {
-        String token = buildToken("noexp");
-        AppClientEntity entity = entity("app-noexp", DurationTimeEnum.TIME_VALUE);
-        entity.setExpireAt(null);
-        entity.setAccessToken(token);
-        appClientDao.allRows.add(entity);
-        appClientDao.byAccessToken.put(token, entity);
-
-        service.init();
-
-        Assert.assertFalse(cacheMap.containsKey(token));
-        Assert.assertEquals(Collections.singletonList("app-noexp"), appClientDao.clearedAppKeys);
-    }
-
-    @Test
-    public void initDropsTimeValueTokensWithZeroExpireAt() {
-        String token = buildToken("zeroexp");
-        AppClientEntity entity = entity("app-zeroexp", DurationTimeEnum.TIME_VALUE);
-        entity.setExpireAt(0L);
-        entity.setAccessToken(token);
-        appClientDao.allRows.add(entity);
-        appClientDao.byAccessToken.put(token, entity);
-
-        service.init();
-
-        Assert.assertFalse(cacheMap.containsKey(token));
-        Assert.assertEquals(Collections.singletonList("app-zeroexp"), appClientDao.clearedAppKeys);
-    }
-
-    @Test
-    public void initDropsExpiredTokensFromPersistence() {
-        String token = buildToken("gone");
-        AppClientEntity entity = entity("app-gone", DurationTimeEnum.TIME_VALUE);
-        entity.setAccessToken(token);
-        entity.setExpireAt(System.currentTimeMillis() / 1000L - 10);
-        appClientDao.allRows.add(entity);
-        appClientDao.byAccessToken.put(token, entity);
-
-        service.init();
-
-        Assert.assertFalse(cacheMap.containsKey(token));
-        Assert.assertEquals(Collections.singletonList("app-gone"), appClientDao.clearedAppKeys);
-    }
-
-    @Test
-    public void initSkipsOneTimeTokens() {
-        String token = buildToken("skip");
-        AppClientEntity entity = entity("app-skip", DurationTimeEnum.ONLY_ONCE);
-        entity.setAccessToken(token);
-        appClientDao.allRows.add(entity);
-        appClientDao.byAccessToken.put(token, entity);
-
-        service.init();
-
-        Assert.assertFalse("one-time tokens must not be restored", cacheMap.containsKey(token));
-        Assert.assertTrue(appClientDao.clearedAppKeys.isEmpty());
+            String what = (String) rows[i][0];
+            Assert.assertEquals(what + ": restored into the cache", (Boolean) rows[i][4], cacheMap.containsKey(token));
+            Assert.assertEquals(what + ": cleared in the row", (Boolean) rows[i][5],
+                    appClientDao.clearedAppKeys.contains(appKey));
+            Assert.assertEquals(what + ": secret masked for display", "******", entity.getAppSecret());
+            if ((Boolean) rows[i][4]) {
+                Assert.assertEquals(what, appKey, cacheMap.get(token).getAppKey());
+            }
+        }
     }
 
     @Test

@@ -63,8 +63,9 @@ public class TokenAuthenticationFilterTest {
         Assert.assertNull(SecurityContextHolder.getContext().getAuthentication());
     }
 
+    /** What the gate answers a session that exists as a row but whose bearer is not usable. */
     @Test
-    public void unknownTokenIsRejectedWithUnauthorized() throws Exception {
+    public void anUnknownTokenIsRejectedWithUnauthorized() throws Exception {
         persistSession();
         assertRejected(401, "9097ac1ab13198dfa4ddb2ecc1079693");
     }
@@ -88,6 +89,20 @@ public class TokenAuthenticationFilterTest {
         persistSession();
         userDao.user.setLocked(Boolean.TRUE);
         assertRejected(403, TOKEN);
+    }
+
+    /** A session whose user is gone or locked: the row exists, the bearer may not act. */
+    @Test
+    public void aDeletedOrLockedUserIsRejectedWithForbidden() throws Exception {
+        String[] names = {"a deleted user", "a locked user"};
+        java.util.List<java.util.function.Consumer<FakeUserDao>> unusable = java.util.Arrays.asList(
+                gone -> gone.user = null,
+                locked -> locked.user.setLocked(Boolean.TRUE));
+        for (int i = 0; i < unusable.size(); i++) {
+            persistSession();
+            unusable.get(i).accept(userDao);
+            assertRejected(names[i], 403, TOKEN);
+        }
     }
 
     @Test
@@ -256,12 +271,16 @@ public class TokenAuthenticationFilterTest {
     }
 
     private void assertRejected(int expectedStatus, String token) throws Exception {
+        assertRejected("token " + token, expectedStatus, token);
+    }
+
+    private void assertRejected(String what, int expectedStatus, String token) throws Exception {
         FakeResponse fake = response();
         RecordingChain chain = new RecordingChain();
         filter.doFilter(request("GET", "/datapoly/manager/api/v1/data-task/detail/1", token),
                 fake.response, chain);
-        Assert.assertFalse(chain.invoked);
-        Assert.assertEquals(expectedStatus, fake.status());
+        Assert.assertFalse(what + ": the chain must not run", chain.invoked);
+        Assert.assertEquals(what, expectedStatus, fake.status());
         Assert.assertEquals("application/json;charset=UTF-8", fake.contentType());
         // the ResultEntity body carries the same business code the ExceptionController would
         Assert.assertTrue(fake.body(), fake.body().contains("\"code\":" + expectedStatus));
