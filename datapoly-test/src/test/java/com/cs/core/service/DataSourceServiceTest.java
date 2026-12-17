@@ -860,69 +860,67 @@ public class DataSourceServiceTest {
         assertTrue(dao.inserted.isEmpty());
     }
 
+    /**
+     * The URL rules of save: the prefix has to be the type's own, the URL the type's template, and the
+     * templates are tried in turn. One table drives create, and its rejected rows drive update too.
+     */
+    private static final Object[][] URL_CASES = {
+            // MYSQL type with a postgresql URL: prefix check alone must reject it
+            {ProductTypeEnum.MYSQL, "jdbc:postgresql://fakehost:5432/db", ResponseErrorCode.ERROR_INVALID_JDBC_URL},
+            {ProductTypeEnum.MYSQL, "jdbc:mysql://bad host:3306/db", ResponseErrorCode.ERROR_INVALID_JDBC_URL},
+            // the "/" is mandatory but the database itself stays empty
+            {ProductTypeEnum.POSTGRESQL, "jdbc:postgresql://fakehost:5432/", ResponseErrorCode.ERROR_INVALID_JDBC_URL},
+            // the documented HTTP sample embeds "http://" where the template wants host:port —
+            // the HTTP type therefore skips template validation entirely
+            {ProductTypeEnum.HTTP, "jdbc:restful://http://fakehost:8080/anything", null},
+            {ProductTypeEnum.SQLITE3, "jdbc:sqlite:/tmp/x.db", null},
+            // SID form fails (":" vs "/"), service-name-less form matches the second template
+            {ProductTypeEnum.ORACLE, "jdbc:oracle:thin:@fakehost:1521/orcl", null},
+            {ProductTypeEnum.ORACLE, "jdbc:oracle:thin:@//fakehost:1521/orcl.city.com", null},
+    };
+
     @Test
-    public void createDataSourceRejectsForeignUrlPrefix() {
-        // MYSQL type with a postgresql URL: prefix check alone must reject it
-        try {
-            service.createDataSource(saveRequest(ProductTypeEnum.MYSQL,
-                    "jdbc:postgresql://fakehost:5432/db"));
-            fail("wrong url prefix must fail");
-        } catch (CommonException e) {
-            assertEquals(ResponseErrorCode.ERROR_INVALID_JDBC_URL, e.getCode());
+    public void createDataSourceJudgesTheUrlByTheType() {
+        int serial = 0;
+        for (Object[] row : URL_CASES) {
+            ProductTypeEnum type = (ProductTypeEnum) row[0];
+            ResponseErrorCode rejected = (ResponseErrorCode) row[2];
+            int before = dao.inserted.size();
+            DataSourceSaveRequest request = saveRequest(type, (String) row[1]);
+            request.setName("url-" + serial++); // the accepted rows must not collide on the name
+            try {
+                service.createDataSource(request);
+                assertNull(type + " must accept " + row[1], rejected);
+            } catch (CommonException e) {
+                assertEquals(type + " must reject " + row[1], rejected, e.getCode());
+            }
+            assertEquals(type + " " + row[1] + ": persisted exactly when accepted",
+                    before + (null == rejected ? 1 : 0), dao.inserted.size());
         }
     }
 
     @Test
-    public void createDataSourceRejectsUrlNotMatchingTheTemplate() {
-        try {
-            service.createDataSource(saveRequest(ProductTypeEnum.MYSQL,
-                    "jdbc:mysql://bad host:3306/db"));
-            fail("template mismatch must fail");
-        } catch (CommonException e) {
-            assertEquals(ResponseErrorCode.ERROR_INVALID_JDBC_URL, e.getCode());
+    public void updateDataSourceJudgeTheUrlTheSameWay() {
+        long id = 600L;
+        for (Object[] row : URL_CASES) {
+            ProductTypeEnum type = (ProductTypeEnum) row[0];
+            ResponseErrorCode rejected = (ResponseErrorCode) row[2];
+            if (null == rejected) {
+                continue;
+            }
+            dao.rows.add(mysqlRow(id));
+            DataSourceSaveRequest request = saveRequest(type, (String) row[1]);
+            request.setId(id);
+            request.setName("ds-" + id);
+            try {
+                service.updateDataSource(request);
+                fail("invalid url must fail on update too: " + row[1]);
+            } catch (CommonException e) {
+                assertEquals(rejected, e.getCode());
+            }
+            id++;
         }
-    }
-
-    @Test
-    public void createDataSourceRejectsMissingDatabaseName() {
-        // the "/" is mandatory but the database itself stays empty
-        try {
-            service.createDataSource(saveRequest(ProductTypeEnum.POSTGRESQL,
-                    "jdbc:postgresql://fakehost:5432/"));
-            fail("missing database name must fail");
-        } catch (CommonException e) {
-            assertEquals(ResponseErrorCode.ERROR_INVALID_JDBC_URL, e.getCode());
-        }
-    }
-
-    @Test
-    public void createDataSourceForHttpTypeOnlyChecksThePrefix() {
-        // the documented HTTP sample embeds "http://" where the template wants host:port —
-        // the HTTP type therefore skips template validation entirely
-        service.createDataSource(saveRequest(ProductTypeEnum.HTTP,
-                "jdbc:restful://http://fakehost:8080/anything"));
-        assertEquals(1, dao.inserted.size());
-    }
-
-    @Test
-    public void createDataSourceForSqliteUsesTheFileTemplate() {
-        service.createDataSource(saveRequest(ProductTypeEnum.SQLITE3, "jdbc:sqlite:/tmp/x.db"));
-        assertEquals(1, dao.inserted.size());
-    }
-
-    @Test
-    public void createDataSourceAcceptsTheSecondOracleTemplate() {
-        // SID form fails (":" vs "/"), service-name-less form matches the second template
-        service.createDataSource(saveRequest(ProductTypeEnum.ORACLE,
-                "jdbc:oracle:thin:@fakehost:1521/orcl"));
-        assertEquals(1, dao.inserted.size());
-    }
-
-    @Test
-    public void createDataSourceAcceptsTheThirdOracleTemplate() {
-        service.createDataSource(saveRequest(ProductTypeEnum.ORACLE,
-                "jdbc:oracle:thin:@//fakehost:1521/orcl.city.com"));
-        assertEquals(1, dao.inserted.size());
+        assertTrue("a rejected update persists nothing", dao.updated.isEmpty());
     }
 
     @Test
@@ -1004,21 +1002,6 @@ public class DataSourceServiceTest {
 
         assertEquals("brand-new", dao.updated.get(0).getPassword());
         assertEquals("jdbc:mysql://fakehost:3306/other", dao.updated.get(0).getUrl());
-    }
-
-    @Test
-    public void updateDataSourceInvalidUrlStillRejected() {
-        dao.rows.add(mysqlRow(6));
-        DataSourceSaveRequest request = saveRequest(ProductTypeEnum.MYSQL,
-                "jdbc:mysql://bad host:3306/db");
-        request.setId(6L);
-        request.setName("ds-6");
-        try {
-            service.updateDataSource(request);
-            fail("invalid url must fail on update too");
-        } catch (CommonException e) {
-            assertEquals(ResponseErrorCode.ERROR_INVALID_JDBC_URL, e.getCode());
-        }
     }
 
     @Test

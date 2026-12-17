@@ -120,26 +120,6 @@ public class DataTaskParamBinderTest {
     }
 
     @Test
-    public void scalarArraysConvertElementwise() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("ids", Arrays.asList("1", "2"));
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList(1L, 2L), bound.get("ids"));
-    }
-
-    @Test
-    public void arrayDeclaredParamAcceptsJsonArrayString() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "[\"燕文\",\"顺友\"]");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList("燕文", "顺友"), bound.get("names"));
-    }
-
-    @Test
     public void rawWireJsonWithStringifiedArrayBindsToList() {
         String wire = "{\"params\":{\"logisticsProviderNameList\":\"[\\\"燕文\\\",\\\"顺友\\\"]\"}}";
         Map<String, Object> body = com.cs.persistence.util.JsonUtils.toBeanType(wire,
@@ -152,46 +132,6 @@ public class DataTaskParamBinderTest {
                 Collections.singletonList(simple("logisticsProviderNameList", ParamTypeEnum.STRING, true, false, null)),
                 params);
         Assert.assertEquals(Arrays.asList("燕文", "顺友"), bound.get("logisticsProviderNameList"));
-    }
-
-    @Test
-    public void arrayDeclaredParamAcceptsCommaSeparatedString() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", " 燕文 , 顺友 ");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList("燕文", "顺友"), bound.get("names"));
-    }
-
-    @Test
-    public void arrayDeclaredParamAcceptsSingleScalarValue() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "燕文");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Collections.singletonList("燕文"), bound.get("names"));
-    }
-
-    @Test
-    public void jsonArrayStringElementsKeepEmbeddedCommas() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "[\"a,b\",\"c\"]");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList("a,b", "c"), bound.get("names"));
-    }
-
-    @Test
-    public void arrayStringElementsCoerceToDeclaredType() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("ids", "[1,2,3]");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList(1L, 2L, 3L), bound.get("ids"));
     }
 
     @Test
@@ -250,6 +190,8 @@ public class DataTaskParamBinderTest {
                 "array declaration not supported for object parameter: obj", () ->
                         DataTaskParamBinder.bind(Collections.singletonList(decl), body));
     }
+
+    // How a wire value becomes an array is the matrix in DataTaskParamArrayMatrixTest.
 
     // --------------------------------------------------- array edge branches
 
@@ -330,48 +272,6 @@ public class DataTaskParamBinderTest {
         Map<String, Object> bound = DataTaskParamBinder.bind(
                 Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
         Assert.assertTrue(bound.isEmpty());
-    }
-
-    @Test
-    public void bracketedNonJsonStringFallsBackToCommaSplitting() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "[a,b"); // starts with '[' but is no JSON array and does not end with ']'
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList("[a", "b"), bound.get("names"));
-    }
-
-    @Test
-    public void malformedJsonArrayFallsBackToCommaSplitting() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "[x,y]"); // bracketed, so JSON is attempted, but it does not parse
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        // comma splitting runs on the raw bracketed text, so the brackets stay as data
-        Assert.assertEquals(Arrays.asList("[x", "y]"), bound.get("names"));
-    }
-
-    @Test
-    public void commaSeparatedElementsKeepQuotesOnlyWhenWrapping() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "\"a\" , b\"c");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        // fully wrapped quotes are stripped; a half-quoted token is data
-        Assert.assertEquals(Arrays.asList("a", "b\"c"), bound.get("names"));
-    }
-
-    @Test
-    public void blankStringElementsAreDroppedFromCommaList() {
-        Map<String, Object> body = new HashMap<>();
-        body.put("names", "a , , b");
-
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("names", ParamTypeEnum.STRING, true, false, null)), body);
-        Assert.assertEquals(Arrays.asList("a", "b"), bound.get("names"));
     }
 
     @Test
