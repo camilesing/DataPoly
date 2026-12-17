@@ -7,14 +7,13 @@ import com.cs.manager.WarnLogCapture;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.*;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
+import static com.cs.testing.ReflectionTestSupport.fieldValue;
+
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class LoginGuardTest {
 
@@ -174,18 +173,16 @@ public class LoginGuardTest {
         guard.failLockThreshold = 2;
         guard.failLockSeconds = 1; // expiry quiet-window of one second
 
-        Map<String, Object> rateWindows = stateMap("rateWindows");
-        Map<String, Object> failStates = stateMap("failStates");
+        Map<String, LoginGuard.RateWindow> rateWindows = rateWindows();
+        Map<String, LoginGuard.FailState> failStates = failStates();
 
         long now = System.currentTimeMillis();
-        rateWindows.put("stale@1.1.1.1", newRateWindow(now - 120_000L));
-        rateWindows.put("fresh@1.1.1.1", newRateWindow(now));
+        rateWindows.put("stale@1.1.1.1", new LoginGuard.RateWindow(now - 120_000L));
+        rateWindows.put("fresh@1.1.1.1", new LoginGuard.RateWindow(now));
 
         guard.recordFailure("quiet", "2.2.2.2"); // one failure, below threshold, then silence
-        Object quiet = failStates.get("quiet@2.2.2.2");
-        Field lastFailAt = quiet.getClass().getDeclaredField("lastFailAtMs");
-        lastFailAt.setAccessible(true);
-        lastFailAt.set(quiet, now - 10_000L); // quiet longer than the lock window: expired
+        LoginGuard.FailState quiet = failStates.get("quiet@2.2.2.2");
+        quiet.lastFailAtMs = now - 10_000L; // quiet longer than the lock window: expired
 
         guard.recordFailure("victim", "3.3.3.3"); // locked → must survive the sweep
         guard.recordFailure("victim", "3.3.3.3");
@@ -200,8 +197,8 @@ public class LoginGuardTest {
 
     @Test
     public void windowOlderThanAMinuteRestartsTheCount() throws Exception {
-        Map<String, Object> rateWindows = stateMap("rateWindows");
-        rateWindows.put("admin@10.0.0.1", newRateWindow(System.currentTimeMillis() - 120_000L));
+        Map<String, LoginGuard.RateWindow> rateWindows = rateWindows();
+        rateWindows.put("admin@10.0.0.1", new LoginGuard.RateWindow(System.currentTimeMillis() - 120_000L));
         guard.rateLimitPerMinute = 1;
         // the stored window is past 60s: this call opens a fresh window (count=1, allowed)
         // instead of incrementing the stale one to 2 and rejecting
@@ -370,17 +367,11 @@ public class LoginGuardTest {
         guard.checkAllowed("admin", guard.clientAddress(request("198.51.100.1", "203.0.113.5")));
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> stateMap(String name) throws Exception {
-        Field field = LoginGuard.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return (Map<String, Object>) field.get(guard);
+    private Map<String, LoginGuard.RateWindow> rateWindows() {
+        return fieldValue(guard, "rateWindows");
     }
 
-    private static Object newRateWindow(long windowStart) throws Exception {
-        Class<?> type = Class.forName("com.cs.manager.config.LoginGuard$RateWindow");
-        Constructor<?> constructor = type.getDeclaredConstructor(long.class);
-        constructor.setAccessible(true);
-        return constructor.newInstance(windowStart);
+    private Map<String, LoginGuard.FailState> failStates() {
+        return fieldValue(guard, "failStates");
     }
 }

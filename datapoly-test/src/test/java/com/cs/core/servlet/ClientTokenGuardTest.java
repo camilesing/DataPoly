@@ -5,10 +5,10 @@ package com.cs.core.servlet;
 import com.cs.common.exception.*;
 import org.junit.*;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+
+import static com.cs.testing.ReflectionTestSupport.fieldValue;
 
 public class ClientTokenGuardTest {
 
@@ -119,11 +119,9 @@ public class ClientTokenGuardTest {
         // a rate window older than WINDOW_MILLIS is no longer usable: the compute lambda
         // must swap in a new window instead of incrementing the expired counter
         guard.rateLimitPerMinute = 1;
-        Map<String, Object> rateWindows = internalMap("rateWindows");
-        Class<?> rateWindowClass = Class.forName("com.cs.core.servlet.ClientTokenGuard$RateWindow");
-        Constructor<?> ctor = rateWindowClass.getDeclaredConstructor(long.class);
-        ctor.setAccessible(true);
-        rateWindows.put("clientA@10.0.0.1", ctor.newInstance(System.currentTimeMillis() - 120_000L));
+        Map<String, ClientTokenGuard.RateWindow> rateWindows = rateWindows();
+        rateWindows.put("clientA@10.0.0.1",
+                new ClientTokenGuard.RateWindow(System.currentTimeMillis() - 120_000L));
 
         guard.checkAllowed("clientA", "10.0.0.1"); // fresh window: counter starts at 1, allowed
         try {
@@ -133,22 +131,17 @@ public class ClientTokenGuardTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
         }
         // the window in the map is the fresh one now
-        Object current = rateWindows.get("clientA@10.0.0.1");
-        Field start = rateWindowClass.getDeclaredField("windowStart");
-        start.setAccessible(true);
-        Assert.assertTrue(start.getLong(current) > System.currentTimeMillis() - 60_000L);
+        ClientTokenGuard.RateWindow current = rateWindows.get("clientA@10.0.0.1");
+        Assert.assertTrue(current.windowStart > System.currentTimeMillis() - 60_000L);
     }
 
     @Test
     public void pruneRemovesStaleWindowsAndExpiredFailStatesOnly() throws Exception {
         long now = System.currentTimeMillis();
-        Map<String, Object> rateWindows = internalMap("rateWindows");
-        Map<String, Object> failStates = internalMap("failStates");
-        Class<?> rateWindowClass = Class.forName("com.cs.core.servlet.ClientTokenGuard$RateWindow");
-        Constructor<?> rwCtor = rateWindowClass.getDeclaredConstructor(long.class);
-        rwCtor.setAccessible(true);
-        rateWindows.put("stale@ip", rwCtor.newInstance(now - 120_000L));
-        rateWindows.put("fresh@ip", rwCtor.newInstance(now));
+        Map<String, ClientTokenGuard.RateWindow> rateWindows = rateWindows();
+        Map<String, ClientTokenGuard.FailState> failStates = failStates();
+        rateWindows.put("stale@ip", new ClientTokenGuard.RateWindow(now - 120_000L));
+        rateWindows.put("fresh@ip", new ClientTokenGuard.RateWindow(now));
 
         failStates.put("expired@ip", failState(0L, now - 400_000L));
         failStates.put("recent@ip", failState(0L, now));
@@ -169,7 +162,7 @@ public class ClientTokenGuardTest {
     public void pruneRunsWhenOnlyFailStatesExceedTheLimit() throws Exception {
         // rateWindows within the limit but failStates over it: prune still walks both maps
         long now = System.currentTimeMillis();
-        Map<String, Object> failStates = internalMap("failStates");
+        Map<String, ClientTokenGuard.FailState> failStates = failStates();
         failStates.put("expired@ip", failState(0L, now - 400_000L));
 
         guard.maxTrackSize = 0;
@@ -208,30 +201,22 @@ public class ClientTokenGuardTest {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> internalMap(String name) throws Exception {
-        Field field = ClientTokenGuard.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return (Map<String, Object>) field.get(guard);
+    private Map<String, ClientTokenGuard.RateWindow> rateWindows() {
+        return fieldValue(guard, "rateWindows");
+    }
+
+    private Map<String, ClientTokenGuard.FailState> failStates() {
+        return fieldValue(guard, "failStates");
     }
 
     /**
      * Crafted FailState: no real failure recorded, only the volatile fields positioned to
      * exercise isExpired's branches (lockedUntilMs / lastFailAtMs).
      */
-    private Object failState(long lockedUntilMs, long lastFailAtMs) throws Exception {
-        Class<?> clazz = Class.forName("com.cs.core.servlet.ClientTokenGuard$FailState");
-        Constructor<?> ctor = clazz.getDeclaredConstructor();
-        ctor.setAccessible(true);
-        Object state = ctor.newInstance();
-        setLong(clazz, state, "lockedUntilMs", lockedUntilMs);
-        setLong(clazz, state, "lastFailAtMs", lastFailAtMs);
+    private static ClientTokenGuard.FailState failState(long lockedUntilMs, long lastFailAtMs) {
+        ClientTokenGuard.FailState state = new ClientTokenGuard.FailState();
+        state.lockedUntilMs = lockedUntilMs;
+        state.lastFailAtMs = lastFailAtMs;
         return state;
-    }
-
-    private static void setLong(Class<?> clazz, Object target, String field, long value) throws Exception {
-        Field f = clazz.getDeclaredField(field);
-        f.setAccessible(true);
-        f.setLong(target, value);
     }
 }

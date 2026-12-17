@@ -106,12 +106,16 @@ public class ClientTokenGuard {
         }
     }
 
-    private static final class RateWindow {
+    /**
+     * Package-visible: the tests of this package plant crafted windows and failure states straight
+     * into the guard's maps, where they used to reach these classes by name through reflection.
+     */
+    static final class RateWindow {
 
-        private final long windowStart;
+        final long windowStart;
         private final AtomicInteger count = new AtomicInteger(0);
 
-        private RateWindow(long now) {
+        RateWindow(long now) {
             this.windowStart = now;
         }
 
@@ -124,11 +128,11 @@ public class ClientTokenGuard {
         }
     }
 
-    private static final class FailState {
+    static final class FailState {
 
         private final AtomicInteger fails = new AtomicInteger(0);
-        private volatile long lockedUntilMs = 0L;
-        private volatile long lastFailAtMs = 0L;
+        volatile long lockedUntilMs = 0L;
+        volatile long lastFailAtMs = 0L;
 
         private void recordFail(long now) {
             lastFailAtMs = now;
