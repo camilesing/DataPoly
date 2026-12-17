@@ -14,11 +14,13 @@ import com.cs.persistence.dao.ApiAssignmentDao;
 import com.cs.persistence.dao.ApiOnlineDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.DataSourceEntity;
+import com.cs.testing.RestoreSystemProperties;
 import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -427,21 +429,53 @@ public class DataSourceServiceTest {
         installSpringUtil();
     }
 
+    /** Every dp.fake.* steering and recording the fake driver reads and writes: put back after each test. */
+    @Rule
+    public RestoreSystemProperties restoreFakeDriver = new RestoreSystemProperties();
+
     @After
     public void tearDown() throws Exception {
         spring.close();
         for (Long id : new ArrayList<>(DataSourceUtils.getAllDataSourceIdSet())) {
             DataSourceUtils.dropHikariDataSource(id);
         }
-        for (String key : System.getProperties().stringPropertyNames()) {
-            if (key.startsWith("dp.fake.")) {
-                System.clearProperty(key);
-            }
-        }
     }
 
     private static void setFake(String key, String value) {
         System.setProperty(key, value);
+    }
+
+    /*
+     * What the fake driver observed, read back the one way the classloader boundary allows: the driver is
+     * loaded from a jar whose parent cannot see this class, so an instance field of the test is out of its
+     * reach and the JVM-wide properties are the shared channel. These accessors are the only readers.
+     */
+    private static String sawSql() {
+        return System.getProperty("dp.fake.saw.sql");
+    }
+
+    private static String sawQueryTimeout() {
+        return System.getProperty("dp.fake.saw.queryTimeout");
+    }
+
+    private static String sawQuery() {
+        return System.getProperty("dp.fake.saw.query", "");
+    }
+
+    private static String sawColumnsTable() {
+        return System.getProperty("dp.fake.saw.columns.table");
+    }
+
+    private static String sawTablesCatalog() {
+        return System.getProperty("dp.fake.saw.tables.catalog");
+    }
+
+    private static String sawTablesSchema() {
+        return System.getProperty("dp.fake.saw.tables.schema");
+    }
+
+    private static String sawTablesTypes() {
+        return System.getProperty("dp.fake.saw.tables.types");
     }
 
     /**
@@ -631,7 +665,7 @@ public class DataSourceServiceTest {
         assertEquals(1, columns.size());
         // _ is a single-character wildcard for DatabaseMetaData.getColumns: unescaped, t_order
         // also matched txorder and returned its columns
-        assertEquals("t\\_order", System.getProperty("dp.fake.saw.columns.table"));
+        assertEquals("t\\_order", sawColumnsTable());
     }
 
     @Test
@@ -642,7 +676,7 @@ public class DataSourceServiceTest {
         service.getTableColumns(67L, "mydb", "t_order");
 
         assertEquals("nothing can be escaped without a driver escape string",
-                "t_order", System.getProperty("dp.fake.saw.columns.table"));
+                "t_order", sawColumnsTable());
     }
 
     @Test
@@ -740,7 +774,7 @@ public class DataSourceServiceTest {
         DataSourceBaseRequest request = saveRequest(ProductTypeEnum.MYSQL,
                 "jdbc:mysql://fakehost:3306/test");
         service.preTest(request);
-        assertEquals("/* ping */ SELECT 1", System.getProperty("dp.fake.saw.sql"));
+        assertEquals("/* ping */ SELECT 1", sawSql());
     }
 
     @Test
@@ -749,15 +783,15 @@ public class DataSourceServiceTest {
         DataSourceBaseRequest request = saveRequest(ProductTypeEnum.ODPS,
                 "jdbc:odps:http://fakehost/api");
         service.preTest(request);
-        assertEquals("SELECT 1 FROM dual", System.getProperty("dp.fake.saw.sql"));
-        assertEquals("120", System.getProperty("dp.fake.saw.queryTimeout"));
+        assertEquals("SELECT 1 FROM dual", sawSql());
+        assertEquals("120", sawQueryTimeout());
     }
 
     @Test
     public void preTestForTypeWithoutTestSqlFallsBackToIsValid() {
         // INCEPTOR has no test sql: the check is Connection.isValid(2), which the fake driver answers true
         service.preTest(saveRequest(ProductTypeEnum.INCEPTOR, "jdbc:hive2://fakehost:10000/default"));
-        assertNull(System.getProperty("dp.fake.saw.sql"));
+        assertNull(sawSql());
     }
 
     @Test
@@ -798,7 +832,7 @@ public class DataSourceServiceTest {
     public void testDataSourceReusesTheRowAndRunsTheTestQuery() {
         dao.rows.add(mysqlRow(21));
         service.testDataSource(21L);
-        assertEquals("/* ping */ SELECT 1", System.getProperty("dp.fake.saw.sql"));
+        assertEquals("/* ping */ SELECT 1", sawSql());
         assertTrue("the validated pool is cached for later callers",
                 DataSourceUtils.getAllDataSourceIdSet().contains(21L));
     }
@@ -1083,7 +1117,7 @@ public class DataSourceServiceTest {
         List<String> schemas = service.getDatasourceSchemas(41L);
 
         assertEquals(Arrays.asList("public", "information_schema"), schemas);
-        assertTrue(System.getProperty("dp.fake.saw.query", "").contains("SCHEMA_NAME"));
+        assertTrue(sawQuery().contains("SCHEMA_NAME"));
     }
 
     @Test
@@ -1127,9 +1161,9 @@ public class DataSourceServiceTest {
 
         assertEquals(Arrays.asList("t1", "t2"), tables);
         // the MYSQL adapter maps the schema onto the catalog slot
-        assertEquals("mydb", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("null", System.getProperty("dp.fake.saw.tables.schema"));
-        assertEquals("TABLE", System.getProperty("dp.fake.saw.tables.types"));
+        assertEquals("mydb", sawTablesCatalog());
+        assertEquals("null", sawTablesSchema());
+        assertEquals("TABLE", sawTablesTypes());
     }
 
     @Test
@@ -1142,8 +1176,8 @@ public class DataSourceServiceTest {
 
         assertEquals(Collections.singletonList("t1"), service.getSchemaTables(52L, "mydb"));
         // both layers detected: connection catalog as catalog, requested schema as schema
-        assertEquals("CAT", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("mydb", System.getProperty("dp.fake.saw.tables.schema"));
+        assertEquals("CAT", sawTablesCatalog());
+        assertEquals("mydb", sawTablesSchema());
     }
 
     @Test
@@ -1153,8 +1187,8 @@ public class DataSourceServiceTest {
         setFake("dp.fake.tables", "t1");
 
         assertEquals(Collections.singletonList("t1"), service.getSchemaTables(53L, "mydb"));
-        assertEquals("null", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("mydb", System.getProperty("dp.fake.saw.tables.schema"));
+        assertEquals("null", sawTablesCatalog());
+        assertEquals("mydb", sawTablesSchema());
     }
 
     @Test
@@ -1165,8 +1199,8 @@ public class DataSourceServiceTest {
 
         assertEquals(Collections.singletonList("t1"), service.getSchemaTables(54L, "mydb"));
         // no schema layer: the requested schema itself becomes the catalog
-        assertEquals("mydb", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("null", System.getProperty("dp.fake.saw.tables.schema"));
+        assertEquals("mydb", sawTablesCatalog());
+        assertEquals("null", sawTablesSchema());
     }
 
     @Test
@@ -1183,7 +1217,7 @@ public class DataSourceServiceTest {
         List<String> views = service.getSchemaViews(56L, "mydb");
 
         assertEquals(Arrays.asList("v1", "v2"), views);
-        assertEquals("VIEW", System.getProperty("dp.fake.saw.tables.types"));
+        assertEquals("VIEW", sawTablesTypes());
     }
 
     @Test
@@ -1200,7 +1234,7 @@ public class DataSourceServiceTest {
         assertEquals("name", columns.get(1).getName());
         assertEquals("VARCHAR(20)", columns.get(1).getType());
         assertEquals("", columns.get(1).getRemarks());
-        assertEquals("T_USER", System.getProperty("dp.fake.saw.columns.table"));
+        assertEquals("T_USER", sawColumnsTable());
     }
 
     @Test
@@ -1268,9 +1302,9 @@ public class DataSourceServiceTest {
                 "jdbc:sqlserver://fakehost:1433;DatabaseName=master"));
         setFake("dp.fake.tables", "t9");
         assertEquals(Collections.singletonList("t9"), service.getSchemaTables(62L, "mydb"));
-        assertEquals("CAT", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("mydb", System.getProperty("dp.fake.saw.tables.schema"));
-        assertEquals("TABLE", System.getProperty("dp.fake.saw.tables.types"));
+        assertEquals("CAT", sawTablesCatalog());
+        assertEquals("mydb", sawTablesSchema());
+        assertEquals("TABLE", sawTablesTypes());
     }
 
     @Test
@@ -1279,12 +1313,12 @@ public class DataSourceServiceTest {
                 "jdbc:sqlserver://fakehost:1433;DatabaseName=master"));
         setFake("dp.fake.views", "v9");
         assertEquals(Collections.singletonList("v9"), service.getSchemaViews(63L, "mydb"));
-        assertEquals("CAT", System.getProperty("dp.fake.saw.tables.catalog"));
-        assertEquals("VIEW", System.getProperty("dp.fake.saw.tables.types"));
+        assertEquals("CAT", sawTablesCatalog());
+        assertEquals("VIEW", sawTablesTypes());
 
         setFake("dp.fake.columns", "id|INT|key");
         assertEquals(1, service.getTableColumns(63L, "mydb", "T9").size());
-        assertEquals("T9", System.getProperty("dp.fake.saw.columns.table"));
+        assertEquals("T9", sawColumnsTable());
     }
 
     /**
