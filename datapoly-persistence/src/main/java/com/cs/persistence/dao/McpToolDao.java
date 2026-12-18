@@ -31,6 +31,7 @@ public class McpToolDao {
                 Wrappers.<McpToolEntity>lambdaQuery()
                         .like(StringUtils.isNotBlank(searchText), McpToolEntity::getName, searchText)
                         .orderByDesc(McpToolEntity::getCreateTime)
+                        .orderByDesc(McpToolEntity::getId)
         );
     }
 

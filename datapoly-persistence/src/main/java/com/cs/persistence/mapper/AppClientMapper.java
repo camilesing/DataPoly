@@ -16,7 +16,7 @@ public interface AppClientMapper extends BaseMapper<AppClientEntity> {
             + "<if test='searchText != null and searchText.length()>0 '>"
             + " AND name like #{searchText,jdbcType=VARCHAR} "
             + "</if>"
-            + " ORDER BY create_time desc "
+            + " ORDER BY create_time desc, id desc "
             + "</script>")
     List<AppClientEntity> searchAppClient(@Param("searchText") String searchText, @Param("groupId") Long groupId);
 }

@@ -48,6 +48,7 @@ public class AppClientDao {
                 Wrappers.<AppClientEntity>lambdaQuery()
                         .like(StringUtils.isNotBlank(searchText), AppClientEntity::getName, searchText)
                         .orderByDesc(AppClientEntity::getCreateTime)
+                        .orderByDesc(AppClientEntity::getId)
         );
     }
 

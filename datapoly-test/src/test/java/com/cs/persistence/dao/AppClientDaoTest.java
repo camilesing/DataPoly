@@ -148,4 +148,17 @@ public class AppClientDaoTest {
         clientGroupRecorder.stub("getGroupAuth", Collections.singletonList(expected));
         assertSame(expected, dao.getGroupAuth(9L).get(0));
     }
+    /**
+     * create_time has whole-second precision on MySQL and rows created together share it: without a unique
+     * tiebreaker a page window is free to repeat or skip one of them between two pages.
+     */
+    @Test
+    public void listAllOrdersByCreateTimeThenId() {
+        appClientRecorder.stub("selectList", java.util.Collections.emptyList());
+        dao.listAll(null);
+        com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?> wrapper =
+                (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) appClientRecorder.argsOf("selectList")[0];
+        String order = wrapper.getSqlSegment();
+        assertTrue(order, order.contains("ORDER BY create_time DESC,id DESC"));
+    }
 }

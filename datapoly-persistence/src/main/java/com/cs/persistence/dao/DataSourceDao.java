@@ -38,6 +38,7 @@ public class DataSourceDao {
                 Wrappers.<DataSourceEntity>lambdaQuery()
                         .like(StringUtils.hasText(searchText), DataSourceEntity::getName, searchText)
                         .orderByDesc(DataSourceEntity::getCreateTime)
+                        .orderByDesc(DataSourceEntity::getId)
         );
     }
 

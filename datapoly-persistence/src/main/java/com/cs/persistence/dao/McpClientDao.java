@@ -31,6 +31,7 @@ public class McpClientDao {
                 Wrappers.<McpClientEntity>lambdaQuery()
                         .like(StringUtils.isNotBlank(searchText), McpClientEntity::getName, searchText)
                         .orderByDesc(McpClientEntity::getCreateTime)
+                        .orderByDesc(McpClientEntity::getId)
         );
     }
 
