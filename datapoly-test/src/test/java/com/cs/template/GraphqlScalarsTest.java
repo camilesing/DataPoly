@@ -121,6 +121,9 @@ public class GraphqlScalarsTest {
         Coercing<?, ?> coercing = coercing(GraphqlScalars.TIME);
         assertEquals("08:05:03", coercing.serialize(LocalTime.of(8, 5, 3)));
         assertEquals("08:05:03", coercing.serialize(Time.valueOf(LocalTime.of(8, 5, 3))));
+        // a whole minute keeps its seconds: LocalTime.toString() would have shortened it to "08:05"
+        assertEquals("08:05:00", coercing.serialize(LocalTime.of(8, 5, 0)));
+        assertEquals("00:00:00", coercing.serialize(Time.valueOf(LocalTime.MIDNIGHT)));
         assertSerializeRejected(coercing, LocalDate.of(2026, 1, 15));
         assertSerializeRejected(coercing, "08:05:03");
     }
@@ -147,6 +150,12 @@ public class GraphqlScalarsTest {
         assertEquals("2026-01-15T10:30:45", coercing.serialize(value));
         assertEquals("2026-01-15T10:30:45", coercing.serialize(Timestamp.valueOf(value)));
         assertEquals("2026-01-15T10:30:45", coercing.serialize(utilDateOf(value)));
+        // whole minutes keep their seconds and fractional seconds are cut, as the declared shape says
+        LocalDateTime wholeMinute = LocalDateTime.of(2026, 1, 15, 10, 30, 0);
+        assertEquals("2026-01-15T10:30:00", coercing.serialize(wholeMinute));
+        assertEquals("2026-01-15T10:30:00", coercing.serialize(Timestamp.valueOf(wholeMinute)));
+        assertEquals("2026-01-15T10:30:00", coercing.serialize(utilDateOf(wholeMinute)));
+        assertEquals("2026-01-15T10:30:45", coercing.serialize(value.withNano(123_000_000)));
         assertSerializeRejected(coercing, LocalDate.of(2026, 1, 15));
         assertSerializeRejected(coercing, "2026-01-15T10:30:45");
     }

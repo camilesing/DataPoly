@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Scalars beyond the graphql-java built-ins (String/Int/Float/Boolean/ID) that SQL column types need:
@@ -27,6 +28,14 @@ import java.time.ZoneId;
  * values arrive zone-less.
  */
 public final class GraphqlScalars {
+
+    /**
+     * The declared shapes, always in full: {@code LocalTime#toString()} and {@code LocalDateTime#toString()}
+     * shorten themselves when the seconds (or nanos) are zero — "08:05" for 08:05:00 — so one column came
+     * back in a different shape from row to row, and never the one the description promises.
+     */
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
     public static final GraphQLScalarType LONG = GraphQLScalarType.newScalar()
             .name("Long")
@@ -119,10 +128,10 @@ public final class GraphqlScalars {
                 @Override
                 public Object serialize(Object dataFetcherResult) {
                     if (dataFetcherResult instanceof LocalTime localTime) {
-                        return localTime.toString();
+                        return TIME_FORMAT.format(localTime);
                     }
                     if (dataFetcherResult instanceof Time time) {
-                        return time.toLocalTime().toString();
+                        return TIME_FORMAT.format(time.toLocalTime());
                     }
                     throw new CoercingSerializeException("Expected a Time, got: " + dataFetcherResult);
                 }
@@ -152,10 +161,10 @@ public final class GraphqlScalars {
                 @Override
                 public Object serialize(Object dataFetcherResult) {
                     if (dataFetcherResult instanceof LocalDateTime localDateTime) {
-                        return localDateTime.toString();
+                        return DATE_TIME_FORMAT.format(localDateTime);
                     }
                     if (dataFetcherResult instanceof java.util.Date date) {
-                        return toLocalDateTime(date).toString();
+                        return DATE_TIME_FORMAT.format(toLocalDateTime(date));
                     }
                     throw new CoercingSerializeException("Expected a DateTime, got: " + dataFetcherResult);
                 }
