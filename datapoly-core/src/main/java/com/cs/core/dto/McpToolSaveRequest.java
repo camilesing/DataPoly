@@ -20,10 +20,12 @@ public class McpToolSaveRequest {
     private Long apiId;
 
     @NotBlank(message = "name不能为空")
-    @Schema(description = "工具名称")
+    @Size(max = 256, message = "name长度不能超过256")
+    @Schema(description = "工具名称", maxLength = 256)
     private String name;
 
     @NotBlank(message = "description不能为空")
-    @Schema(description = "工具描述")
+    @Size(max = 1024, message = "description长度不能超过1024")
+    @Schema(description = "工具描述", maxLength = 1024)
     private String description;
 }

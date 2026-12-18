@@ -32,6 +32,10 @@ import java.util.stream.Collectors;
 @Service
 public class McpManageService {
 
+    /** Column widths of DATAPOLY_MCP_TOOL on both engines: name varchar(256), description varchar(1024). */
+    private static final int TOOL_NAME_MAX_LENGTH = 256;
+    private static final int TOOL_DESCRIPTION_MAX_LENGTH = 1024;
+
     @Resource
     private McpClientDao mcpClientDao;
     @Resource
@@ -146,6 +150,8 @@ public class McpManageService {
 
     @Transactional(rollbackFor = Exception.class)
     public void createTool(McpToolSaveRequest request) {
+        requireToolText(request.getName(), "name", TOOL_NAME_MAX_LENGTH);
+        requireToolText(request.getDescription(), "description", TOOL_DESCRIPTION_MAX_LENGTH);
         if (null == request.getApiId()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "apiId");
         }
@@ -180,6 +186,8 @@ public class McpManageService {
         if (null == request.getApiId()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "apiId");
         }
+        requireToolText(request.getName(), "name", TOOL_NAME_MAX_LENGTH);
+        requireToolText(request.getDescription(), "description", TOOL_DESCRIPTION_MAX_LENGTH);
 
         McpToolEntity exists = mcpToolDao.getById(request.getId());
         if (null == exists) {
@@ -204,6 +212,23 @@ public class McpManageService {
             registerAfterCommitOrRun(() -> updateMcpTool(exists.getName(), newToolEntity));
         } catch (DuplicateKeyException e) {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, "mcp.tool.name.exists");
+        }
+    }
+
+    /**
+     * The tool's name and description are checked here rather than left to the request's Bean
+     * Validation: {@code dp_mcp_tool_create} / {@code dp_mcp_tool_update} convert the agent's arguments
+     * into the same request without running a validator, and the columns are NOT NULL without a
+     * default (name varchar(256), description varchar(1024)) — a blank reached the INSERT as a 500
+     * on both engines, and an overlong text as "data too long".
+     */
+    private static void requireToolText(String value, String field, int maxLength) {
+        if (null == value || value.trim().isEmpty()) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, field);
+        }
+        if (value.length() > maxLength) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    field + " must not exceed " + maxLength + " characters");
         }
     }
 

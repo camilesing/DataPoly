@@ -328,6 +328,41 @@ public class McpManageServiceTest {
         }
     }
 
+    /**
+     * dp_mcp_tool_create / dp_mcp_tool_update convert the agent's arguments into the request without a
+     * validator, and the name and description columns are NOT NULL: a blank reached the INSERT as a 500,
+     * an overlong text as "data too long". Both are argument errors now, before any lookup or write.
+     */
+    @Test
+    public void toolSaveRequiresNameAndDescriptionWithinTheColumnWidths() {
+        String tooLongName = String.join("", Collections.nCopies(257, "n"));
+        String tooLongDescription = String.join("", Collections.nCopies(1025, "d"));
+        McpToolSaveRequest[] rejectedOnCreate = {
+                request(100L, null, "desc"), request(100L, "  ", "desc"), request(100L, tooLongName, "desc"),
+                request(100L, "name", null), request(100L, "name", ""), request(100L, "name", tooLongDescription)};
+        for (McpToolSaveRequest request : rejectedOnCreate) {
+            try {
+                service.createTool(request);
+                fail("create must refuse [" + request.getName() + "/" + request.getDescription() + "]");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        McpToolSaveRequest[] rejectedOnUpdate = {
+                requestWithName(1L, 100L, null, "d"), requestWithName(1L, 100L, tooLongName, "d"),
+                requestWithName(1L, 100L, "n", " "), requestWithName(1L, 100L, "n", tooLongDescription)};
+        for (McpToolSaveRequest request : rejectedOnUpdate) {
+            try {
+                service.updateTool(request);
+                fail("update must refuse [" + request.getName() + "/" + request.getDescription() + "]");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        assertNull("a rejected save must not write", toolDao.inserted);
+        assertNull(toolDao.updated);
+    }
+
     @Test
     public void createToolRequiresAssignmentRow() {
         McpToolSaveRequest request = request(100L, "name", "desc");
