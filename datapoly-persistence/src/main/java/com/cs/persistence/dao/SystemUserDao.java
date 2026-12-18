@@ -3,6 +3,7 @@
 package com.cs.persistence.dao;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cs.persistence.entity.SystemUserEntity;
 import com.cs.persistence.mapper.SystemUserMapper;
 import org.apache.commons.lang3.StringUtils;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Repository;
 
 import jakarta.annotation.Resource;
 import java.util.List;
-import java.util.Objects;
 
 @Repository
 public class SystemUserDao {
@@ -28,12 +28,16 @@ public class SystemUserDao {
         return systemUserMapper.selectOne(queryWrapper);
     }
 
+    /**
+     * Rotates the password hash alone, the salt unchanged: one conditional UPDATE, never a row that
+     * was read a moment ago and is written back whole — by then its lock and role columns could be
+     * stale, and an admin locking or demoting the account in between would be undone by the write-back.
+     */
     public void updateUserPassword(String username, String newPassword) {
-        SystemUserEntity userEntity = findByUsername(username);
-        if (Objects.nonNull(userEntity)) {
-            userEntity.setPassword(newPassword);
-            systemUserMapper.updateById(userEntity);
-        }
+        LambdaUpdateWrapper<SystemUserEntity> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(SystemUserEntity::getUsername, username)
+                .set(SystemUserEntity::getPassword, newPassword);
+        systemUserMapper.update(null, wrapper);
     }
 
     /**
