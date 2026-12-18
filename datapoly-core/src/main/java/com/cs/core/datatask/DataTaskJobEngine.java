@@ -467,6 +467,7 @@ public class DataTaskJobEngine {
                 .fetchSize(Math.min(fetchSize, 200))
                 .timeoutSeconds(queryTimeoutSeconds)
                 .progress(null)
+                .readOnly(true)
                 .build();
         StreamResult result = streamQuery(spec, channel);
 
@@ -506,6 +507,17 @@ public class DataTaskJobEngine {
             Consumer<Connection> executeBeforeQuery = spec.getProduct().getContext().getExecuteBeforeQuery();
             LambdaUtils.ifDo(null != executeBeforeQuery, () -> executeBeforeQuery.accept(connection));
 
+            if (spec.isReadOnly()) {
+                // Before the transaction opens: pgjdbc begins it as READ ONLY only when the flag is
+                // already set, Connector/J switches the session. Drivers without the notion refuse the
+                // call or ignore it; the rollback below is what covers them.
+                try {
+                    connection.setReadOnly(true);
+                } catch (SQLException e) {
+                    log.debug("Datasource driver does not support setReadOnly: {}", e.getMessage());
+                }
+            }
+
             // PostgreSQL-family drivers (including Hologres) ignore the ResultSet fetch
             // size while autocommit is on and buffer the whole result set in heap. Move
             // the single statement into an explicit transaction so setFetchSize below
@@ -527,6 +539,11 @@ public class DataTaskJobEngine {
                 }
                 boolean hasResult = statement.execute();
                 if (!hasResult) {
+                    if (spec.isReadOnly()) {
+                        // nothing a preview ran may be kept, whatever the driver made of the flag
+                        connection.rollback();
+                        return StreamResult.update(statement.getUpdateCount());
+                    }
                     // DML ran outside autocommit: commit it, otherwise handing the
                     // connection back rolls the transaction (and the rows) away.
                     connection.commit();
@@ -542,6 +559,15 @@ public class DataTaskJobEngine {
         } finally {
             if (null != lease) {
                 lease.cancel(false);
+            }
+            if (spec.isReadOnly()) {
+                try {
+                    // pgjdbc commits an open transaction when autocommit is switched back on: a preview
+                    // undoes it first, so restoring autocommit cannot keep anything it ran
+                    connection.rollback();
+                } catch (SQLException e) {
+                    // the connection is about to be closed; nothing left to salvage
+                }
             }
             if (autoCommitChanged) {
                 try {
@@ -764,6 +790,14 @@ public class DataTaskJobEngine {
          */
         private final Runnable leaseRefresher;
         private final long leaseIntervalMs;
+        /**
+         * The synchronous preview: the connection is asked for a read-only transaction and nothing it
+         * ran is kept. The guard admits SELECT and WITH only; this is the driver-side second line behind
+         * it (a data-modifying CTE on PostgreSQL, an executable comment on MySQL) and the rollback in
+         * front of the pool for drivers that take the flag as a hint only.
+         */
+        @Builder.Default
+        private final boolean readOnly = false;
     }
 
     private class SessionChannel implements ResultChannel {

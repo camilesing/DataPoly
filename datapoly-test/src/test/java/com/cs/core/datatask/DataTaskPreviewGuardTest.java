@@ -124,6 +124,32 @@ public class DataTaskPreviewGuardTest {
         }
     }
 
+    /**
+     * Two writes that start with a word the rule admits. MySQL runs what is inside {@code /*! *&#47;},
+     * so read as a plain comment {@code /*!INSERT ... *&#47; SELECT 1} started with SELECT; and
+     * {@code SELECT ... INTO} creates a table on SQL Server or writes a file on MySQL. The INTO is
+     * looked for at the statement's own level only: inside a subquery, a quoted identifier, a string or
+     * a comment it is not a write.
+     */
+    @Test
+    public void executableCommentsAndSelectIntoAreRefused() {
+        Assert.assertTrue(mentions(refused("/*!INSERT INTO t (a)*/ SELECT 1"),
+                "datatask.preview.query.only", "/*!INSERT INTO t (a)*/ SELECT 1"));
+        Assert.assertTrue(mentions(refused(" /*! UPDATE t SET a = 1 */ SELECT 1"),
+                "datatask.preview.query.only", "/*! UPDATE t SET a = 1 */ SELECT 1"));
+
+        Assert.assertTrue(mentions(refused("SELECT * INTO t_copy FROM t"),
+                "datatask.preview.query.into", "INTO t_copy FROM t"));
+        Assert.assertTrue(mentions(refused("WITH c AS (SELECT 1 AS a) select c.a, 1 into t_copy from c"),
+                "datatask.preview.query.into", "into t_copy from c"));
+        Assert.assertTrue(mentions(refused("SELECT * FROM t INTO OUTFILE '/tmp/x'"),
+                "datatask.preview.query.into", "INTO OUTFILE '/tmp/x'"));
+
+        DataTaskPreviewGuard.requireReadOnlyQuery("SELECT 'into' AS x, `into` FROM t");
+        DataTaskPreviewGuard.requireReadOnlyQuery("SELECT count(*) AS into_count FROM t -- into t2\n");
+        DataTaskPreviewGuard.requireReadOnlyQuery("SELECT * FROM (SELECT 1 AS x INTO y) z");
+    }
+
     @Test
     public void stackedStatementsAreRefused() {
         Assert.assertTrue(mentions(refused("select 1; delete from t where 1 = 1"),

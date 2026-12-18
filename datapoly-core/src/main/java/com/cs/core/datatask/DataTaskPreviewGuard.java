@@ -42,6 +42,10 @@ final class DataTaskPreviewGuard {
                     "datatask.preview.query.only",
                     snippet(StringUtils.defaultIfBlank(scan.keyword, text)));
         }
+        if (scan.intoAt >= 0) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "datatask.preview.query.into", snippet(text.substring(scan.intoAt)));
+        }
         if (null != scan.tail) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                     "datatask.preview.single.statement", snippet(scan.tail));
@@ -60,11 +64,22 @@ final class DataTaskPreviewGuard {
         final String tail;
         /** Where an unclosed quote or comment starts; -1 when every one of them closed. */
         final int unterminatedAt;
+        /**
+         * Where a top-level {@code INTO} of a SELECT or WITH statement starts; -1 when there is none.
+         * {@code SELECT ... INTO new_table} creates a table on SQL Server, {@code INTO OUTFILE} writes a
+         * file on MySQL: both are writes behind a statement that starts with SELECT.
+         */
+        final int intoAt;
 
         Scan(String keyword, String tail, int unterminatedAt) {
+            this(keyword, tail, unterminatedAt, -1);
+        }
+
+        Scan(String keyword, String tail, int unterminatedAt, int intoAt) {
             this.keyword = keyword;
             this.tail = tail;
             this.unterminatedAt = unterminatedAt;
+            this.intoAt = intoAt;
         }
     }
 
@@ -88,12 +103,26 @@ final class DataTaskPreviewGuard {
         }
         String keyword = sql.substring(wordStart, i);
 
+        // parentheses are tracked so that INTO counts only at the statement's own level, not inside a
+        // subquery; a stray closing parenthesis never pushes the depth below zero
+        int depth = 0;
+        int intoAt = -1;
         while (i < length) {
             char c = sql.charAt(i);
+            if ('(' == c) {
+                depth++;
+                i++;
+                continue;
+            }
+            if (')' == c) {
+                depth = Math.max(0, depth - 1);
+                i++;
+                continue;
+            }
             if ('\'' == c || '"' == c || '`' == c) {
                 int end = quotedEnd(sql, i);
                 if (end < 0) {
-                    return new Scan(keyword, null, i);
+                    return new Scan(keyword, null, i, intoAt);
                 }
                 i = end;
                 continue;
@@ -101,7 +130,7 @@ final class DataTaskPreviewGuard {
             if (isTrivia(sql, i)) {
                 int end = triviaEnd(sql, i);
                 if (end < 0) {
-                    return new Scan(keyword, null, i);
+                    return new Scan(keyword, null, i, intoAt);
                 }
                 i = end;
                 continue;
@@ -109,11 +138,21 @@ final class DataTaskPreviewGuard {
             if (';' == c) {
                 String rest = restAfter(sql, i + 1);
                 // nothing but trivia behind the semicolon: the statement simply ends there
-                return new Scan(keyword, rest.isEmpty() ? null : rest, -1);
+                return new Scan(keyword, rest.isEmpty() ? null : rest, -1, intoAt);
+            }
+            if (0 == depth && isWordChar(c)) {
+                int at = i;
+                while (i < length && isWordChar(sql.charAt(i))) {
+                    i++;
+                }
+                if (-1 == intoAt && "INTO".regionMatches(true, 0, sql, at, i - at)) {
+                    intoAt = at;
+                }
+                continue;
             }
             i++;
         }
-        return new Scan(keyword, null, -1);
+        return new Scan(keyword, null, -1, intoAt);
     }
 
     /**
@@ -206,8 +245,13 @@ final class DataTaskPreviewGuard {
         return sql.startsWith("--", index);
     }
 
+    /**
+     * {@code /*} to {@code *&#47;} — but not MySQL's executable comment {@code /*! ... *&#47;}: the server
+     * runs what is written inside it, so it is not trivia here. A statement opening with one reads as
+     * starting with something other than SELECT or WITH and is refused.
+     */
     private static boolean isBlockComment(String sql, int index) {
-        return sql.startsWith("/*", index);
+        return sql.startsWith("/*", index) && !sql.startsWith("/*!", index);
     }
 
     private static boolean isWordChar(char c) {

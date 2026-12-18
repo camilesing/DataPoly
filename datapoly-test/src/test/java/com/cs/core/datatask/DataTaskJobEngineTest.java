@@ -2847,7 +2847,7 @@ public class DataTaskJobEngineTest {
                             calls.add("conn.prepareStatement");
                             return statement((PreparedStatement) invoke(real, m, a));
                         }
-                        if ("setAutoCommit".equals(name) || "close".equals(name)
+                        if ("setAutoCommit".equals(name) || "close".equals(name) || "setReadOnly".equals(name)
                                 || "commit".equals(name) || "rollback".equals(name)) {
                             calls.add("conn." + name);
                         }
@@ -2980,6 +2980,57 @@ public class DataTaskJobEngineTest {
                 trace.pool.getHikariPoolMXBean().getActiveConnections());
         Assert.assertTrue("the connection is back in the pool, not merely dropped",
                 trace.pool.getHikariPoolMXBean().getIdleConnections() >= 1);
+    }
+
+    /**
+     * A read-only stream (the preview) asks the connection for a read-only transaction before the
+     * transaction opens, never commits, and rolls back before autocommit is restored — pgjdbc would
+     * otherwise commit whatever ran when autocommit comes back on. The connection goes back to the
+     * pool writable: the next borrower is not handed the preview's read-only one.
+     */
+    @Test
+    public void aReadOnlyStreamRunsOnAReadOnlyConnectionAndRollsBackInsteadOfCommitting() throws Exception {
+        DataSourceEntity entity = h2Entity(9421L, "dtReadOnly");
+        h2Exec(entity, "CREATE TABLE t_ro (\"raw_a\" INT)", "INSERT INTO t_ro VALUES (1)");
+        JdbcTrace trace = new JdbcTrace();
+        RecordingJobDao jobDao = new RecordingJobDao();
+        DataTaskJobEngine localEngine = sqlEngine(jobDao, new ScriptedSink(), e -> tracedPool(entity, trace));
+        HikariDataSource dataSource = localEngine.loadDataSource(entity);
+        DataTaskJobEngine.StreamSpec spec = DataTaskJobEngine.StreamSpec.builder()
+                .dataSource(dataSource)
+                .product(ProductTypeEnum.MYSQL)
+                .sqlMeta(new com.cs.template.SqlMeta("SELECT \"raw_a\" FROM t_ro", Collections.<Object>emptyList()))
+                .naming(NamingStrategyEnum.NONE)
+                .cancelSupplier(() -> false)
+                .rowLimit(100L)
+                .flushIntervalMs(5000L)
+                .fetchSize(1000)
+                .timeoutSeconds(60)
+                .progress(null)
+                .readOnly(true)
+                .build();
+
+        DataTaskJobEngine.StreamResult result = localEngine.streamQuery(spec, new CaptureChannel());
+
+        Assert.assertTrue(result.isRowset());
+        assertInOrder(trace.calls, "conn.setReadOnly", "conn.setAutoCommit", "conn.prepareStatement",
+                "stmt.execute", "conn.rollback", "conn.close");
+        Assert.assertTrue("the rollback precedes the restore of autocommit: " + trace.calls,
+                trace.calls.indexOf("conn.rollback") < trace.calls.lastIndexOf("conn.setAutoCommit"));
+        Assert.assertTrue("the restore of autocommit precedes the return to the pool: " + trace.calls,
+                trace.calls.lastIndexOf("conn.setAutoCommit") < trace.calls.indexOf("conn.close"));
+        Assert.assertFalse("a read-only stream never commits: " + trace.calls, trace.calls.contains("conn.commit"));
+        Assert.assertEquals(1, Collections.frequency(trace.calls, "conn.rollback"));
+        assertConnectionReturned(trace);
+
+        // the pool hands the next borrower a writable connection again (HikariCP resets the flag on return)
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO t_ro VALUES (2)");
+            try (java.sql.ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM t_ro")) {
+                Assert.assertTrue(rows.next());
+                Assert.assertEquals("the write through the returned connection landed", 2, rows.getInt(1));
+            }
+        }
     }
 
     @Test
