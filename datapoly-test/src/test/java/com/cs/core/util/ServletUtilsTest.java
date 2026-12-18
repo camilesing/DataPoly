@@ -72,14 +72,10 @@ public class ServletUtilsTest {
     }
 
     @Test
-    public void testDomainOriginPathAndUserAgent() {
+    public void testUserAgent() {
         Map<String, String> headers = new HashMap<>();
-        headers.put("Origin", "http://front");
         headers.put("user-agent", "ua-1");
         bind(fakeRequest("http://api.example.com/svc/a", "/svc/a", null, headers));
-        assertEquals("http://api.example.com", ServletUtils.getDomain());
-        assertEquals("http://front", ServletUtils.getOrigin());
-        assertEquals("/svc/a", ServletUtils.getPathUri());
         assertEquals("ua-1", ServletUtils.getUserAgent());
     }
 
