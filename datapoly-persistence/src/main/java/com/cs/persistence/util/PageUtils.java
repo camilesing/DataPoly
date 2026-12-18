@@ -31,9 +31,24 @@ public final class PageUtils {
             pageSize = MAX_PAGE_SIZE;
         }
 
+        // PageHelper multiplies (pageNum - 1) * pageSize in int: one page number further and the product
+        // wraps around to a negative OFFSET, which the database rejects (MySQL: syntax error, PostgreSQL:
+        // "OFFSET must not be negative") instead of answering the empty page such an offset describes
+        int maxPageNum = Integer.MAX_VALUE / pageSize + 1;
+        if (pageNum > maxPageNum) {
+            pageNum = maxPageNum;
+        }
+
         com.github.pagehelper.Page<E> originPage = PageHelper.startPage(pageNum, pageSize);
         PageResult<E> resultPage = new PageResult<>();
-        resultPage.setData(method.get());
+        try {
+            resultPage.setData(method.get());
+        } finally {
+            // PageHelper drops its thread-local page when the intercepted query has run; a supplier that
+            // throws before its first query leaves it behind, and the next query on this thread — the next
+            // request's — would be paginated by it
+            PageHelper.clearPage();
+        }
 
         Pagination pagination = new Pagination();
         pagination.setTotal((int) originPage.getTotal());

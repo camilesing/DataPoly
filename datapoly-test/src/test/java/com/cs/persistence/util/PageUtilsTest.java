@@ -92,6 +92,37 @@ public class PageUtilsTest {
     }
 
     @Test
+    public void testPageHelperVariantKeepsTheOffsetInsideAnInt() {
+        // (pageNum - 1) * pageSize is multiplied in int by PageHelper; one page number past that product and
+        // the OFFSET went negative, which the database rejects instead of answering an empty page
+        int size = PageUtils.MAX_PAGE_SIZE; // (2147484 - 1) * 1000 is the last product that still fits
+        int[] pageNums = {2147484, 2147485, Integer.MAX_VALUE};
+        for (int pageNum : pageNums) {
+            PageResult<String> page = PageUtils.getPage(() -> {
+                com.github.pagehelper.Page<?> local = com.github.pagehelper.PageHelper.getLocalPage();
+                assertTrue(pageNum + ": offset " + local.getStartRow(), local.getStartRow() >= 0);
+                return Arrays.asList("a");
+            }, pageNum, size);
+            assertTrue(pageNum + ": page " + page.getPagination().getPage(),
+                    page.getPagination().getPage() <= 2147484);
+        }
+    }
+
+    @Test
+    public void testPageHelperVariantDropsTheThreadLocalPageWhenTheSupplierThrows() {
+        try {
+            PageUtils.getPage(() -> {
+                throw new IllegalStateException("no query ran");
+            }, 1, 10);
+            fail("the supplier's exception must propagate");
+        } catch (IllegalStateException expected) {
+            // the point is what is left behind, not the exception itself
+        }
+        // the page stayed thread-local after a failed supplier, and paginated the next query on this thread
+        assertNull(com.github.pagehelper.PageHelper.getLocalPage());
+    }
+
+    @Test
     public void testPageHelperVariantCapsOversizedPageSize() {
         PageResult<String> page = PageUtils.getPage(() -> Arrays.asList("a"), 1, Integer.MAX_VALUE);
         // an attacker-supplied size cannot bypass the cap and force a full-table load
