@@ -192,7 +192,6 @@ public class DataTaskJobEngineTest {
         /** when set, opened once per heartbeat: tests wait on it instead of sleeping for a fixed time */
         volatile CountDownLatch heartbeatLatch;
         List<Long> claimPendingResult = Collections.emptyList();
-        int reapExpiredResult;
         String reapedMessage;
         /** what {@link #reapExpiredReturning} answers: the jobs the reaper really flipped */
         List<DataTaskJobEntity> reapedRows = Collections.emptyList();
@@ -248,12 +247,6 @@ public class DataTaskJobEngineTest {
         public List<Long> claimPending(int limit, String workerAddr, java.sql.Timestamp startTime,
                                         java.sql.Timestamp leaseExpireAt) {
             return claimPendingResult;
-        }
-
-        @Override
-        public int reapExpired(String message) {
-            reapedMessage = message;
-            return reapExpiredResult;
         }
 
         @Override

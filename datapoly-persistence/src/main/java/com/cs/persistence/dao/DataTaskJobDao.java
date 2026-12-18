@@ -157,10 +157,6 @@ public class DataTaskJobDao {
         return dataTaskJobMapper.update(patch, wrapper) > 0;
     }
 
-    public int reapExpired(String message) {
-        return dataTaskJobMapper.failExpiredLeases(message);
-    }
-
     /**
      * Fails every RUNNING job whose lease expired and returns the jobs it actually reaped, as their rows
      * stand afterwards — the caller publishes one terminal event per job. Each job is flipped by its own

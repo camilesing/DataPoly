@@ -147,10 +147,7 @@ public class DataTaskJobDaoTest {
     }
 
     @Test
-    public void testReapExpiredAndActiveChecks() {
-        recorder.stub("failExpiredLeases", 5);
-        assertEquals(5, dao.reapExpired("expired"));
-
+    public void testActiveChecks() {
         recorder.stub("selectCount", 2L, 0L);
         assertTrue(dao.hasActiveByDef(1L));
         assertFalse(dao.hasActiveByDef(2L));
