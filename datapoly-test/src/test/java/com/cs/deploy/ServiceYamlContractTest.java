@@ -136,14 +136,16 @@ public class ServiceYamlContractTest {
                 "api_doc_executor_route", "user_manager_route", "manager_route", "manager_ui_route"), ids);
         assertFalse(predicates.toString(), predicates.toString().contains("/dashboard/**"));
 
-        // datapoly.datasource.* and datapoly.cache.* have no reader in the gateway context
+        // datapoly.datasource.* and datapoly.cache.* have no reader in the gateway context, and mybatis.* has
+        // no reader anywhere: the SqlSessionFactory is the MyBatis-Plus one, which binds mybatis-plus.* only
         for (String key : yaml.keySet()) {
             assertFalse("dead key is back: " + key,
-                    key.startsWith("datapoly.datasource.") || key.startsWith("datapoly.cache."));
+                    key.startsWith("datapoly.datasource.") || key.startsWith("datapoly.cache.")
+                            || key.startsWith("mybatis."));
         }
 
         // ... while everything that is read is still there
-        for (String key : Arrays.asList("mybatis.configuration.map-underscore-to-camel-case",
+        for (String key : Arrays.asList("mybatis-plus.configuration.map-underscore-to-camel-case",
                 "datapoly.gateway.token-rate-limit-per-minute", "datapoly.gateway.firewall.retry-backoff-millis",
                 "eureka.client.service-url.defaultZone", "eureka.instance.metadata-map.management.port", "logging.config")) {
             assertTrue("live key is gone: " + key, yaml.containsKey(key));

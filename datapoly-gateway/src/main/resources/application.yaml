@@ -68,13 +68,15 @@ datapoly:
   # com.cs.core.gateway 与 com.cs.gateway，读这些键的 bean（ExportImportService、DataSourceUtils 的调用方、
   # com.cs.cache 的缓存配置）都不在它的上下文里——写在这里不会生效
 
-mybatis:
+# SqlSessionFactory is assembled by MyBatis-Plus, which reads mybatis-plus.* only: the same keys under
+# mybatis.configuration were bound by nobody (the plain starter's auto-configuration backs off once the
+# factory exists), so they are stated here where they take effect
+mybatis-plus:
   configuration:
     lazy-loading-enabled: true
     aggressive-lazy-loading: false
     map-underscore-to-camel-case: true
     #log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-mybatis-plus:
   global-config:
     banner: false
 
