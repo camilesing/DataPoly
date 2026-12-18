@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.persistence.dao;
 
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cs.common.dto.IdWithName;
 import com.cs.core.datatask.DataTaskTestSupport;
@@ -103,6 +104,21 @@ public class AppClientDaoTest {
 
         dao.clearTokenByAppKey("key");
         assertNull(appClientRecorder.calls("update").get(1)[0]);
+    }
+
+    /** The one-shot consume is conditional on the token itself: the row is cleared only while it still carries it. */
+    @Test
+    public void testConsumeTokenClearsOnlyTheRowStillCarryingThatToken() {
+        appClientRecorder.stub("update", 1);
+        assertEquals(1, dao.consumeToken("key", "tok-1"));
+        Object[] args = appClientRecorder.argsOf("update");
+        assertNull(args[0]);
+        AbstractWrapper<?, ?, ?> wrapper = (AbstractWrapper<?, ?, ?>) args[1];
+        assertTrue(wrapper.getSqlSet(), wrapper.getSqlSet().contains("access_token="));
+        String where = wrapper.getSqlSegment();
+        assertTrue(where, where.contains("app_key =") && where.contains("access_token ="));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue("key"));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue("tok-1"));
     }
 
     @Test

@@ -135,6 +135,39 @@ public class ClientTokenServiceTest {
         Assert.assertNull(service.verifyTokenAndGetAppKey("cached"));
     }
 
+    /**
+     * Two requests carrying the same one-shot token read the row before either consumed it; only the
+     * one whose conditional consume clears the row gets through, the other is refused like a replay —
+     * on the DB fallback path and on the cached one alike.
+     */
+    @Test
+    public void oneTimeTokenLostToAConcurrentRequestIsRefused() {
+        String token = buildToken("once-raced");
+        AppClientEntity entity = entity("app-once-raced", DurationTimeEnum.ONLY_ONCE);
+        entity.setAccessToken(token);
+        appClientDao.byAppKey.put("app-once-raced", entity);
+        appClientDao.byAccessToken.put(token, entity);
+        appClientDao.loseConsumeRace = true;
+        try {
+            Assert.assertNull(service.verifyTokenAndGetAppKey(token));
+            Assert.assertTrue("nothing was cleared by the loser", appClientDao.clearedAppKeys.isEmpty());
+
+            String cached = "oneshot-cached-raced";
+            AppClientEntity cachedEntity = entity("app-c1-raced", DurationTimeEnum.ONLY_ONCE);
+            cachedEntity.setAccessToken(cached);
+            appClientDao.byAppKey.put("app-c1-raced", cachedEntity);
+            cacheMap.put(cached, AccessToken.builder()
+                    .appKey("app-c1-raced").accessToken(cached)
+                    .createTimestamp(System.currentTimeMillis() / 1000L)
+                    .expireSeconds(0L)
+                    .build());
+            Assert.assertNull(service.verifyTokenAndGetAppKey(cached));
+            Assert.assertFalse("the cache entry is gone either way", cacheMap.containsKey(cached));
+        } finally {
+            appClientDao.loseConsumeRace = false;
+        }
+    }
+
     @Test
     public void cachedOneShotTokenIsConsumedOnUse() {
         String token = "oneshot-cached";
@@ -667,6 +700,8 @@ public class ClientTokenServiceTest {
         private final Map<String, AppClientEntity> byAccessToken = new HashMap<>();
         private final Map<String, AppClientEntity> byAppKey = new HashMap<>();
         private final List<String> clearedAppKeys = new ArrayList<>();
+        /** Makes consumeToken answer 0: a concurrent request carrying the same token got there first. */
+        boolean loseConsumeRace;
         private final List<String> updatedTokens = new ArrayList<>();
         private final List<AppClientEntity> allRows = new ArrayList<>();
         private final List<String> byAccessTokenLookups = new ArrayList<>();
@@ -693,6 +728,19 @@ public class ClientTokenServiceTest {
             if (null != entity) {
                 entity.setAccessToken(null);
             }
+        }
+
+        /** What the conditional statement answers: 1 only while the row still carries that token. */
+        @Override
+        public int consumeToken(String appKey, String token) {
+            AppClientEntity entity = byAppKey.get(appKey);
+            if (loseConsumeRace || null == entity || null == token || !token.equals(entity.getAccessToken())) {
+                return 0;
+            }
+            clearedAppKeys.add(appKey);
+            byAccessToken.clear();
+            entity.setAccessToken(null);
+            return 1;
         }
 
         @Override

@@ -184,9 +184,14 @@ public class ClientTokenService {
                 if (!isOneTimeToken(appClient)) {
                     tokenClientMap.put(tokenStr, clientToken);
                 } else {
-                    // One-shot tokens are consumed by this verification; the previous fallback path returned
-                    // without consuming, making the token replayable for its whole DB lifetime
-                    appClientDao.clearTokenByAppKey(appClient.getAppKey());
+                    // One-shot tokens are consumed by this verification — conditionally: only the request
+                    // that clears the row while it still carries this token gets through; a concurrent request
+                    // carrying the same token answers 0 and is refused like any consumed token
+                    if (1 != appClientDao.consumeToken(appClient.getAppKey(), tokenStr)) {
+                        log.warn("token [{}] only can use once, clientId: {}", ParamMaskUtils.maskValue(tokenStr),
+                                appClient.getAppKey());
+                        return null;
+                    }
                     log.warn("token [{}] only can use once, clientId: {}", ParamMaskUtils.maskValue(tokenStr),
                             appClient.getAppKey());
                 }
@@ -203,11 +208,14 @@ public class ClientTokenService {
         long expireTimestamp = expireSecondsBoxed;
         if (expireTimestamp <= 0) {
             if (0 == expireTimestamp) {
-                // One-shot application client
+                // One-shot application client: the cache entry goes first, then the row is consumed
+                // conditionally — the request that loses the race on the row is refused
                 tokenClientMap.remove(tokenStr);
-                appClientDao.clearTokenByAppKey(clientToken.getAppKey());
                 log.warn("token [{}] only can use once, clientId: {}", ParamMaskUtils.maskValue(tokenStr),
                         clientToken.getAppKey());
+                if (1 != appClientDao.consumeToken(clientToken.getAppKey(), tokenStr)) {
+                    return null;
+                }
             } else {
                 // Long-lived application client using a long-term token
                 return clientToken.getAppKey();

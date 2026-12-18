@@ -104,6 +104,21 @@ public class AppClientDao {
                         .set(AppClientEntity::getAccessToken, null));
     }
 
+    /**
+     * Consumes one specific token: the row is cleared only while it still carries exactly that token,
+     * and the answer is how many rows were — 1 for the request that consumed it, 0 for any request that
+     * raced it (the token was already consumed, or the client holds another one). The unconditional
+     * {@link #clearTokenByAppKey} cannot tell the two apart, which let two concurrent requests carrying a
+     * one-shot token both pass.
+     */
+    public int consumeToken(String appKey, String token) {
+        return appClientMapper.update(null,
+                Wrappers.<AppClientEntity>lambdaUpdate()
+                        .eq(AppClientEntity::getAppKey, appKey)
+                        .eq(AppClientEntity::getAccessToken, token)
+                        .set(AppClientEntity::getAccessToken, null));
+    }
+
     public void deleteClientAuthByGroupId(Long groupId) {
         QueryWrapper<ClientGroupEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.lambda().eq(ClientGroupEntity::getGroupId, groupId);
