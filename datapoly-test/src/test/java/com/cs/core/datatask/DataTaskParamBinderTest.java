@@ -286,14 +286,41 @@ public class DataTaskParamBinderTest {
 
     // --------------------------------------------------- scalar edge branches
 
+    /**
+     * A value the caller submitted is checked whatever the required flag says. It used to coerce to null
+     * and vanish, so the filter it named left the statement and the task ran over a wider range than asked.
+     */
     @Test
-    public void optionalBadScalarCoercesToNullAndIsOmitted() {
+    public void optionalBadScalarIsRejectedLikeARequiredOne() {
         Map<String, Object> body = new HashMap<>();
         body.put("offset", "abc");
 
-        Map<String, Object> bound = DataTaskParamBinder.bind(
-                Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, false, null)), body);
-        Assert.assertTrue(bound.isEmpty());
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Invalid param value: [offset]", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, false, null)), body));
+
+        // the same for an element of an optional array and of an optional object's array child
+        body.clear();
+        body.put("ids", Arrays.asList("1", "abc"));
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Invalid param value: [ids[1]]", () ->
+                DataTaskParamBinder.bind(
+                        Collections.singletonList(simple("ids", ParamTypeEnum.LONG, true, false, null)), body));
+
+        ItemParam child = simple("ids", ParamTypeEnum.LONG, true, false, null);
+        ItemParam object = simple("filter", ParamTypeEnum.OBJECT, false, false, null);
+        object.setChildren(Collections.singletonList(child));
+        body.clear();
+        body.put("filter", Collections.singletonMap("ids", Arrays.asList("1", "abc")));
+        assertRejectedWith(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "Invalid param value: [filter.ids[1]]", () ->
+                DataTaskParamBinder.bind(Collections.singletonList(object), body));
+
+        // absent or blank stays "not given": omitted, or the declared default
+        body.clear();
+        Assert.assertTrue(DataTaskParamBinder.bind(
+                Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, false, null)), body).isEmpty());
+        body.put("offset", "  ");
+        Assert.assertEquals(Collections.singletonMap("offset", 25L), DataTaskParamBinder.bind(
+                Collections.singletonList(simple("offset", ParamTypeEnum.LONG, false, false, "25")), body));
     }
 
     @Test

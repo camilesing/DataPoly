@@ -137,8 +137,7 @@ public final class DataTaskParamBinder {
         for (BaseParam child : children) {
             String path = root + "." + child.getName();
             if (Boolean.TRUE.equals(child.getIsArray())) {
-                List<Object> items = arrayElements(child, container.get(child.getName()), path,
-                        Boolean.TRUE.equals(child.getRequired()));
+                List<Object> items = arrayElements(child, container.get(child.getName()), path, true);
                 if (null == items || items.isEmpty()) {
                     if (Boolean.TRUE.equals(child.getRequired())) {
                         throw missing(path);
@@ -168,7 +167,10 @@ public final class DataTaskParamBinder {
             }
             return null;
         }
-        return coerce(decl.getType(), raw, path, required);
+        // A value the caller did submit is checked whatever the parameter's required flag says: silently
+        // reading an unconvertible optional value as "not given" dropped the filter it named from the
+        // statement, so the task ran (and delivered) over a wider range than the caller asked for
+        return coerce(decl.getType(), raw, path, true);
     }
 
     private interface FallbackSupplier {

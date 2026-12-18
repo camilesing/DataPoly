@@ -188,7 +188,8 @@ Notes:
 - Parameter declarations share the API-assignment model: `name/type/location/isArray/required/defaultValue/remark`;
   `type` is one of `LONG/DOUBLE/STRING/DATE/TIME/BOOLEAN/OBJECT` (OBJECT requires `children`; submit accepts nested
   maps or flat `parent.sub` keys). Submission enforces required checks and type conversion; undeclared extra
-  parameters are ignored.
+  parameters are ignored; **a submitted value that fails its conversion is rejected as an argument error** whatever
+  the parameter's required flag says (it is never silently read as not submitted).
 - Array parameters (`isArray=true`) accept a JSON array, a pre-serialized JSON array string (e.g.
   `"[\"YANWEN\",\"SHUNYOU\"]"`), or a comma-separated string (e.g. `"YANWEN,SHUNYOU"`); elements are still
   converted one by one to the declared type.
