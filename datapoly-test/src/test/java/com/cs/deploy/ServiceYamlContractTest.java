@@ -161,6 +161,17 @@ public class ServiceYamlContractTest {
     }
 
     @Test
+    public void executorKeepsCorsOffUntilOriginsAreConfigured() throws IOException {
+        Map<String, Object> yaml = ConfigFiles.yaml(ConfigFiles.applicationYaml("datapoly-executor"));
+        // the round-one decision (CORS off by default) had reached the manager and the gateway only; the
+        // executor kept `*`, open to every page a browser on a trusted network had loaded
+        assertEquals("${DATAPOLY_CORS_ALLOWED_ORIGINS:}", String.valueOf(yaml.get("datapoly.cors.allowed-origins")));
+        assertEquals("no origin is allowed by default", "",
+                ConfigFiles.resolvedYaml(ConfigFiles.applicationYaml("datapoly-executor"), ConfigFiles.noEnv())
+                        .get("datapoly.cors.allowed-origins"));
+    }
+
+    @Test
     public void managerDropsTheNeverAppliedStaticPathPatternAndCarriesTheNewSecurityKeys() throws IOException {
         Map<String, Object> yaml = ConfigFiles.yaml(MANAGER);
 
