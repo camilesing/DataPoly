@@ -326,7 +326,17 @@ public class ApiExecuteService {
     public Map<String, Object> getRequestBodyMap(HttpServletRequest request) throws IOException {
         HttpMethodEnum methodEnum = HttpMethodEnum.valueOf(request.getMethod());
         if (methodEnum.isHasBody() && null != request.getContentType()) {
-            MediaType contentType = MediaType.parseMediaType(request.getContentType());
+            MediaType contentType;
+            try {
+                contentType = MediaType.parseMediaType(request.getContentType());
+            } catch (IllegalArgumentException e) {
+                // A content type the container cannot parse is the caller's mistake, like a body that is not
+                // the JSON it claims to be: an argument error, not an anonymous 500 that gets recorded and
+                // alarmed as a server failure. The parser's message quotes the header, so it stays out of the
+                // answer.
+                log.warn("Malformed Content-Type on a {} request", request.getMethod());
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.body.content-type.invalid");
+            }
             Charset charset = (contentType != null && contentType.getCharset() != null ?
                     contentType.getCharset() : StandardCharsets.UTF_8);
             for (HttpRequestBodyExtractor bodyExtractor : requestBodyExtractors) {

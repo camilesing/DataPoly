@@ -942,6 +942,34 @@ public class ApiExecuteServiceTest {
     }
 
     /**
+     * A Content-Type the parser refuses (no type, an empty charset, an unknown charset) is the caller's
+     * mistake as well: it used to escape the JSON branch above as an IllegalArgumentException and end as a
+     * 500, recorded and alarmed as a server failure. It is refused as an argument error, before any
+     * extractor or the engine runs.
+     */
+    @Test
+    public void malformedContentTypeIsRefusedAsAnInvalidArgumentAndNothingRuns() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = bodyParamConfig();
+        for (String contentType : Arrays.asList("garbage", "text/plain; charset=", "application/json;charset=not-a-charset")) {
+            CommonException refused = null;
+            try {
+                service.execute(config, request("POST", contentType, utf8("{}"),
+                        Collections.emptyMap(), Collections.emptyMap(), false), false);
+                Assert.fail("an unusable content type must be refused: " + contentType);
+            } catch (CommonException e) {
+                refused = e;
+            }
+            String of = "for content type " + contentType;
+            Assert.assertNotNull(of, refused);
+            Assert.assertEquals(of, ResponseErrorCode.ERROR_INVALID_ARGUMENT, refused.getCode());
+        }
+        Assert.assertEquals("the datasource is not even looked up", 0, dao.getByIdCalls.get());
+        Assert.assertEquals("the engine must never run for an unusable content type",
+                0, recordingEngine.paramCalls.size());
+    }
+
+    /**
      * {@code charset=UTF-8} in the content type is not policed: bytes that are not valid UTF-8 are
      * decoded leniently (U+FFFD per bad byte) and the request is served with that value. Pinned so
      * that a stricter decoder — which would turn such a request into an error — cannot slip in
