@@ -1049,6 +1049,31 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * DATAPOLY_VERSION_COMMIT.description is varchar(256): a longer text is refused as an argument error
+     * before any write, the same on the HTTP path and through the admin MCP tool, which applies no
+     * Bean Validation of its own.
+     */
+    @Test
+    public void publishRefusesADescriptionLongerThanTheColumn() {
+        Harness harness = new Harness();
+        harness.assignment.byId = assignmentEntityWithFullState();
+        AssignmentPublishRequest request = new AssignmentPublishRequest();
+        request.setId(1L);
+        request.setDescription(String.join("", Collections.nCopies(257, "x")));
+        try {
+            harness.service.publish(request);
+            Assert.fail("a description past the column width must be rejected");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertEquals(0, harness.versionCommit.created.size());
+
+        request.setDescription(String.join("", Collections.nCopies(256, "x")));
+        harness.service.publish(request);
+        Assert.assertEquals(1, harness.versionCommit.created.size());
+    }
+
     @Test
     public void publishStoresCurrentStateAsNewVersion() {
         Harness harness = new Harness();

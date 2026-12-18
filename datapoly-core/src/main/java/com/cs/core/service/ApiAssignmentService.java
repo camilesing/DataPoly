@@ -51,6 +51,9 @@ import java.util.stream.*;
 @Service
 public class ApiAssignmentService {
 
+    /** Width of DATAPOLY_VERSION_COMMIT.description on both engines (MySQL and PostgreSQL DDL). */
+    private static final int VERSION_DESCRIPTION_MAX_LENGTH = 256;
+
     @Resource
     private ApiAssignmentDao apiAssignmentDao;
     @Resource
@@ -666,8 +669,16 @@ public class ApiAssignmentService {
         if (null == assignmentEntity) {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS, "api assignment is not exists.");
         }
+        String description = request.getDescription();
+        // DATAPOLY_VERSION_COMMIT.description is varchar(256) on both engines: one character more and the
+        // database answers "data too long" (a 500) rather than a parameter error. The admin MCP tool
+        // dp_api_publish reaches this method without the Bean Validation the HTTP controller applies.
+        if (null != description && description.length() > VERSION_DESCRIPTION_MAX_LENGTH) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "description must not exceed " + VERSION_DESCRIPTION_MAX_LENGTH + " characters");
+        }
         String content = JsonUtils.toJsonString(assignmentEntity);
-        versionCommitDao.createVersion(assignmentEntity.getId(), request.getDescription(), content);
+        versionCommitDao.createVersion(assignmentEntity.getId(), description, content);
         warnDollarSubstitution("publish", assignmentEntity.getName(), assignmentEntity.getOpen(),
                 assignmentEntity.getEngine(),
                 assignmentEntity.getContextList().stream().map(ApiContextEntity::getSqlText).collect(Collectors.toList()));

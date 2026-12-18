@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 @Data
 @NoArgsConstructor
@@ -16,6 +17,7 @@ public class AssignmentPublishRequest {
     @Schema(description = "接口ID")
     private Long id;
 
-    @Schema(description = "版本描述")
+    @Size(max = 256, message = "description长度不能超过256")
+    @Schema(description = "版本描述", maxLength = 256)
     private String description;
 }
