@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -105,8 +107,24 @@ public class OverviewService {
         return accessRecordMapper.getApiDailyTrend(apiId, toInclusiveDays(days));
     }
 
+    /**
+     * The hourly trend takes one day as {@code yyyy-MM-dd}. The mapper casts the string to a timestamp,
+     * which PostgreSQL refuses for anything else (an SQL error, not a parameter error) while MySQL quietly
+     * answers nothing — so the day is parsed here and the normalized form is what reaches the SQL.
+     */
     public List<HourCount> apiHourlyTrend(Long apiId, String date) {
-        return accessRecordMapper.getApiHourlyTrend(apiId, date);
+        return accessRecordMapper.getApiHourlyTrend(apiId, parseDay(date));
+    }
+
+    private static String parseDay(String date) {
+        if (null != date) {
+            try {
+                return LocalDate.parse(date).toString();
+            } catch (DateTimeParseException e) {
+                // falls through to the refusal below
+            }
+        }
+        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.time.format.invalid", date);
     }
 
     public PageResult<ApiAccessLogBasicResponse> pageByApiId(Long apiId, Integer page, Integer size,

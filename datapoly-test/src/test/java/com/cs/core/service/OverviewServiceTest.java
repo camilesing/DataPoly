@@ -181,6 +181,29 @@ public class OverviewServiceTest {
         assertEquals("2026-11-16", accessRecorder.argsOf("getApiHourlyTrend")[1]);
     }
 
+    /**
+     * The day is parsed before it reaches the CAST in the SQL: PostgreSQL answered a malformed day with an
+     * SQL error and MySQL with an empty list; both now answer an invalid-argument error and no query runs.
+     */
+    @Test
+    public void apiHourlyTrendRefusesADayThatIsNotADay() {
+        for (String date : new String[]{"abc", "2026-13-45", "2026-11-16 10:00:00", "", " ", "2026/11/16"}) {
+            try {
+                service.apiHourlyTrend(1L, date);
+                fail("[" + date + "] must not reach the query");
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        try {
+            service.apiHourlyTrend(1L, null);
+            fail("a missing day must be refused too");
+        } catch (CommonException e) {
+            assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertEquals(0, accessRecorder.count("getApiHourlyTrend"));
+    }
+
     @Test
     public void pageByApiIdJoinsClientNamesAndMapsRecords() throws Exception {
         AppClientEntity client = AppClientEntity.builder()
