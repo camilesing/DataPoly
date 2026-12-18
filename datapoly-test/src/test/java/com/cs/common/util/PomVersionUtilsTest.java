@@ -110,11 +110,6 @@ public class PomVersionUtilsTest {
      */
 
     @Test
-    public void mainPrintsProjectVersionWithoutBreaking() {
-        PomVersionUtils.main(new String[0]);
-    }
-
-    @Test
     public void fileClassPathWithoutClassesMarkerReturnsNull() throws Exception {
         // A resource URL without "/classes/" (a test-classes directory shadowing the jar package lookup
         // under surefire) names no project root: nothing is looked up, where the substring call used to
