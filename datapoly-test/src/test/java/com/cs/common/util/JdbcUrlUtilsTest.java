@@ -1,6 +1,7 @@
 // Use of this source code is governed by a BSD-style license
 package com.cs.common.util;
 
+import com.cs.testing.RestoreStandardStreams;
 import com.cs.testing.RestoreSystemProperties;
 import org.junit.Rule;
 import org.junit.Test;
@@ -26,6 +27,10 @@ public class JdbcUrlUtilsTest {
     /** The proxy settings are JVM-wide: the rule puts them back after every test. */
     @Rule
     public RestoreSystemProperties restoreSystemProperties = new RestoreSystemProperties();
+
+    /** The demo prints to the standard stream: the capturing stream is put back after every test. */
+    @Rule
+    public RestoreStandardStreams restoreStandardStreams = new RestoreStandardStreams();
 
     @Test
     public void testReachableAgainstOpenAndClosedLocalPorts() throws Exception {
@@ -62,14 +67,9 @@ public class JdbcUrlUtilsTest {
     @Test
     public void testMainDemoPrintsAllDocumentedUrlExamples() throws Exception {
         // main() is a self-checking demo: every documented URL prints an "error for ..." line on mismatch
-        PrintStream original = System.out;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
-        try {
-            JdbcUrlUtils.main(new String[0]);
-        } finally {
-            System.setOut(original);
-        }
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8)); // put back by the rule
+        JdbcUrlUtils.main(new String[0]);
         String out = buffer.toString(StandardCharsets.UTF_8);
 
         assertFalse("demo URLs must all match, but saw:\n" + out, out.contains("error for"));

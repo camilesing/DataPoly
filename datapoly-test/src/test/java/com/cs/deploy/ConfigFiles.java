@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Access to the repository files the deployment contracts are written down in. Maven runs the suite with
@@ -32,20 +33,29 @@ public final class ConfigFiles {
     }
 
     public static Path repoFile(String moduleRelativePath) {
+        return locate(moduleRelativePath, Files::isRegularFile, "repository file");
+    }
+
+    /** A directory of the repository, located the way {@link #repoFile} locates a file. */
+    public static Path repoDirectory(String moduleRelativePath) {
+        return locate(moduleRelativePath, Files::isDirectory, "repository directory");
+    }
+
+    private static Path locate(String moduleRelativePath, Predicate<Path> exists, String what) {
         Path direct = Paths.get(".").toAbsolutePath().normalize().resolve(moduleRelativePath);
-        if (Files.isRegularFile(direct)) {
+        if (exists.test(direct)) {
             return direct;
         }
         // the suite was started from somewhere else: walk up from the test class location
         Path candidate = classPathRoot();
         while (candidate != null) {
             Path resolved = candidate.resolve(moduleRelativePath);
-            if (Files.isRegularFile(resolved)) {
+            if (exists.test(resolved)) {
                 return resolved;
             }
             candidate = candidate.getParent();
         }
-        throw new AssertionError("repository file not found from " + Paths.get(".").toAbsolutePath().normalize()
+        throw new AssertionError(what + " not found from " + Paths.get(".").toAbsolutePath().normalize()
                 + ": " + moduleRelativePath);
     }
 

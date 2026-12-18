@@ -3,12 +3,15 @@
 package com.cs.manager.config;
 
 import com.cs.common.exception.*;
+import com.cs.deploy.ConfigFiles;
 import com.cs.manager.WarnLogCapture;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.*;
+import org.springframework.beans.factory.annotation.Value;
 
 import static com.cs.testing.ReflectionTestSupport.fieldValue;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,6 +32,60 @@ public class LoginGuardTest {
         for (int i = 0; i < 10; i++) {
             guard.checkAllowed("admin", "10.0.0.1");
         }
+    }
+
+    /**
+     * The thresholds as shipped, pinned at the boundary: the @Value fallback (what a context without the
+     * yaml lands on), the field initializer and — where the key is written down at all — the yaml default
+     * are one number each, and the window admits exactly that many calls before the next one is refused.
+     *
+     * <p>AGENTS.md and docs/{zh,en}/agents-notes.md state these numbers; a deliberate change of the
+     * default moves this test and the docs with it.</p>
+     */
+    @Test
+    public void shippedThresholdsAgreeAcrossYamlFallbackAndFieldAndBoundTheWindow() throws Exception {
+        LoginGuard fresh = new LoginGuard();
+        Assert.assertEquals(10, fresh.rateLimitPerMinute);
+        Assert.assertEquals(5, fresh.failLockThreshold);
+        Assert.assertEquals(300L, fresh.failLockSeconds);
+        Assert.assertEquals(10000, fresh.maxTrackSize);
+
+        // the three keys a deployment is meant to see; max-track-size is the code fallback alone
+        Map<String, Object> yaml = ConfigFiles.yaml(ConfigFiles.applicationYaml("datapoly-manager"));
+        for (String[] setting : new String[][]{
+                {"rateLimitPerMinute", "datapoly.manager.login.rate-limit-per-minute"},
+                {"failLockThreshold", "datapoly.manager.login.fail-lock-threshold"},
+                {"failLockSeconds", "datapoly.manager.login.fail-lock-seconds"},
+                {"maxTrackSize", "datapoly.manager.login.max-track-size"}}) {
+            Field field = LoginGuard.class.getDeclaredField(setting[0]);
+            String fallback = fallbackOf(field.getAnnotation(Value.class).value());
+            Assert.assertEquals(setting[0] + ": the field initializer is the @Value fallback",
+                    String.valueOf(field.get(fresh)), fallback);
+            Object written = yaml.get(setting[1]);
+            if (setting[0].equals("maxTrackSize")) {
+                Assert.assertNull("max-track-size has no yaml key of its own", written);
+            } else {
+                Assert.assertEquals(setting[0] + ": the yaml default is the @Value fallback", fallback,
+                        fallbackOf(String.valueOf(written)));
+            }
+        }
+
+        for (int i = 0; i < fresh.rateLimitPerMinute; i++) {
+            guard.checkAllowed("admin", "10.0.0.1");
+        }
+        try {
+            guard.checkAllowed("admin", "10.0.0.1");
+            Assert.fail("the call after a full window must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
+        }
+    }
+
+    /** The default part of a NAME:default placeholder. */
+    private static String fallbackOf(String placeholder) {
+        int colon = placeholder.indexOf(':', placeholder.indexOf("$") + 1);
+        Assert.assertTrue("a placeholder with a default: " + placeholder, placeholder.startsWith("$" + "{") && colon > 0);
+        return placeholder.substring(colon + 1, placeholder.length() - 1);
     }
 
     @Test

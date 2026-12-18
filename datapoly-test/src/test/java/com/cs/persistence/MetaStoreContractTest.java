@@ -339,6 +339,10 @@ public abstract class MetaStoreContractTest {
      * uncommitted, and the retry has to run in its own transaction — on PostgreSQL the first attempt
      * leaves the surrounding transaction aborted, so the REQUIRES_NEW of doCreateVersion is what makes
      * attempt two succeed.
+     *
+     * <p>The winner holds its row not for a fixed time but until the engine reports the loser waiting for
+     * that lock ({@link #awaitLockWaiter()}): a sleep that is "long enough" loses the race under load,
+     * and on a fast machine it is two seconds held for nothing.
      */
     @Test
     public void aConflictingVersionCreateRetriesInItsOwnTransaction() throws Exception {
@@ -360,7 +364,7 @@ public abstract class MetaStoreContractTest {
                         statement.executeUpdate();
                     }
                     rowLocked.countDown();
-                    Thread.sleep(2000); // long enough for the victim to run into the locked key
+                    awaitLockWaiter();
                     connection.commit();
                 } catch (Exception e) {
                     throw new IllegalStateException(e);
@@ -385,6 +389,26 @@ public abstract class MetaStoreContractTest {
             assertEquals("mine", versionCommitDao.getLatestVersion(seeded.assignmentId).getDescription());
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    /**
+     * Blocks until the engine itself reports a session waiting for a lock in this database — the victim
+     * parked on the uncommitted unique key — and gives up after ten seconds, in which case the victim's
+     * outcome says whether it raced at all. A lock view the engine refuses to answer is an error, not a
+     * reason to guess a duration.
+     */
+    private void awaitLockWaiter() throws InterruptedException {
+        String waitingSessions = MetaStore.Dialect.MYSQL == dialect()
+                ? "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'"
+                : "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Integer waiters = jdbc.queryForObject(waitingSessions, Integer.class);
+            if (null != waiters && waiters > 0) {
+                return;
+            }
+            Thread.sleep(50L);
         }
     }
 
@@ -441,11 +465,11 @@ public abstract class MetaStoreContractTest {
                 }
             }
         }
-        System.out.println("[" + dialect() + "] hand-written statements: " + ran.size() + " ran cleanly, "
-                + tolerated.size() + " ran and were refused for sample data: " + tolerated);
-        assertEquals("statements " + dialect() + " rejects for their grammar: " + refusedByGrammar,
+        // nothing is printed for a human to read: the tolerated list rides along when an assertion fails
+        assertEquals("statements " + dialect() + " rejects for their grammar: " + refusedByGrammar
+                + "; ran cleanly: " + ran.size() + "; refused for sample data: " + tolerated,
                 Collections.emptyList(), refusedByGrammar);
-        assertFalse("no hand-written statement found to drive", ran.isEmpty());
+        assertFalse("no hand-written statement found to drive; refused for sample data: " + tolerated, ran.isEmpty());
     }
 
     private static boolean isSqlStatement(Method method) {
