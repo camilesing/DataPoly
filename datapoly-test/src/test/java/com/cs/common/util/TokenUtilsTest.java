@@ -40,6 +40,9 @@ public class TokenUtilsTest {
 
     /** Installs a container whose Environment answers the query-param switch with the given value. */
     private void installEnvironment(String propertyValue) {
+        // the registration of setUp is put back first: otherwise its close never runs and the registry is
+        // left as "no container" instead of what it held before the test
+        spring.close();
         spring = HutoolSpringStub.install(HutoolSpringStub.environment(
                 Collections.singletonMap(QUERY_PARAM_SWITCH, propertyValue)));
     }
@@ -49,6 +52,7 @@ public class TokenUtilsTest {
      * (property explicitly unset in the container).
      */
     private void installEnvironmentReturningNullProperty() {
+        spring.close();
         spring = HutoolSpringStub.install(HutoolSpringStub.environment(Collections.emptyMap()));
     }
 
