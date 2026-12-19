@@ -283,9 +283,14 @@ public class DbVarModuleTest {
     @Test
     @SuppressWarnings("unchecked")
     public void quietModuleSkipsSqlLoggingOnEveryEntry() throws Exception {
-        // printSqlLog=false: every db.* method runs the same pipeline without the log branch
+        // printSqlLog=false: every db.* method runs the same pipeline, and none of them logs its SQL
         DbVarModule quiet = module(ProductTypeEnum.MYSQL, NamingStrategyEnum.CAMEL_CASE, false, true);
-
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(DbVarModule.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logged =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logger.addAppender(logged);
+        logged.start();
+        try {
         Assert.assertEquals(3, quiet.selectAll("SELECT item_name FROM t_item ORDER BY id").size());
         Assert.assertEquals(Integer.valueOf(3), quiet.selectCount("SELECT id FROM t_item"));
         params.put("apiPageNum", 1);
@@ -302,6 +307,15 @@ public class DbVarModuleTest {
                 "INSERT INTO t_item(item_name) VALUES ('kiwi')")));
         Assert.assertEquals(1, quiet.delete("DELETE FROM t_item WHERE item_name = 'apple'"));
         Assert.assertEquals(5, count());
+        Assert.assertTrue("a quiet module logs no SQL: " + logged.list, logged.list.isEmpty());
+        // the loud twin does: that is what tells the empty list apart from a deaf appender
+        // five rows by now: the three fixtures and the two the case itself inserted above
+        Assert.assertEquals(5, module(ProductTypeEnum.MYSQL, NamingStrategyEnum.CAMEL_CASE, true, true)
+                .selectAll("SELECT item_name FROM t_item ORDER BY id").size());
+        Assert.assertFalse("a loud module logs its SQL", logged.list.isEmpty());
+        } finally {
+            logger.detachAppender(logged);
+        }
     }
 
     @Test
