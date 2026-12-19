@@ -669,8 +669,8 @@ public class AuthenticationFilterTest {
         AccessRecordEntity record = (AccessRecordEntity) accessRecorder.inserts.get(0)[0];
         assertEquals(255, record.getUserAgent().length());
         assertTrue(record.getUserAgent().startsWith("Mozilla/5.0 Mozilla"));
-        assertEquals(64, record.getIpAddr().length());
-        assertTrue(record.getIpAddr().startsWith("10.0.0.1, 10.0.0.0"));
+        // the audit record shows the client's own address, the first of the forwarded chain (AGENTS.md)
+        assertEquals("10.0.0.1", record.getIpAddr());
     }
 
     @Test

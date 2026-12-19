@@ -89,6 +89,13 @@ public class ServletUtilsTest {
     }
 
     @Test
+    public void testForwardedChainIsRecordedAsItsFirstAddress() {
+        // the audit record shows the client, not the proxies behind it
+        bind(fakeRequest("http://h/x", "/x", "10.0.0.9", headers("x-forwarded-for", " 1.2.3.4 , 10.0.0.1, 10.0.0.2")));
+        assertEquals("1.2.3.4", ServletUtils.getIpAddr());
+    }
+
+    @Test
     public void testIpAddrFallsBackToRemoteAddr() {
         bind(fakeRequest("http://h/x", "/x", "10.0.0.2", new HashMap<String, String>()));
         assertEquals("10.0.0.2", ServletUtils.getIpAddr());

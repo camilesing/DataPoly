@@ -57,7 +57,20 @@ public final class ServletUtils {
             log.error("get client IP address error: ", e);
         }
 
-        return ip;
+        return firstAddress(ip);
+    }
+
+    /**
+     * The first address of a forwarded chain ({@code client, proxy1, proxy2}): the whole chain used to be
+     * recorded, truncated to the column's 64 characters — a display value only (AGENTS.md: the audit record
+     * shows the first segment of X-Forwarded-For; it never takes part in a decision).
+     */
+    private static String firstAddress(String value) {
+        if (null == value) {
+            return null;
+        }
+        int comma = value.indexOf(',');
+        return (comma < 0 ? value : value.substring(0, comma)).trim();
     }
 
 }
