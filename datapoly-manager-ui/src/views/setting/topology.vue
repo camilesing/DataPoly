@@ -225,7 +225,12 @@ export default {
 
     renderChart () {
       if (!this.chart) return;
-      if (this.nodes.length === 0) return;
+      if (this.nodes.length === 0) {
+        // the nodes are gone (every executor went offline): without this the last picture stayed on the
+        // canvas under the "no data" overlay
+        this.chart.clear();
+        return;
+      }
 
       const chartDom = this.$refs.topologyChart;
       const height = chartDom ? chartDom.clientHeight : 600;

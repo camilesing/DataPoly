@@ -15,7 +15,7 @@ const REFRESHED = 'setting.refreshSuccess'
 /** The page asking for the topology and getting `answer`: a response body, or an Error to reject with. */
 function pageOf (answer) {
   return Object.assign(view.data(), methods, {
-    chart: { setOption: vi.fn() },
+    chart: { setOption: vi.fn(), clear: vi.fn() },
     $refs: { topologyChart: { clientWidth: 900, clientHeight: 600 } },
     $t: key => key,
     $message: vi.fn(),
