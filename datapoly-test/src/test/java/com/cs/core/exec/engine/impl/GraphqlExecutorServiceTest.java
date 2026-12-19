@@ -236,9 +236,14 @@ public class GraphqlExecutorServiceTest {
         cacheField.setAccessible(true);
         Map<String, Object> cache = (Map<String, Object>) cacheField.get(null);
         Assert.assertEquals(3, usersOf(execute("{ users { name } }", null)).size());
-        int afterFirst = cache.size();
+        // the compiled instances themselves: a rebuild under the same key leaves the size unchanged
+        Map<String, Object> compiled = new HashMap<>(cache);
+        Assert.assertFalse(compiled.isEmpty());
         Assert.assertEquals(3, usersOf(execute("{ users { name } }", null)).size());
-        Assert.assertEquals("identical SDL must reuse the compiled schema", afterFirst, cache.size());
+        Assert.assertEquals(compiled.size(), cache.size());
+        for (Map.Entry<String, Object> entry : compiled.entrySet()) {
+            Assert.assertSame("identical SDL must reuse the compiled schema", entry.getValue(), cache.get(entry.getKey()));
+        }
     }
 
     // ------------------------------------------------------------------ error/edge extensions
