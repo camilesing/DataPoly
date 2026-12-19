@@ -357,6 +357,7 @@ public class ApiAssignmentService {
     }
 
     public Long createAssignment(ApiAssignmentSaveRequest request) {
+        request.setPath(normalizePath(request.getPath()));
         if (StringUtils.isBlank(request.getPath()) || null == request.getMethod()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.path.or.method.required");
         }
@@ -403,10 +404,6 @@ public class ApiAssignmentService {
         if (null == request.getCacheKeyType()) {
             request.setCacheKeyType(CacheKeyTypeEnum.NONE);
         }
-        while (request.getPath().startsWith("/")) {
-            request.setPath(request.getPath().substring(1));
-        }
-
         if (request.getCacheKeyType().isUseCache()) {
             if (Optional.ofNullable(request.getCacheExpireSeconds()).orElse(0L) <= 0) {
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.invalid.cache.expire.seconds");
@@ -457,6 +454,7 @@ public class ApiAssignmentService {
     }
 
     public void updateAssignment(ApiAssignmentSaveRequest request) {
+        request.setPath(normalizePath(request.getPath()));
         if (StringUtils.isBlank(request.getPath()) || null == request.getMethod()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.path.or.method.required");
         }
@@ -467,7 +465,8 @@ public class ApiAssignmentService {
         if (exists.getMethod() != request.getMethod()) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.cannot.update.method");
         }
-        if (!StringUtils.equals(exists.getPath(), request.getPath())) {
+        // rows written before this normalization kept their leading slash: both sides are read without it
+        if (!StringUtils.equals(normalizePath(exists.getPath()), request.getPath())) {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.cannot.update.path");
         }
         if (CollectionUtils.isEmpty(request.getContextList())) {
@@ -826,6 +825,21 @@ public class ApiAssignmentService {
         response.setOnline(Objects.equals(commitEntity.getId(), currCommitId));
         response.setCreateTime(commitEntity.getCreateTime());
         return response;
+    }
+
+    /**
+     * The one spelling of a stored path: no leading slash. Applied first thing on create and on update, so
+     * the duplicate lookup, the insert and the "path unchanged" comparison all read the same value — the
+     * lookup used to see the raw "/orders" while the row held "orders", the lookup passed and the insert
+     * then hit the unique key as a 500.
+     */
+    private static String normalizePath(String path) {
+        String value = StringUtils.defaultString(path);
+        int start = 0;
+        while (start < value.length() && '/' == value.charAt(start)) {
+            start++;
+        }
+        return value.substring(start);
     }
 
     public List<VersionCommitResponse> listVersions(Long bizId) {

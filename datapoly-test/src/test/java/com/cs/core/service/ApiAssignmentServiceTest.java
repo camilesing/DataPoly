@@ -1356,6 +1356,48 @@ public class ApiAssignmentServiceTest {
                 harness.service.showVersion(100L).getOnline());
     }
 
+    /**
+     * Stored paths carry no leading slash. The duplicate lookup used to read the raw request path while
+     * the insert used the stripped one: "/dup" passed the lookup and then hit the unique key as a 500. And
+     * an update that sent the stored path back with a leading slash was refused as a path change.
+     */
+    @Test
+    public void createAndUpdateReadOneNormalizedPath() {
+        Harness harness = new Harness();
+        ApiAssignmentSaveRequest request = validCreateRequest();
+        request.setPath("/orders/query");
+        harness.service.createAssignment(request);
+        Assert.assertEquals("orders/query", harness.assignment.lastUkPath);
+        Assert.assertEquals("orders/query", harness.assignment.inserted.get(0).getPath());
+
+        harness.assignment.byUk = ApiAssignments.stored(5L, request.getMethod(), "orders/query");
+        request.setPath("//orders/query");
+        try {
+            harness.service.createAssignment(request);
+            Assert.fail("the duplicate must be found through the normalized path");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_RESOURCE_ALREADY_EXISTS, e.getCode());
+        }
+
+        harness.assignment.byId = ApiAssignments.stored(7L, HttpMethodEnum.GET, "orders/query");
+        ApiAssignmentSaveRequest update = validUpdateRequest();
+        update.setId(7L);
+        update.setMethod(HttpMethodEnum.GET);
+        update.setPath("/orders/query");
+        harness.service.updateAssignment(update);
+        Assert.assertEquals("the update compares the same spelling on both sides", 1, harness.assignment.updated.size());
+
+        ApiAssignmentSaveRequest bare = validUpdateRequest();
+        bare.setId(7L);
+        bare.setMethod(HttpMethodEnum.GET);
+        bare.setPath("///");
+        try {
+            harness.service.updateAssignment(bare);
+            Assert.fail("a path of nothing but slashes is no path");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+    }
 
     @Test
     public void revertVersionRestoresSnapshotOntoTheAssignment() {
@@ -2504,6 +2546,8 @@ public class ApiAssignmentServiceTest {
     private static final class FakeAssignmentDao extends ApiAssignmentDao {
         ApiAssignmentEntity byId;
         ApiAssignmentEntity byUk;
+        /** The path the last uniqueness lookup was asked for. */
+        String lastUkPath;
         List<ApiAssignmentEntity> searchResult = Collections.emptyList();
         final List<ApiAssignmentEntity> inserted = new ArrayList<>();
         final List<ApiAssignmentEntity> updated = new ArrayList<>();
@@ -2521,6 +2565,7 @@ public class ApiAssignmentServiceTest {
 
         @Override
         public ApiAssignmentEntity getByUk(HttpMethodEnum method, String path) {
+            lastUkPath = path;
             return byUk;
         }
 
