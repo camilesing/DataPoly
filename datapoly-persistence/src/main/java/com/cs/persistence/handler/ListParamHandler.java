@@ -58,6 +58,9 @@ public class ListParamHandler extends BaseTypeHandler<List<ItemParam>> {
         if (str == null || str.isEmpty()) {
             return new ArrayList<>();
         }
-        return JsonUtils.toBeanList(str, ItemParam.class);
+        List<ItemParam> list = JsonUtils.toBeanList(str, ItemParam.class);
+        // the text "null" (a JSON null written by an older version or by hand) deserializes to null: it
+        // names no elements, so it reads as the empty list, like the SQL NULL beside it
+        return null == list ? new ArrayList<>() : list;
     }
 }

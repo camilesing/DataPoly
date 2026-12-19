@@ -50,7 +50,8 @@ public class ListParamHandlerTest {
         assertNull("sql null must map to null", handler.getNullableResult(ResultSets.row("col", null, true), "col"));
         assertTrue("empty string maps to empty list",
                 handler.getNullableResult(ResultSets.row("col", "", false), "col").isEmpty());
-        assertTrue("non-null json null-string maps to empty list",
-                handler.getNullableResult(ResultSets.row("col", null, false), "col").isEmpty());
+        // the real shape: a non-null column holding the 4-character JSON text null, not a Java null
+        assertTrue("a json null text maps to an empty list",
+                handler.getNullableResult(ResultSets.row("col", "null", false), "col").isEmpty());
     }
 }
