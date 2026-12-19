@@ -290,7 +290,9 @@ export default {
     formRules () {
       return {
         username: [
-          { required: true, message: this.$t('userManage.usernameRequired'), trigger: "blur" }
+          { required: true, message: this.$t('userManage.usernameRequired'), trigger: "blur" },
+          // the backend's rule (SystemUserCreateRequest): letters, digits and underscore, 3-64
+          { pattern: /^[a-zA-Z0-9_]{3,64}$/, message: this.$t('userManage.usernamePattern'), trigger: "blur" }
         ],
         password: [
           { required: true, message: this.$t('userManage.passwordRequired'), trigger: "blur" },

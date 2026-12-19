@@ -120,11 +120,11 @@ export default {
         ],
         newPassword: [
           { required: true, message: this.$t('user.newPasswordRequired'), trigger: "blur" },
-          { min: 8, message: this.$t('user.passwordMinLength'), trigger: "blur" }
+          { min: 8, max: 64, message: this.$t('user.passwordMinLength'), trigger: "blur" }
         ],
         confirmPassword: [
           { required: true, message: this.$t('user.confirmPasswordRequired'), trigger: "blur" },
-          { min: 8, message: this.$t('user.passwordMinLength'), trigger: "blur" },
+          { min: 8, max: 64, message: this.$t('user.passwordMinLength'), trigger: "blur" },
           {
             validator: (rule, value, callback) => {
               if (value !== this.pwdModify.newPassword) {

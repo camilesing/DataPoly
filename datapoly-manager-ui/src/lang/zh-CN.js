@@ -124,6 +124,7 @@ export default {
     defaultMode: '默认',
     defaultNote: '「默认」的模块不保存配置，按默认只读（可查看列表与详情）；切到「自定义」后按勾选精确生效，一个都不勾即完全无权限（连查看也没有）。X=调试/预览/执行类操作',
     usernameRequired: '请输入用户名',
+    usernamePattern: '用户名仅支持字母、数字、下划线，长度 3-64 位',
     passwordRequired: '请输入密码',
     passwordLength: '密码长度须为 8-64 位',
     roleRequired: '请选择角色',

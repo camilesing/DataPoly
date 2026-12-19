@@ -124,6 +124,7 @@ export default {
     defaultMode: 'Default',
     defaultNote: 'A module left on "Default" is not saved and stays read-only (list and detail). With "Custom" on, exactly the checked actions apply — none checked means no permission at all, viewing included. X = debug/preview/execute',
     usernameRequired: 'Username is required',
+    usernamePattern: 'Letters, digits and underscore only, 3-64 characters',
     passwordRequired: 'Password is required',
     passwordLength: 'Password must be 8-64 characters',
     roleRequired: 'Role is required',
