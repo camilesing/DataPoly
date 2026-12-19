@@ -91,6 +91,18 @@ public class AccessLogCleanServiceTest {
     }
 
     /** A large table is drained by repeated bounded statements, never by one unbounded delete. */
+    /** 0 or fewer days puts the cutoff at or past the present: the sweep would delete the whole table. */
+    @Test
+    public void nonPositiveRetentionSkipsTheSweep() {
+        for (int days : new int[]{0, -1}) {
+            DataTaskTestSupport.setField(service, "cleanJobLogDays", days);
+            assertEquals(0L, service.sweepInBatches());
+        }
+        DataTaskTestSupport.setField(service, "cleanJobLogDays", null);
+        assertEquals(0L, service.sweepInBatches());
+        assertTrue("nothing was deleted", recorder.daysArguments.isEmpty());
+    }
+
     @Test
     public void sweepLoopsUntilABatchComesBackShort() {
         recorder.deletedPerBatch.addAll(Arrays.asList(5000, 5000, 5000, 1200));

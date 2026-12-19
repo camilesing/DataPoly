@@ -59,6 +59,12 @@ public class AccessLogCleanService {
      */
     long sweepInBatches() {
         int batchSize = (null == cleanBatchSize || cleanBatchSize <= 0) ? DEFAULT_BATCH_SIZE : cleanBatchSize;
+        if (null == cleanJobLogDays || cleanJobLogDays <= 0) {
+            // the cutoff is "now minus days": 0 or less puts it at or past the present, and the sweep would
+            // delete the whole access record — a mistyped property must not empty the audit table
+            log.error("access.log.clean.days is {}: not a positive number, the sweep is skipped", cleanJobLogDays);
+            return 0L;
+        }
         long removed = 0L;
         while (true) {
             int deleted = accessRecordMapper.deleteHistoryBatch(cleanJobLogDays, batchSize);
