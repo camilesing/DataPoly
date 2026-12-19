@@ -77,6 +77,11 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column prop="tokenAlive"
+                         :label="$t('setting.tokenLife')"
+                         :formatter="stringFormatTokenAlive"
+                         show-overflow-tooltip
+                         min-width="18%"></el-table-column>
         <el-table-column prop="createTime"
                          :label="$t('setting.createTime')"
                          min-width="18%">
@@ -408,6 +413,14 @@ export default {
         return this.$t('setting.onceExpire');
       } else if (row.expireDuration === "TIME_VALUE") {
         return row.expireAtStr;
+      }
+      return "-";
+    },
+    stringFormatTokenAlive (row, column) {
+      if (row.tokenAlive === "LONGEVITY") {
+        return this.$t('setting.longTerm');
+      } else if (row.tokenAlive === "PERIOD") {
+        return this.$t('setting.shortTerm');
       }
       return "-";
     },
