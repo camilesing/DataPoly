@@ -703,6 +703,8 @@ public class AuthenticationFilterTest {
     public void testUnsupportedHttpMethodIsRefusedBeforeAnythingIsLookedUp() throws Exception {
         onlineRecorder.stub("selectOne", entity(true, false, false));
         for (String method : new String[]{"OPTIONS", "PATCH", "PROPFIND"}) {
+            // a fresh response each time: the mock keeps what was written before
+            response = new MockHttpServletResponse();
             filter.doFilter(request("/api/ping", method, new HashMap<String, String>()), response, chain());
             assertEquals(method, 405, response.getStatus());
             assertTrue(ServletTestSupport.body(response).contains("ERROR_METHOD_NOT_ALLOWED"));
