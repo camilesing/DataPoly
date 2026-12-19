@@ -177,9 +177,7 @@ public class McpServerSession implements McpSession {
                 McpSchema.JSONRPCRequest request = (McpSchema.JSONRPCRequest) message;
                 logger.debug("Received request: {}", request);
                 return handleIncomingRequest(request).onErrorResume(error -> {
-                    McpSchema.JSONRPCResponse errorResponse = new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.getId(), null,
-                            new McpSchema.JSONRPCResponse.JSONRPCError(McpSchema.ErrorCodes.INTERNAL_ERROR,
-                                    error.getMessage(), null));
+                    McpSchema.JSONRPCResponse errorResponse = errorResponse(request.getId(), error);
                     // TODO: Should the error go to SSE or back as POST return?
                     return this.transport.sendMessage(errorResponse).then(Mono.empty());
                 }).flatMap(this.transport::sendMessage);
@@ -226,16 +224,52 @@ public class McpServerSession implements McpSession {
                             new McpSchema.JSONRPCResponse.JSONRPCError(McpSchema.ErrorCodes.METHOD_NOT_FOUND,
                                     error.getMessage(), error.getData())));
                 }
+                // Local change (datapoly security review): the state was written and never read. Before
+                // notifications/initialized the exchange does not exist, so this used to wait on a sink that
+                // never emitted: the request never completed, and the transport thread blocked on it for its
+                // whole wait (60 s on the WebMvc transports) before answering 500. The spec's answer is -32002.
+                if (STATE_INITIALIZED != this.state.get()) {
+                    logger.warn("Refusing {} before the session is initialized", request.getMethod());
+                    return Mono.just(new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.getId(), null,
+                            new McpSchema.JSONRPCResponse.JSONRPCError(SERVER_NOT_INITIALIZED,
+                                    "Server not initialized", null)));
+                }
 
                 resultMono = this.exchangeSink.asMono().flatMap(exchange -> handler.handle(exchange, request.getParams()));
             }
             return resultMono
                     .map(result -> new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.getId(), result, null))
-                    .onErrorResume(error -> Mono.just(new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.getId(),
-                            null, new McpSchema.JSONRPCResponse.JSONRPCError(McpSchema.ErrorCodes.INTERNAL_ERROR,
-                            error.getMessage(), null)))); // TODO: add error message
-            // through the data field
+                    .onErrorResume(error -> Mono.just(errorResponse(request.getId(), error)));
         });
+    }
+
+    /** The JSON-RPC "Server not initialized" code of the spec; {@link McpSchema.ErrorCodes} has no constant for it. */
+    private static final int SERVER_NOT_INITIALIZED = -32002;
+
+    /**
+     * The error answer for a failed request. Local change (datapoly security review): the exception's own
+     * message used to be echoed to the client — a missing or malformed {@code params} came back as
+     * "Cannot invoke CallToolRequest.getName() because callToolRequest is null", a serializer or driver
+     * text likewise. Only a deliberate {@link McpError} keeps its message; bad parameters answer
+     * "Invalid params", everything else "Internal error", and the detail stays in the log.
+     */
+    private static McpSchema.JSONRPCResponse errorResponse(Object id, Throwable error) {
+        int code;
+        String message;
+        if (error instanceof McpError) {
+            code = McpSchema.ErrorCodes.INVALID_PARAMS;
+            message = error.getMessage();
+        } else if (error instanceof IllegalArgumentException || error instanceof NullPointerException
+                || error instanceof ClassCastException) {
+            code = McpSchema.ErrorCodes.INVALID_PARAMS;
+            message = "Invalid params";
+        } else {
+            code = McpSchema.ErrorCodes.INTERNAL_ERROR;
+            message = "Internal error";
+        }
+        logger.warn("A request is answered with {} ({}): {}", message, code, error.toString());
+        return new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, id, null,
+                new McpSchema.JSONRPCResponse.JSONRPCError(code, message, null));
     }
 
     /**
@@ -255,6 +289,11 @@ public class McpServerSession implements McpSession {
             NotificationHandler handler = notificationHandlers.get(notification.getMethod());
             if (handler == null) {
                 logger.error("No handler registered for notification method: {}", notification.getMethod());
+                return Mono.empty();
+            }
+            // no exchange before notifications/initialized (see handleIncomingRequest): dropped, not waited on
+            if (STATE_INITIALIZED != this.state.get()) {
+                logger.warn("Dropping {} before the session is initialized", notification.getMethod());
                 return Mono.empty();
             }
             return this.exchangeSink.asMono().flatMap(exchange -> handler.handle(exchange, notification.getParams()));

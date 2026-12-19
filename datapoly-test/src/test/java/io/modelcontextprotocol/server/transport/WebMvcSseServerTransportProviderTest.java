@@ -292,6 +292,63 @@ public class WebMvcSseServerTransportProviderTest {
         assertFalse("a malformed message costs no session", stream.completed);
     }
 
+    /**
+     * Every refusal is a JSON-RPC error object with a fixed sentence. The transports used to answer with a
+     * bare McpError, which the MVC converter serialized as a Throwable bean — stack frames, class names and
+     * the exception's own text included — to any caller, token or not.
+     */
+    @Test
+    public void errorBodiesAreJsonRpcErrorsThatCarryNoThrowableDetail() throws Exception {
+        FakeTokens tokens = new FakeTokens();
+        tokens.issue(DATA_TOKEN, false);
+        Harness data = new Harness(tokens, false);
+
+        ServerResponse missing = data.connectResponse(null);
+        assertEquals(401, missing.statusCode().value());
+        McpSchema.JSONRPCResponse.JSONRPCError error = WebMvcJsonRpcErrors.errorOf(missing);
+        assertEquals("MCP token missing", error.getMessage());
+        String rendered = new ObjectMapper().writeValueAsString(((EntityResponse<?>) missing).entity());
+        assertEquals("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"MCP token missing\"}}", rendered);
+        assertFalse("no stack frame reaches the caller", rendered.contains("stackTrace"));
+
+        ServerResponse unknown = data.provider.handleMessage(
+                request(Collections.singletonMap("sessionId", "no-such-session"), TOOLS_LIST));
+        assertEquals(-32600, WebMvcJsonRpcErrors.errorOf(unknown).getCode());
+    }
+
+    /**
+     * A request that arrives before notifications/initialized used to wait on an exchange that never
+     * comes: the request never completed, and the POST behind it held the worker thread until the
+     * transport's wait ran out. It now gets the spec's answer at once, on the stream, and the session
+     * stays usable.
+     */
+    @Test
+    public void aRequestBeforeInitializationIsRefusedAtOnceWithServerNotInitialized() {
+        FakeTokens tokens = new FakeTokens();
+        tokens.issue(DATA_TOKEN, false);
+        Harness data = new Harness(tokens, false);
+        RecordingStream stream = data.connect(DATA_TOKEN);
+        assertEquals(200, data.message(stream, INITIALIZE).statusCode().value());
+
+        long started = System.nanoTime();
+        ServerResponse refused = data.message(stream, TOOLS_LIST);
+        long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
+
+        assertEquals(200, refused.statusCode().value());
+        assertTrue("the refusal is immediate, not after the transport's wait: " + elapsedMillis + " ms",
+                elapsedMillis < 5_000L);
+        assertTrue("the refusal names the spec's code: " + stream.events,
+                stream.events.get(stream.events.size() - 1).contains("\"code\":-32002"));
+        assertEquals("nothing reached the tool", 0, data.toolCalls.get());
+        assertFalse("the session stays open", stream.completed);
+
+        // once initialized the same request is served
+        assertEquals(200, data.message(stream, INITIALIZED).statusCode().value());
+        assertEquals(200, data.message(stream, TOOLS_LIST).statusCode().value());
+        assertTrue(String.valueOf(stream.events.get(stream.events.size() - 1)),
+                stream.events.get(stream.events.size() - 1).contains("query"));
+    }
+
     @Test
     public void theTokenNeverReachesTheLog() {
         Logger logger = (Logger) LoggerFactory.getLogger(WebMvcSseServerTransportProvider.class);
