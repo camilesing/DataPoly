@@ -25,7 +25,7 @@ describe('permissions（前端权限判据唯一一份）', () => {
     expect(can('FIREWALL', 'U')).toBe(true)
   })
 
-  it('加载后按有效矩阵判定：已授予放行、未授予拒绝、未配置模块回到只读', () => {
+  it('加载后按有效矩阵判定：已授予放行、未授予拒绝、矩阵里没有的模块一律拒绝（默认只读行由后端展开）', () => {
     setAuth('role', 'USER')
     __installForTest({ DATASOURCE: ['R', 'C', 'U'] })
     expect(can('DATASOURCE', 'C')).toBe(true)
