@@ -422,14 +422,27 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
         @Override
         public Mono<Void> sendMessage(McpSchema.JSONRPCMessage message) {
             return Mono.fromRunnable(() -> {
+                String jsonText;
                 try {
-                    String jsonText = objectMapper.writeValueAsString(message);
-                    sseBuilder.id(sessionId).event(MESSAGE_EVENT_TYPE).data(jsonText);
-                    logger.debug("Message sent to session {}", sessionId);
+                    jsonText = objectMapper.writeValueAsString(message);
                 } catch (Exception e) {
-                    logger.error("Failed to send message to session {}: {}", sessionId, e.getMessage());
-                    sseBuilder.error(e);
+                    throw new IllegalStateException("Failed to serialize a message for session " + sessionId, e);
                 }
+                // Local change (datapoly security review): two responses of the same session, or a response
+                // and a list_changed broadcast, can be sent from two threads at once. The SSE builder keeps
+                // one StringBuilder per connection and writes without a lock, so interleaving the id/event
+                // and data calls of two frames corrupted both; the whole frame is built under one monitor.
+                // A failed write is reported to the session instead of being swallowed as a normal completion.
+                try {
+                    synchronized (sseBuilder) {
+                        sseBuilder.id(sessionId).event(MESSAGE_EVENT_TYPE).data(jsonText);
+                    }
+                } catch (Exception e) {
+                    // reported to the session as a failure: a normal completion here told the session the
+                    // response had been delivered when it had not been
+                    throw new IllegalStateException("Failed to send a message to session " + sessionId, e);
+                }
+                logger.debug("Message sent to session {}", sessionId);
             });
         }
 
