@@ -357,6 +357,9 @@ export default {
       this.$router.push('/interface/detail?id=' + row.apiId);
     },
     handleAdd: function () {
+      // a cancelled dialog keeps what was typed; the next "add" must start empty, as on the other pages
+      this.createform = { name: "", description: "", moduleId: null, apiId: null };
+      this.apiList = [];
       this.loadModules();
       this.createFormVisible = true;
     },
