@@ -732,6 +732,11 @@ export default {
     },
     handleUpdate: function (index, row) {
       this.updateform = JSON.parse(JSON.stringify(row));
+      // rows written by the import or the admin MCP tool carry no pool config; the dialog reads
+      // poolConfig.maximumPoolSize and failed to render for them, so "edit" did nothing at all
+      if (!this.updateform.poolConfig) {
+        this.updateform.poolConfig = {};
+      }
       this.$http.get(
         "/datapoly/manager/api/v1/datasource/" + this.updateform.type + "/drivers"
       ).then(res => {
