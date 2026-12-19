@@ -394,7 +394,7 @@ public class ApiSwaggerServiceTest {
 
         ArraySchema ratioArray = (ArraySchema) data.getProperties().get("ratio");
         assertEquals("number", ratioArray.getItems().getType());
-        assertEquals("float32", ratioArray.getItems().getFormat());
+        assertEquals("double", ratioArray.getItems().getFormat());
 
         ObjectSchema userSchema = (ObjectSchema) data.getProperties().get("user");
         assertEquals("the user", userSchema.getDescription());

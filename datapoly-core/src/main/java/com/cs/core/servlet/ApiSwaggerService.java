@@ -491,7 +491,8 @@ public class ApiSwaggerService {
                 format = "int64";
                 break;
             case DOUBLE:
-                format = "float32";
+                // a Java double is 64-bit: float32 made client generators emit a single-precision float
+                format = "double";
                 break;
             case DATE:
                 format = "date-time";
