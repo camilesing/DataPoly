@@ -35,7 +35,7 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 
 ## 四、端点防护
 
-`/token/generate` 与 `/user/login`：按 clientId/IP 限流（两处默认均 10 次/分）+ 连续失败锁定，内存实现重启清零。secret/token 比较一律 `MessageDigest.isEqual`；错误响应只回通用错误码，堆栈只进日志与 access_record。
+`/token/generate` 与 `/user/login`：按 clientId/IP 限流（缺省 10 次/分；网关对 `/token/generate` 按 IP 的外层缺省 20）+ 连续失败锁定，内存实现重启清零。secret/token 比较一律 `MessageDigest.isEqual`；错误响应只回通用错误码，堆栈只进日志与 access_record。
 
 - 终端调用方的 `apiPageSize` 上限与控制台一致（1000，`PageSizeUtils.getSizeFromParams` 静默钳制）；管理端「取全量」一律走 `src/utils/pagedFetch.js`，不要再发 `size=2147483647`。
 - 登录会话**落库**在 `DATAPOLY_LOGIN_TOKEN`，判据只有 core 的 `LoginSessionService` 一份：绝对过期、不随使用延长，TTL 缺省 7 天，manager 重启不踢人。**删行即失效**：`/user/logout`、自己改口令（保留当前会话）、`DATAPOLY_ADMIN_PASSWORD` 改了 admin 口令（全踢）。`CacheUtils` 只是读缓存，勿按 token 往里存业务对象；账号行**每请求回查**。

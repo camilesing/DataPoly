@@ -6,6 +6,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.cs.common.consts.Constants;
+import com.cs.deploy.ConfigFiles;
 import com.cs.testing.RestoreLocale;
 import com.cs.core.gateway.FirewallFilterService;
 import org.junit.After;
@@ -13,6 +14,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -26,6 +28,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Hooks;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -37,6 +40,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -265,6 +269,48 @@ public class ClientAddressFilterTest {
         filter.filter(otherClient, chain).block(Duration.ofSeconds(5));
         assertNull(otherClient.getResponse().getStatusCode());
         assertEquals(4, chain.calls.size());
+    }
+
+    /**
+     * The shipped per-IP default, pinned the way LoginGuardTest pins the login one: the @Value fallback
+     * (the field carries no initializer of its own) and the yaml default are one number, 20 — twice the
+     * executor's per-clientId 10, on purpose, since behind NAT many clients share one address — and the
+     * window admits exactly that many calls. AGENTS.md and docs/{zh,en}/agents-notes.md state both
+     * numbers; a deliberate change of the default moves this test and the docs with it.
+     */
+    @Test
+    public void shippedPerIpDefaultAgreesAcrossYamlAndFallbackAndBoundsTheWindow() throws Exception {
+        Field field = ClientAddressFilter.class.getDeclaredField("tokenRateLimitPerMinute");
+        String fallback = fallbackOf(field.getAnnotation(Value.class).value());
+        assertEquals("the shipped per-IP default", "20", fallback);
+        Map<String, Object> yaml = ConfigFiles.yaml(ConfigFiles.applicationYaml("datapoly-gateway"));
+        assertEquals("the yaml default is the @Value fallback", fallback,
+                fallbackOf(String.valueOf(yaml.get("datapoly.gateway.token-rate-limit-per-minute"))));
+        int shipped = Integer.parseInt(fallback);
+
+        firewall.loaded = true;
+        firewall.accessible = true;
+        setField(filter, "tokenRateLimitPerMinute", shipped);
+        for (int i = 0; i < shipped; i++) {
+            MockServerWebExchange exchange = exchange("POST", "/token/generate", "203.0.113.6");
+            filter.filter(exchange, chain).block(Duration.ofSeconds(5));
+            assertNull("request " + (i + 1) + " within the limit must pass",
+                    exchange.getResponse().getStatusCode());
+        }
+        assertEquals(shipped, chain.calls.size());
+
+        MockServerWebExchange oneTooMany = exchange("POST", "/token/generate", "203.0.113.6");
+        filter.filter(oneTooMany, chain).block(Duration.ofSeconds(5));
+        assertEquals("the call after a full window must be refused", 429,
+                oneTooMany.getResponse().getStatusCode().value());
+        assertEquals("the limited request must not reach the chain", shipped, chain.calls.size());
+    }
+
+    /** The default part of a NAME:default placeholder. */
+    private static String fallbackOf(String placeholder) {
+        int colon = placeholder.indexOf(':', placeholder.indexOf("$") + 1);
+        assertTrue("a placeholder with a default: " + placeholder, placeholder.startsWith("$" + "{") && colon > 0);
+        return placeholder.substring(colon + 1, placeholder.length() - 1);
     }
 
     /**

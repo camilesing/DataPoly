@@ -71,6 +71,10 @@ public class ClientAddressFilter implements GlobalFilter, Ordered {
 
     /**
      * Per-IP per-minute rate limit for /token/generate (S4), non-blocking fixed-window implementation.
+     * The outer of two layers: the executor admits 10 per clientId+IP per minute, this one 20 per IP —
+     * deliberately the wider, because behind NAT many clients share one address and would otherwise
+     * compete for a single window. AGENTS.md and docs/{zh,en}/agents-notes.md state both numbers;
+     * ClientAddressFilterTest pins this one.
      */
     @Value("${datapoly.gateway.token-rate-limit-per-minute:20}")
     private int tokenRateLimitPerMinute;

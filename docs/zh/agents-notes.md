@@ -40,7 +40,7 @@ SQL/DSL/GraphQL → RESTful API 的数据访问中间件（Boot 3.5.x LTS + Clou
 
 ## 端点防护、会话与权限
 
-`/token/generate` 与 `/user/login`：按 clientId/IP 限流（两处默认均 10 次/分：`datapoly.gateway.token-rate-limit-per-minute` 与 `datapoly.manager.login.rate-limit-per-minute`；`LoginGuardTest` 钉住 yaml 默认 = `@Value` 回退 = 字段初值）+ 连续失败锁定，内存实现重启清零（IP 即「网络分段」里的客户端地址：可信网关之后是透传的客户端地址，不再退化成 `clientId@网关` 而被任何人锁死）。secret/token 比较一律 `MessageDigest.isEqual`；错误响应只回通用错误码，堆栈只进日志与 access_record。
+`/token/generate` 与 `/user/login`：按 clientId/IP 限流，缺省分两档——`/token/generate` 在 executor 按 clientId+IP 键缺省 10 次/分（`datapoly.executor.token.rate-limit-per-minute`），在 gateway 按 IP 的外层缺省 20 次/分（`datapoly.gateway.token-rate-limit-per-minute`），`/user/login` 按 IP 缺省 10 次/分（`datapoly.manager.login.rate-limit-per-minute`）；`LoginGuardTest` 与 `ClientAddressFilterTest` 各自钉住 yaml 默认 = `@Value` 回退 = 字段初值。网关外层刻意是 executor 的两倍：经 NAT 访问时多个客户端共用一个 IP，若同为 10 它们会挤占同一个窗口而误触 429；按部署经 `DATAPOLY_GATEWAY_TOKEN_RATE_LIMIT_PER_MINUTE` 调整，改缺省时 AGENTS.md 与对应测试一起动。再加连续失败锁定，内存实现重启清零（IP 即「网络分段」里的客户端地址：可信网关之后是透传的客户端地址，不再退化成 `clientId@网关` 而被任何人锁死）。secret/token 比较一律 `MessageDigest.isEqual`；错误响应只回通用错误码，堆栈只进日志与 access_record。
 
 - 终端调用方的 `apiPageSize` 上限与控制台一致（1000，`PageSizeUtils.getSizeFromParams` 静默钳制，`total` 不受影响）；管理端的下拉/筛选「取全量」一律走 `src/utils/pagedFetch.js`（每页 50 条循环翻完），不要再发 `size=2147483647`。
 

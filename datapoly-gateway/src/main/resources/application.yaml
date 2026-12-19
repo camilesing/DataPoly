@@ -59,7 +59,7 @@ spring:
 
 datapoly:
   gateway:
-    # /token/generate 每 IP 限流（S4）
+    # /token/generate 每 IP 限流（S4）：网关外层缺省 20，executor 内层按 clientId 缺省 10；NAT 后多客户端共用一个 IP，外层刻意更宽
     token-rate-limit-per-minute: ${DATAPOLY_GATEWAY_TOKEN_RATE_LIMIT_PER_MINUTE:20}
     # 防火墙规则加载失败退避（A6）：未加载成功时的重试间隔，窗口内 fail-closed 返回 503
     firewall:
