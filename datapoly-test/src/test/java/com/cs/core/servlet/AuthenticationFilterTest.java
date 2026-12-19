@@ -693,12 +693,25 @@ public class AuthenticationFilterTest {
         assertTrue(record.getException().startsWith("boom detail"));
     }
 
+    /**
+     * A method no definition can have (PATCH, OPTIONS, TRACE, PROPFIND...) is refused before anything is
+     * looked up, authenticated, counted or recorded. It used to be read as GET: an OPTIONS probe of a
+     * closed path ran the whole authentication of the GET on that path and consumed a one-shot token, and
+     * an open path was passed to the servlet, which answers 405 on its own.
+     */
     @Test
-    public void testUnknownHttpMethodFallsBackToGet() throws Exception {
-        onlineRecorder.stub("selectOne", (Object) null, entity(true, false, false));
-        filter.doFilter(request("/api/missing", "PROPFIND", new HashMap<String, String>()), response, chain());
-        assertEquals(404, response.getStatus());
-        filter.doFilter(request("/api/ping2", "PROPFIND", new HashMap<String, String>()), response, chain());
+    public void testUnsupportedHttpMethodIsRefusedBeforeAnythingIsLookedUp() throws Exception {
+        onlineRecorder.stub("selectOne", entity(true, false, false));
+        for (String method : new String[]{"OPTIONS", "PATCH", "PROPFIND"}) {
+            filter.doFilter(request("/api/ping", method, new HashMap<String, String>()), response, chain());
+            assertEquals(method, 405, response.getStatus());
+            assertTrue(ServletTestSupport.body(response).contains("ERROR_METHOD_NOT_ALLOWED"));
+        }
+        assertEquals("nothing reaches the servlet", 0, chainCalls.get());
+
+        // the queued answer is still there: none of the three calls looked anything up (each lookup
+        // would have consumed it), so the GET behind the same path still finds its definition
+        filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
         assertEquals(1, chainCalls.get());
     }
 

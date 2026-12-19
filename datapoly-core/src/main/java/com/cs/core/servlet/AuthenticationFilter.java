@@ -88,8 +88,16 @@ public class AuthenticationFilter implements Filter {
         }
         String path = requestUri.length() > Constants.API_PATH_PREFIX.length() + 2
                 ? requestUri.substring(Constants.API_PATH_PREFIX.length() + 2) : "";
-        HttpMethodEnum method = Optional.ofNullable(HttpMethodEnum.of(request.getMethod().toUpperCase()))
-                .orElse(HttpMethodEnum.GET);
+        HttpMethodEnum method = HttpMethodEnum.of(request.getMethod().toUpperCase());
+        if (null == method) {
+            // PATCH, OPTIONS, TRACE...: no definition can exist for them and the servlet answers 405 itself,
+            // so they are turned away before anything is looked up, authenticated, counted or recorded — an
+            // OPTIONS probe used to run the whole authentication of the GET on the same path and consume a
+            // one-shot token
+            ResponseWriteUtils.writeError(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED,
+                    ResponseErrorCode.ERROR_METHOD_NOT_ALLOWED, request.getMethod().toUpperCase());
+            return;
+        }
         // Local short-TTL metadata cache (A2): deploys/offlines take effect within one TTL at most; negative results (404 path) are also cached
         ApiAssignmentEntity apiConfigEntity = executorMetadataCache.getApiAssignment(method, path,
                 () -> apiOnlineDao.getByUk(method, path));
