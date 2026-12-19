@@ -143,6 +143,38 @@ public class WebMvcStreamHttpServerProviderTest {
         assertEquals(-32601, readError(response).path("code").asInt());
     }
 
+    /**
+     * A tool that fails used to escape as an HTTP 500 with a non-JSON-RPC body, so the client never got an
+     * answer for that id, and the exception's text went out with it. It now gets a JSON-RPC internal error
+     * under 200, as the SSE transport answers the same case; the exception's text stays in the log.
+     */
+    @Test
+    public void aToolThatFailsIsAJRpcInternalErrorUnder200NotA500() throws Exception {
+        McpSyncServer server = McpServer.sync(new NoopTransportProvider())
+                .serverInfo("test-server", "1.0.0")
+                .capabilities(McpSchema.ServerCapabilities.builder().tools(true).build())
+                .build();
+        server.addTool(new McpServerFeatures.SyncToolSpecification(
+                new McpSchema.Tool("broken", "a tool that fails", "{\"type\":\"object\"}"),
+                (exchange, arguments) -> {
+                    throw new IllegalStateException("driver detail s3cret-91ab");
+                }));
+        WebMvcStreamHttpServerProvider failing = new WebMvcStreamHttpServerProvider(MAPPER, new FixedAuthChecker(), "/mcp", server);
+        Map<String, String> params = new HashMap<>();
+        params.put("token", GOOD_TOKEN);
+
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\","
+                + "\"params\":{\"name\":\"broken\",\"arguments\":{}}}";
+        ServerResponse response = failing.handlePost(
+                request(Collections.singletonMap("Accept", "application/json, text/event-stream"), params, body));
+
+        assertEquals(200, response.statusCode().value());
+        JsonNode error = readError(response);
+        assertEquals(-32603, error.path("code").asInt());
+        assertEquals("Tool 'broken' failed", error.path("message").asText());
+        assertFalse("the exception's text stays in the log", renderBody(response).contains("s3cret"));
+    }
+
     @Test
     public void bareRequestWithoutAnyVersionMarkerIsServedAsLegacy() throws Exception {
         String body = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\","

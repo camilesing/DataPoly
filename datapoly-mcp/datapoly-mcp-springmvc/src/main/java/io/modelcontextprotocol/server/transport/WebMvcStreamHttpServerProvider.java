@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.AsyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
-import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse;
@@ -158,7 +157,8 @@ public class WebMvcStreamHttpServerProvider {
             return handleLegacy(root, method, requestId(idNode));
         } catch (Exception e) {
             log.error("Error handling message: {}", e.getMessage(), e);
-            return ServerResponse.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new McpError(e.getMessage()));
+            // the exception's text stays in the log; the caller gets the code and a fixed sentence
+            return WebMvcJsonRpcErrors.of(HttpStatus.INTERNAL_SERVER_ERROR, McpSchema.ErrorCodes.INTERNAL_ERROR, "Internal error");
         }
     }
 
@@ -316,9 +316,26 @@ public class WebMvcStreamHttpServerProvider {
         if (!toolSpecification.isPresent()) {
             return ToolCallOutcome.failure("Tool not found: '" + callRequest.getName() + "'");
         }
-        McpSchema.CallToolResult result = toolSpecification.get().getCall()
-                .apply(null, callRequest.getArguments())
-                .block(TOOL_CALL_TIMEOUT);
+        // Local change (datapoly security review): a tool that fails, or one still running when the wait
+        // runs out, used to escape as an HTTP 500 with a non-JSON-RPC body, so the client never received an
+        // answer for that id. It now gets the JSON-RPC error the SSE transport answers in the same case.
+        McpSchema.CallToolResult result;
+        try {
+            result = toolSpecification.get().getCall()
+                    .apply(null, callRequest.getArguments())
+                    .block(TOOL_CALL_TIMEOUT);
+        } catch (IllegalStateException e) {
+            if (String.valueOf(e.getMessage()).contains("Timeout on blocking read")) {
+                log.warn("Tool '{}' ran past the {} ms wait", callRequest.getName(), TOOL_CALL_TIMEOUT.toMillis());
+                return ToolCallOutcome.failure(McpSchema.ErrorCodes.INTERNAL_ERROR,
+                        "Tool '" + callRequest.getName() + "' timed out after " + TOOL_CALL_TIMEOUT.toSeconds() + "s");
+            }
+            log.error("Tool '{}' failed", callRequest.getName(), e);
+            return ToolCallOutcome.failure(McpSchema.ErrorCodes.INTERNAL_ERROR, "Tool '" + callRequest.getName() + "' failed");
+        } catch (RuntimeException e) {
+            log.error("Tool '{}' failed", callRequest.getName(), e);
+            return ToolCallOutcome.failure(McpSchema.ErrorCodes.INTERNAL_ERROR, "Tool '" + callRequest.getName() + "' failed");
+        }
         return ToolCallOutcome.success(result != null ? result
                 : new McpSchema.CallToolResult(Collections.emptyList(), null));
     }
@@ -345,8 +362,8 @@ public class WebMvcStreamHttpServerProvider {
         List<MediaType> acceptHeaders = request.headers().asHttpHeaders().getAccept();
         boolean acceptable = acceptHeaders.isEmpty() || acceptHeaders.stream().anyMatch(mediaType ->
                 mediaType.includes(MediaType.APPLICATION_JSON) || mediaType.includes(MediaType.TEXT_EVENT_STREAM));
-        return acceptable ? null : ServerResponse.badRequest()
-                .body(new McpError("Invalid Accept headers; expected application/json and/or text/event-stream"));
+        return acceptable ? null : WebMvcJsonRpcErrors.of(HttpStatus.BAD_REQUEST, McpSchema.ErrorCodes.INVALID_REQUEST,
+                "Invalid Accept headers; expected application/json and/or text/event-stream");
     }
 
     private ServerResponse checkToken(ServerRequest request) {
@@ -362,10 +379,10 @@ public class WebMvcStreamHttpServerProvider {
             }
         }
         if (token == null) {
-            return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token missing"));
+            return WebMvcJsonRpcErrors.of(HttpStatus.UNAUTHORIZED, McpSchema.ErrorCodes.INVALID_REQUEST, "MCP token missing");
         }
         if (!this.serverAuthChecker.checkTokenValid(token)) {
-            return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token invalid"));
+            return WebMvcJsonRpcErrors.of(HttpStatus.UNAUTHORIZED, McpSchema.ErrorCodes.INVALID_REQUEST, "MCP token invalid");
         }
         return null;
     }
@@ -438,7 +455,7 @@ public class WebMvcStreamHttpServerProvider {
     }
 
     private static ServerResponse badRequestMcpError(String message) {
-        return ServerResponse.badRequest().body(new McpError(message));
+        return WebMvcJsonRpcErrors.of(HttpStatus.BAD_REQUEST, McpSchema.ErrorCodes.INVALID_REQUEST, message);
     }
 
     private record ToolCallOutcome(McpSchema.CallToolResult result, JSONRPCError error) {
@@ -448,8 +465,11 @@ public class WebMvcStreamHttpServerProvider {
         }
 
         static ToolCallOutcome failure(String message) {
-            return new ToolCallOutcome(null,
-                    new JSONRPCError(McpSchema.ErrorCodes.INVALID_PARAMS, message, null));
+            return failure(McpSchema.ErrorCodes.INVALID_PARAMS, message);
+        }
+
+        static ToolCallOutcome failure(int code, String message) {
+            return new ToolCallOutcome(null, new JSONRPCError(code, message, null));
         }
     }
 }

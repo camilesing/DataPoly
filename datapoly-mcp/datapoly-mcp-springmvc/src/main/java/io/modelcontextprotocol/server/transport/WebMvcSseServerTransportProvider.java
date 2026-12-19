@@ -237,7 +237,7 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
     // path without the Servlet machinery, like the handlers of WebMvcStreamHttpServerProvider.
     ServerResponse handleSseConnection(ServerRequest request) {
         if (this.isClosing) {
-            return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE).body("Server is shutting down");
+            return WebMvcJsonRpcErrors.of(HttpStatus.SERVICE_UNAVAILABLE, McpSchema.ErrorCodes.INTERNAL_ERROR, "Server is shutting down");
         }
 
         // Local change (datapoly security review): an unauthenticated connect used to answer 400. It now
@@ -248,10 +248,10 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
                 : null;
         if (null != this.serverAuthChecker) {
             if (null == accessToken) {
-                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token missing"));
+                return WebMvcJsonRpcErrors.of(HttpStatus.UNAUTHORIZED, McpSchema.ErrorCodes.INVALID_REQUEST, "MCP token missing");
             }
             if (!this.serverAuthChecker.checkTokenValid(accessToken)) {
-                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token invalid"));
+                return WebMvcJsonRpcErrors.of(HttpStatus.UNAUTHORIZED, McpSchema.ErrorCodes.INVALID_REQUEST, "MCP token invalid");
             }
         }
 
@@ -342,18 +342,18 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
     // path without the Servlet machinery, like the handlers of WebMvcStreamHttpServerProvider.
     ServerResponse handleMessage(ServerRequest request) {
         if (this.isClosing) {
-            return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE).body("Server is shutting down");
+            return WebMvcJsonRpcErrors.of(HttpStatus.SERVICE_UNAVAILABLE, McpSchema.ErrorCodes.INTERNAL_ERROR, "Server is shutting down");
         }
 
         if (!request.param("sessionId").isPresent()) {
-            return ServerResponse.badRequest().body(new McpError("Session ID missing in message endpoint"));
+            return WebMvcJsonRpcErrors.of(HttpStatus.BAD_REQUEST, McpSchema.ErrorCodes.INVALID_REQUEST, "Session ID missing in message endpoint");
         }
 
         String sessionId = request.param("sessionId").get();
         McpServerSession session = sessions.get(sessionId);
 
         if (session == null) {
-            return ServerResponse.status(HttpStatus.NOT_FOUND).body(new McpError("Session not found: " + sessionId));
+            return WebMvcJsonRpcErrors.of(HttpStatus.NOT_FOUND, McpSchema.ErrorCodes.INVALID_REQUEST, "Session not found: " + sessionId);
         }
 
         // Local change (datapoly security review): the session id alone used to be the credential here, so
@@ -368,7 +368,7 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
             if (null == accessToken || !this.serverAuthChecker.checkTokenValid(accessToken)) {
                 logger.warn("Refusing a message of SSE session {}: its token is no longer valid", sessionId);
                 removeSession(sessionId);
-                return ServerResponse.status(HttpStatus.UNAUTHORIZED).body(new McpError("MCP token invalid"));
+                return WebMvcJsonRpcErrors.of(HttpStatus.UNAUTHORIZED, McpSchema.ErrorCodes.INVALID_REQUEST, "MCP token invalid");
             }
         }
 
@@ -383,10 +383,11 @@ public class WebMvcSseServerTransportProvider implements McpServerTransportProvi
             return ServerResponse.ok().build();
         } catch (IllegalArgumentException | IOException e) {
             logger.error("Failed to deserialize message: {}", e.getMessage());
-            return ServerResponse.badRequest().body(new McpError("Invalid message format"));
+            return WebMvcJsonRpcErrors.of(HttpStatus.BAD_REQUEST, McpSchema.ErrorCodes.INVALID_REQUEST, "Invalid message format");
         } catch (Exception e) {
-            logger.error("Error handling message: {}", e.getMessage());
-            return ServerResponse.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new McpError(e.getMessage()));
+            logger.error("Error handling message", e);
+            // the exception's text stays in the log; the caller gets the code and a fixed sentence
+            return WebMvcJsonRpcErrors.of(HttpStatus.INTERNAL_SERVER_ERROR, McpSchema.ErrorCodes.INTERNAL_ERROR, "Internal error");
         }
     }
 

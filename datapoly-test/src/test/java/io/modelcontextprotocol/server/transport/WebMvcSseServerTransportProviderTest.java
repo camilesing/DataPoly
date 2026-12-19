@@ -584,13 +584,9 @@ public class WebMvcSseServerTransportProviderTest {
         return request(Collections.singletonMap("sessionId", stream.sessionId()), body);
     }
 
-    /** The text an {@link McpError} body carries, without rendering the response. */
+    /** The message of the JSON-RPC error an error answer carries; the body is never a bare {@link McpError}. */
     private static String errorText(ServerResponse response) {
-        assertTrue("expected a body on the " + response.statusCode() + " answer",
-                response instanceof EntityResponse);
-        Object body = ((EntityResponse<?>) response).entity();
-        assertEquals(McpError.class, body.getClass());
-        return ((McpError) body).getMessage();
+        return WebMvcJsonRpcErrors.errorOf(response).getMessage();
     }
 
     /** A GET to the SSE endpoint carrying only query parameters. */
