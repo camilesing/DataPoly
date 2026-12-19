@@ -73,9 +73,12 @@ public class RedisCodecTest {
     }
 
     @Test
-    public void keysAreEncodedAsTheStringCommandsEncodeThem() {
-        // an entry written by the previous version stays where it was put
-        assertEquals("demo#k", new String(RedisCodec.utf8("demo#k"), StandardCharsets.UTF_8));
+    public void keysAreEncodedAsUtf8() {
+        // a non-ASCII key: the ASCII round trip held for any ASCII-compatible charset and proved nothing
+        // (the cache#key layout itself is covered by RedisDistributedCacheTest)
+        String key = "演示#键";
+        assertArrayEquals(key.getBytes(StandardCharsets.UTF_8), RedisCodec.utf8(key));
+        assertEquals(key, new String(RedisCodec.utf8(key), StandardCharsets.UTF_8));
     }
 
     @Test
