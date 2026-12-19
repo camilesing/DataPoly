@@ -33,7 +33,7 @@ public class ItemParam extends BaseParam {
 
     public void checkValid(HttpMethodEnum method) {
         if (StringUtils.isBlank(getName())) {
-            throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.name.blank");
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.name.blank");
         }
         if (getType() == ParamTypeEnum.OBJECT) {
             if (!method.isHasBody()) {
@@ -43,7 +43,7 @@ public class ItemParam extends BaseParam {
             if (null != children && children.size() > 0) {
                 for (BaseParam param : children) {
                     if (StringUtils.isBlank(param.getName())) {
-                        throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.name.blank");
+                        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.name.blank");
                     }
                 }
             } else {

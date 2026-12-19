@@ -1030,7 +1030,7 @@ public class DataTaskServiceTest {
             service.create(request);
             Assert.fail("expected CommonException");
         } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
 
         DataTaskSaveRequest objectless = validRequest();

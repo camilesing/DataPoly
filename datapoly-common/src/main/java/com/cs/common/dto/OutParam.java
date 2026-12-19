@@ -37,17 +37,17 @@ public class OutParam implements Serializable {
 
     public void checkValid() {
         if (StringUtils.isBlank(getName())) {
-            throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.name.blank");
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.name.blank");
         }
         if (null == getType()) {
-            throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.type.null");
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.type.null");
         }
 
         if (getType() == ParamTypeEnum.OBJECT) {
             if (null != children && children.size() > 0) {
                 for (OutParam param : children) {
                     if (StringUtils.isBlank(param.getName())) {
-                        throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+                        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                                 "common.parameter.name.blank");
                     }
                 }

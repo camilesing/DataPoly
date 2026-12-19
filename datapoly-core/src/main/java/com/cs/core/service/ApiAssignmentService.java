@@ -149,11 +149,12 @@ public class ApiAssignmentService {
         if (!CollectionUtils.isEmpty(request.getParamValues())) {
             List<ParamValue> invalidArgs = new ArrayList<>();
             for (ParamValue paramValue : request.getParamValues()) {
+                // the caller's own input is wrong: an argument error (400), not an internal one (500)
                 if (StringUtils.isBlank(paramValue.getName())) {
-                    throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.name.blank");
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.name.blank");
                 }
                 if (Objects.isNull(paramValue.getType())) {
-                    throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.parameter.type.null");
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.parameter.type.null");
                 }
                 if (paramValue.getType().isObject()) {
                     if (null != paramValue.getChildren()) {

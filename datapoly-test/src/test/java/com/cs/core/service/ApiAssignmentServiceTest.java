@@ -378,7 +378,7 @@ public class ApiAssignmentServiceTest {
             harness.service.createAssignment(request);
             Assert.fail("blank param name must be rejected");
         } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
     }
 
@@ -393,7 +393,7 @@ public class ApiAssignmentServiceTest {
             harness.service.createAssignment(request);
             Assert.fail("blank output name must be rejected");
         } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
     }
 
@@ -1767,7 +1767,7 @@ public class ApiAssignmentServiceTest {
             harness.service.debugExecute(request, response().response);
             Assert.fail("blank param name must be rejected");
         } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
     }
 
@@ -1783,7 +1783,7 @@ public class ApiAssignmentServiceTest {
             harness.service.debugExecute(request, response().response);
             Assert.fail("null param type must be rejected");
         } catch (CommonException e) {
-            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
     }
 
