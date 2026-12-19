@@ -199,6 +199,32 @@ public class XmlScriptBuilder extends BaseBuilder {
         }
     }
 
+    /**
+     * A {@code #{id}} nested in an {@code <if>}, {@code <choose>} or {@code <trim>} inside the foreach body is
+     * registered by {@link #parseDynamicTags} under its own name — its parent there is not the foreach, and
+     * the body's own text does not reach into child elements. It is the loop variable all the same: folded
+     * into the collection like one written directly in the body, so {@code getParameterNames()} stops
+     * reporting a top-level parameter that does not exist at run time.
+     */
+    private void foldNestedItemReferences(Map<String, Boolean> inputParams, Set<String> namesBefore, String item,
+                                          String collection, Pattern itemLiteral) {
+        for (String param : new ArrayList<>(inputParams.keySet())) {
+            if (namesBefore.contains(param)) {
+                continue;
+            }
+            boolean itemReference = param.equals(item)
+                    || param.startsWith(item + ".") || param.startsWith(item + "[");
+            if (!itemReference) {
+                continue;
+            }
+            inputParams.remove(param);
+            String name = itemLiteral.matcher(param).replaceFirst(Matcher.quoteReplacement(collection));
+            if (!collection.equals(name)) {
+                inputParams.put(name, false);
+            }
+        }
+    }
+
     private class ForEachHandler implements NodeHandler {
 
         public ForEachHandler() {
@@ -207,6 +233,9 @@ public class XmlScriptBuilder extends BaseBuilder {
 
         @Override
         public void handleNode(XNode nodeToHandle, List<SqlNode> targetContents, Map<String, Boolean> inputParams) {
+            // what the body registers under the loop variable's own name (nested in <if>/<choose>/<trim>)
+            // is folded into the collection below; the names known before tell which ones those are
+            Set<String> namesBefore = new HashSet<>(inputParams.keySet());
             MixedSqlNode mixedSqlNode = parseDynamicTags(nodeToHandle, inputParams);
             String collection = nodeToHandle.getStringAttribute("collection");
             TemplateExpressions.check("foreach collection", collection);
@@ -228,6 +257,7 @@ public class XmlScriptBuilder extends BaseBuilder {
             storeParameter(nodeToHandle.getStringBody(), objectItems);
             // the item name is matched literally; as a regular expression "id[" was a syntax error
             Pattern itemLiteral = Pattern.compile(Pattern.quote(item));
+            foldNestedItemReferences(inputParams, namesBefore, item, collection, itemLiteral);
             for (Map.Entry<String, Boolean> entry : objectItems.entrySet()) {
                 String param = entry.getKey();
                 if (null != param && param.length() > 0) {

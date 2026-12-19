@@ -222,6 +222,27 @@ public class TemplateExpressionPolicyTest {
         assertRejectedAtSave("select ${name.getClass().getName()}");
     }
 
+    /**
+     * The loop variable nested in an {@code <if>} inside the foreach body is the loop variable all the same:
+     * it is folded into the collection like one written directly in the body. It used to be registered under
+     * its own name, so "parse parameters" reported a top-level {@code id} that does not exist at run time.
+     */
+    @Test
+    public void loopVariableNestedInAnIfFoldsIntoTheCollection() {
+        String template = "select * from t <where>"
+                + "<if test=\"ids != null and ids.size() > 0\">"
+                + "<foreach collection='ids' item='id' open='and id in (' separator=',' close=')'>"
+                + "<choose><when test='id != null'>#{id}, #{id.name}</when><otherwise>#{other}</otherwise></choose>"
+                + "</foreach></if></where> and flag = #{flag}";
+        Map<String, Boolean> names = new XmlSqlTemplate(template).getParameterNames();
+        assertFalse("no top-level loop variable: " + names, names.containsKey("id"));
+        assertFalse(names.containsKey("id.name"));
+        assertTrue(names.keySet().containsAll(Arrays.asList("ids", "flag", "other", "ids.name")));
+        assertEquals(Boolean.TRUE, names.get("ids"));
+        assertEquals(Boolean.FALSE, names.get("ids.name"));
+        assertEquals(Boolean.FALSE, names.get("other"));
+    }
+
     @Test
     public void everyDayExpressionsStillWork() {
         String template = "select * from t <where>"
