@@ -146,7 +146,9 @@ public class ScriptExecutorServiceTest {
         };
 
         spring = HutoolSpringStub.install(
-                HutoolSpringStub.environment(Collections.singletonMap("datapoly.script.env.greeting", "hello")),
+                HutoolSpringStub.environment(new java.util.HashMap<String, String>(java.util.Collections.singletonMap(
+                        // a secret outside the allowlisted prefix: the env module must never fall back to it
+                        "datapoly.script.env.greeting", "hello")) {{ put("spring.redis.password", "s3cret"); }}),
                 dataSourceDao, driverLoadService, metadataCache,
                 new com.cs.core.exec.module.LogVarModule());
     }
@@ -185,6 +187,9 @@ public class ScriptExecutorServiceTest {
     public void envModuleReadsOnlyAllowlistedProperties() {
         Assert.assertEquals("hello/fallback",
                 run("return env.get('greeting') + '/' + env.get('missing', 'fallback')"));
+        // "only": a real property outside datapoly.script.env.* is not readable, with or without a default
+        Assert.assertEquals("fallback", run("return env.get('spring.redis.password', 'fallback')"));
+        Assert.assertNull(run("return env.get('spring.redis.password')"));
     }
 
     @Test
