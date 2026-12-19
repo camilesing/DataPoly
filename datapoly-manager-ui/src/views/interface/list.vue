@@ -265,6 +265,7 @@
            class="dialog-footer">
         <el-button @click="publishDialogVisible = false">{{ $t('common.cancel') }}</el-button>
         <el-button type="primary"
+                   :loading="publishing"
                    @click="handlePublishVersion">{{ $t('interface.publish') }}</el-button>
       </div>
     </el-dialog>
@@ -414,6 +415,9 @@ export default {
       moduleLists: [],
       tableData: [],
       publishDialogVisible: false,
+      // a publish is in flight: the publish dialog and quick online refuse a second click meanwhile
+      // (two clicks published two identical versions)
+      publishing: false,
       publishVersionDesc: '',
       versionDialogVisible: false,
       historyDialogVisible: false,
@@ -676,6 +680,10 @@ export default {
         );
         return;
       }
+      if (this.publishing) {
+        return;
+      }
+      this.publishing = true;
       this.$http({
         method: "PUT",
         headers: {
@@ -687,6 +695,7 @@ export default {
           description: this.publishVersionDesc,
         })
       }).then(res => {
+        this.publishing = false;
         if (0 === res.data.code) {
           this.selectRowId = null;
           this.publishVersionDesc = null;
@@ -697,6 +706,8 @@ export default {
             alert(this.$t('interface.publishFailed') + res.data.message);
           }
         }
+      }).catch(() => {
+        this.publishing = false;
       });
     },
     /**
@@ -801,6 +812,9 @@ export default {
       });
     },
     handleQuickOnline: function (index, row) {
+      if (this.publishing) {
+        return;
+      }
       this.loadVersionList(row.id).then(versions => {
         if (!versions) {
           return;
@@ -821,6 +835,10 @@ export default {
       });
     },
     publishAndDeployLatest: function (rowId) {
+      if (this.publishing) {
+        return;
+      }
+      this.publishing = true;
       this.$http({
         method: "PUT",
         headers: {
@@ -832,6 +850,7 @@ export default {
           description: this.$t('interface.quickOnline'),
         })
       }).then(res => {
+        this.publishing = false;
         if (0 !== res.data.code) {
           if (res.data.message) {
             alert(this.$t('interface.publishFailed') + res.data.message);
