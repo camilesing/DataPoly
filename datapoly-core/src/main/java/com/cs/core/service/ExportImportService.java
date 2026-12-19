@@ -240,12 +240,15 @@ public class ExportImportService {
     }
 
     private Long mapDataSourceId(List<DataSourceEntity> dsEntityList, ExpImpDataSourceModel dsModel) {
+        // One datasource is type, driver, URL and account. Matching the first three only handed every
+        // import to whichever datasource of that URL the list held first — a different account of the same
+        // database — so the imported API ran under credentials nobody had chosen for it.
         Optional<DataSourceEntity> optionalDataSourceEntity = dsEntityList.stream()
-                .filter(
-                        ds ->
-                                StringUtils.equals(ds.getType().name(), dsModel.getType().name())
-                                        && StringUtils.equals(ds.getDriver(), dsModel.getDriver())
-                                        && StringUtils.equals(ds.getUrl(), dsModel.getUrl()))
+                .filter(ds -> null != ds.getType()
+                        && StringUtils.equals(ds.getType().name(), dsModel.getType().name())
+                        && StringUtils.equals(ds.getDriver(), dsModel.getDriver())
+                        && StringUtils.equals(ds.getUrl(), dsModel.getUrl())
+                        && StringUtils.equals(ds.getUsername(), dsModel.getUsername()))
                 .findFirst();
         if (optionalDataSourceEntity.isPresent()) {
             return optionalDataSourceEntity.get().getId();
