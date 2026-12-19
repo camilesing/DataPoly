@@ -132,34 +132,64 @@ public class SentinelFlowControlManagerTest {
 
     @Test
     public void loadFlowRulesLogsDebugCountWhenEnabled() {
-        // the debug log statement only runs when the logger level allows it
+        // the debug log statement only runs when the logger level allows it — and it is read here, not
+        // just the rule count (which the mapping case already asserts)
         ch.qos.logback.classic.Logger logger =
                 (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SentinelFlowControlManager.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logged =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logger.addAppender(logged);
+        logged.start();
         ch.qos.logback.classic.Level original = logger.getLevel();
         logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
         try {
             apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "logged", RuleConstant.FLOW_GRADE_QPS, 5));
             manager.loadFlowRules();
             assertEquals(1, FlowRuleManager.getRules().size());
+            assertEquals(1, logged.list.size());
+            assertEquals(ch.qos.logback.classic.Level.DEBUG, logged.list.get(0).getLevel());
+            assertTrue(logged.list.get(0).getFormattedMessage(), logged.list.get(0).getFormattedMessage().endsWith("count: 1"));
         } finally {
             logger.setLevel(original);
+            logger.detachAppender(logged);
         }
     }
 
     @Test
-    public void checkFlowControlPassesUnderLimitAndLeaseCloseReleasesSlot() throws Exception {
+    public void checkFlowControlPassesUnderLimit() throws Exception {
         apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "orders", RuleConstant.FLOW_GRADE_QPS, 100));
         manager.loadFlowRules();
 
         FlowControlLease lease = manager.checkFlowControl("/api/orders[GET]", response);
         assertNotNull("limit 100 must admit the request", lease);
         lease.close();
-        // after closing, another entry must still be admitted
         FlowControlLease second = manager.checkFlowControl("/api/orders[GET]", response);
         assertNotNull(second);
         second.close();
         assertEquals("an admitted request is answered with no error status", 200, response.getStatus());
         assertTrue(ServletTestSupport.body(response).isEmpty());
+    }
+
+    /**
+     * What the lease is for: a thread-grade rule counts the entries still open. Closing the lease frees
+     * the slot for the next call; a lease left open holds it, and the next call is refused. A QPS rule
+     * cannot show this (its count only grows within the second), which is why the older case passed
+     * whether or not close() did anything.
+     */
+    @Test
+    public void leaseCloseReleasesTheThreadSlot() throws Exception {
+        apiOnlineDao.rows.add(assignment(HttpMethodEnum.GET, "lease", RuleConstant.FLOW_GRADE_THREAD, 1));
+        manager.loadFlowRules();
+
+        FlowControlLease first = manager.checkFlowControl("/api/lease[GET]", response);
+        assertNotNull("the one thread allowed is admitted", first);
+        first.close();
+        FlowControlLease second = manager.checkFlowControl("/api/lease[GET]", response);
+        assertNotNull("the closed lease freed the slot", second);
+        // left open on purpose: the slot stays taken
+        assertNull("an open lease holds the slot", manager.checkFlowControl("/api/lease[GET]", response));
+        assertEquals("the refused call is answered with 429", 429, response.getStatus());
+        second.close();
     }
 
     /**
