@@ -5,6 +5,8 @@ package com.cs.core.service;
 import cn.hutool.core.io.IoUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import com.cs.common.enums.DataTypeFormatEnum;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.dto.*;
 import com.cs.persistence.dao.*;
 import com.cs.persistence.entity.*;
@@ -146,6 +148,11 @@ public class ExportImportService {
     @Transactional(rollbackFor = Exception.class)
     public void importAllInTransaction(List<ExpImpAssignmentModel> apiModels, List<DataSourceEntity> dsEntityList,
                                        List<ApiGroupEntity> groupEntityList, List<ApiModuleEntity> moduleEntityList) {
+        // every record is checked before the first one is written, so a file with one bad record at the end
+        // leaves nothing behind even where no transaction would roll the earlier ones back
+        for (ExpImpAssignmentModel model : apiModels) {
+            requireImportable(model);
+        }
         for (ExpImpAssignmentModel model : apiModels) {
             Long dsId = mapDataSourceId(dsEntityList, model.getDataSourceModel());
             Long groupId = mapGroupId(groupEntityList, model.getGroupName());
@@ -155,9 +162,55 @@ public class ExportImportService {
         }
     }
 
+    /**
+     * The shape of one imported record, checked before anything is written. A hand-edited or older export
+     * without a datasource model, a name or a group name reached the mapping as a NullPointerException — a
+     * generic 500 — or tried to insert a group or module with a null name, which the NOT NULL columns refused
+     * the same way. The answer now names the missing field, and nothing of that import has been written.
+     */
+    private static void requireImportable(ExpImpAssignmentModel model) {
+        if (null == model) {
+            throw invalidImport("record");
+        }
+        requireImportText(model.getName(), "name");
+        requireImportText(model.getPath(), "path");
+        requireImportText(model.getGroupName(), "groupName");
+        requireImportText(model.getModuleName(), "moduleName");
+        if (null == model.getMethod()) {
+            throw invalidImport("method");
+        }
+        if (null == model.getEngine()) {
+            throw invalidImport("engine");
+        }
+        if (null == model.getContextList() || model.getContextList().isEmpty()) {
+            throw invalidImport("contextList");
+        }
+        ExpImpDataSourceModel dataSourceModel = model.getDataSourceModel();
+        if (null == dataSourceModel) {
+            throw invalidImport("dataSourceModel");
+        }
+        if (null == dataSourceModel.getType()) {
+            throw invalidImport("dataSourceModel.type");
+        }
+        requireImportText(dataSourceModel.getDriver(), "dataSourceModel.driver");
+        requireImportText(dataSourceModel.getUrl(), "dataSourceModel.url");
+    }
+
+    private static void requireImportText(String value, String field) {
+        if (StringUtils.isBlank(value)) {
+            throw invalidImport(field);
+        }
+    }
+
+    private static CommonException invalidImport(String field) {
+        return new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.import.model.invalid", field);
+    }
+
     private ApiAssignmentSaveRequest toApiAssignment(ExpImpAssignmentModel model, Long dsId, Long gId, Long mId) {
         List<DataTypeFormatMapValue> formatMap = new ArrayList<>();
-        for (Map.Entry<DataTypeFormatEnum, String> entry : model.getResponseFormat().entrySet()) {
+        Map<DataTypeFormatEnum, String> responseFormat = null == model.getResponseFormat()
+                ? Collections.emptyMap() : model.getResponseFormat();
+        for (Map.Entry<DataTypeFormatEnum, String> entry : responseFormat.entrySet()) {
             formatMap.add(DataTypeFormatMapValue.builder().key(entry.getKey()).value(entry.getValue()).build());
         }
         ApiAssignmentSaveRequest request = new ApiAssignmentSaveRequest();

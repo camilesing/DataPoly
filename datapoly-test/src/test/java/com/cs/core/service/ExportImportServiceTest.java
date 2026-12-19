@@ -2,6 +2,8 @@
 package com.cs.core.service;
 
 import com.cs.common.enums.*;
+import com.cs.common.exception.CommonException;
+import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.datatask.DataTaskTestSupport;
 import com.cs.core.dto.ApiAssignmentSaveRequest;
 import com.cs.core.dto.DataTypeFormatMapValue;
@@ -182,6 +184,66 @@ public class ExportImportServiceTest {
         assertEquals(1, harness.module.inserted.size());
         assertEquals("orders", harness.module.inserted.get(0).getName());
         assertEquals(1, harness.createdRequests.size());
+    }
+
+    /**
+     * A datasource is type, driver, URL and account. The same URL under another account is a common
+     * deployment (a read-only account beside an ETL one); matching the first three only handed the import
+     * to whichever of them the list held first, so the API ran under credentials nobody chose for it.
+     */
+    @Test
+    public void importAllDoesNotReuseADatasourceOfAnotherAccount() {
+        Harness harness = new Harness();
+        ExpImpAssignmentModel model = importModel();
+        DataSourceEntity readOnly = dataSource();
+        readOnly.setUsername("reader");
+
+        harness.service.importAllInTransaction(Collections.singletonList(model),
+                new ArrayList<>(Collections.singletonList(readOnly)),
+                new ArrayList<ApiGroupEntity>(), new ArrayList<ApiModuleEntity>());
+
+        assertEquals("the account differs: a datasource of the import's own credentials is created",
+                1, harness.dataSource.inserted.size());
+        assertEquals("root", harness.dataSource.inserted.get(0).getUsername());
+        assertEquals(Long.valueOf(harness.dataSource.inserted.get(0).getId()), harness.createdRequests.get(0).getDatasourceId());
+    }
+
+    /**
+     * The shape of every record is checked before anything is written: a file without its datasource
+     * model, a name or a group name used to end in a NullPointerException (a generic 500) or in a NOT NULL
+     * violation of the group table, after the earlier records had already been created.
+     */
+    @Test
+    public void importAllRefusesAnIncompleteRecordBeforeWritingAnything() {
+        ExpImpAssignmentModel noDatasource = importModel();
+        noDatasource.setDataSourceModel(null);
+        ExpImpAssignmentModel noName = importModel();
+        noName.setName(" ");
+        ExpImpAssignmentModel noGroup = importModel();
+        noGroup.setGroupName(null);
+        ExpImpAssignmentModel noFormat = importModel();
+        noFormat.setResponseFormat(null);
+        ExpImpAssignmentModel[] incomplete = {noDatasource, noName, noGroup};
+
+        for (ExpImpAssignmentModel model : incomplete) {
+            Harness harness = new Harness();
+            try {
+                harness.service.importAllInTransaction(Arrays.asList(importModel(), model),
+                        new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+                fail("an incomplete record must be refused: " + model.getName());
+            } catch (CommonException e) {
+                assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+            assertTrue("nothing of that import is written: " + harness.dataSource.inserted,
+                    harness.dataSource.inserted.isEmpty() && harness.group.inserted.isEmpty()
+                            && harness.module.inserted.isEmpty() && harness.createdRequests.isEmpty());
+        }
+
+        // a missing responseFormat is not a defect of the file: the API is imported without formats
+        Harness tolerant = new Harness();
+        tolerant.service.importAllInTransaction(Collections.singletonList(noFormat),
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        assertTrue(tolerant.createdRequests.get(0).getFormatMap().isEmpty());
     }
 
     @Test
