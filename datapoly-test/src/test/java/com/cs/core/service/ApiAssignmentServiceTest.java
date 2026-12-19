@@ -1338,17 +1338,24 @@ public class ApiAssignmentServiceTest {
                 .id(100L).bizId(1L).version(3).description("v3")
                 .content(JsonUtils.toJsonString(snapshot)).build();
         harness.online.filterOnlineSingle = ApiIdVersion.builder().apiId(1L).commitId(100L).version(3).build();
+        harness.online.commitIdByUk = 100L;
 
         VersionDetailResponse response = harness.service.showVersion(100L);
 
         Assert.assertEquals(Long.valueOf(100L), response.getCommitId());
         Assert.assertEquals(Integer.valueOf(3), response.getVersion());
         Assert.assertNotNull(response.getDetail());
-        Assert.assertTrue("online flag mirrors the snapshot's deployment state", response.getOnline());
+        Assert.assertTrue("the version the API serves right now is online", response.getOnline());
         Assert.assertEquals("demo", response.getDetail().getName());
         Assert.assertEquals("select 1", response.getDetail().getSqlList().get(0).getSqlText());
         Assert.assertEquals(1, response.getDetail().getFormatMap().size());
+
+        // the API is deployed (another version is being served): an older version is not online for that
+        harness.online.commitIdByUk = 99L;
+        Assert.assertFalse("a historical version of a deployed API is not online",
+                harness.service.showVersion(100L).getOnline());
     }
+
 
     @Test
     public void revertVersionRestoresSnapshotOntoTheAssignment() {

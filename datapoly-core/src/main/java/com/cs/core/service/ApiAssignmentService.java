@@ -845,12 +845,15 @@ public class ApiAssignmentService {
             throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
                     "api.version.commit.not.found", commitId);
         }
-        VersionDetailResponse response = new VersionDetailResponse();
-        BeanUtil.copyProperties(buildVersionCommitResponse(commitEntity, 0L), response);
         String content = commitEntity.getContent();
         ApiAssignmentEntity assignmentEntity = JsonUtils.toBeanObject(content, ApiAssignmentEntity.class);
+        // online is a property of the version — the commit the API is serving right now, the same judge
+        // listVersions applies. Reading the API's "deployed at all" flag instead marked every historical
+        // version of a deployed API as online.
+        Long onlineCommitId = apiOnlineDao.getCommitIdByUk(assignmentEntity.getMethod(), assignmentEntity.getPath());
+        VersionDetailResponse response = new VersionDetailResponse();
+        BeanUtil.copyProperties(buildVersionCommitResponse(commitEntity, onlineCommitId), response);
         response.setDetail(buildAssignmentDetail(assignmentEntity));
-        response.setOnline(response.getDetail().getStatus());
         return response;
     }
 
