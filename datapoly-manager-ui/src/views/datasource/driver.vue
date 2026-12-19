@@ -73,6 +73,8 @@ import databaseIcon from "@/components/databaseIcon/databaseIcon";
 export default {
   data () {
     return {
+      // sequence of the latest list request: an answer to an older one is dropped, not shown
+      loadRequestId: 0,
       dialogVisible: false,
       loading: true,
       connectionTypes: [],
@@ -91,7 +93,9 @@ export default {
       }).then(res => {
         if (0 === res.data.code) {
           this.connectionTypes = res.data.data;
-          this.handleChooseClick('MYSQL', 0);
+          // by type, not by position: the highlight and the table disagreed whenever MYSQL was not first
+          const mysql = this.connectionTypes.findIndex(item => item.type === 'MYSQL');
+          this.handleChooseClick('MYSQL', mysql < 0 ? 0 : mysql);
         } else {
           if (res.data.message) {
             alert(this.$t('common2.initDriverFailed') + res.data.message);
@@ -101,10 +105,14 @@ export default {
       );
     },
     handleChooseClick: function (type, index) {
+      const requestId = ++this.loadRequestId;
       this.isActive = index;
       this.$http.get(
         "/datapoly/manager/api/v1/datasource/" + type + "/drivers"
       ).then(res => {
+        if (requestId !== this.loadRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.versionDrivers = res.data.data;
         } else {
