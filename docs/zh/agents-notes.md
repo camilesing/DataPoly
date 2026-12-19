@@ -86,6 +86,8 @@ SQL/DSL/GraphQL → RESTful API 的数据访问中间件（Boot 3.5.x LTS + Clou
 
 - PostgreSQL 的 `update_time` 自 V1_11_0 起由触发器 `datapoly_touch_update_time` 刷新（挂在 13 张有更新路径的表上）：行内容确有变化才刷新、UPDATE 自己给 `update_time` 赋值时以显式值为准，与 MySQL 的 `ON UPDATE CURRENT_TIMESTAMP` 同义；新表带 `update_time` 就挂同一个触发器。Liquibase 迁移里引用自增主键不要写死 id（PG 序列不回滚，重试后会变），写 `INSERT ... SELECT id FROM … WHERE name = …`；已执行过的 changeSet 不能改（校验和）；PL/pgSQL 迁移在 changeSet 上标 `splitStatements: false` 整文件执行。
 
+- 接口调试（`ApiAssignmentService.debug`）固定以 `printSqlLog=true` 执行，刻意不读 executor 的 `print-sql-log` 开关：调试即排障，开关管的是 executor 对外服务的日常流量；调试响应里的 SQL 记录（`DebugExecuteLogger`）与开关无关、照常填充。代价是每次调试的 SQL 与全部参数值（含口令类入参）都以 INFO 落进 manager 日志（`SqlJdbcUtils` 与 `DbVarModule` 共 9 处），因此 manager 日志按含敏感数据对待。评审曾提议改读开关（缺省关闭），决断为维持；别把这里的 `true` 改成读开关。
+
 - `ApiAssignmentEntity` / `DataTaskDefEntity` 的更新是**整行替换**：`description`、`cache_key_expr`、`sink_config`、`enum_config` 标了 `updateStrategy = ALWAYS`（请求里为 null 即清空）。调 `updateById` 的路径必须回传完整行——编辑页如此；MCP 管理工具/扩展若只传部分字段，会把没传的可空列清空。
 
 - 模板表达式（`${}`/OGNL）里属性**只能按字面量名读取**（`x.name`、`x['name']`、`x[0]`）；`x[someVar]`、`x['a'+'bs']` 这类非常量属性名在保存时即以安全限制拒绝（封堵 `x['cla'+'ss']` 绕过 class/classLoader 黑名单），误伤 `map[key]` 写法属已知取舍（下版本做白名单式 MemberAccess）。字面量里的 `</` 要写成 `&lt;/`，否则按拼错的闭合标签报错（提示语已说明）。

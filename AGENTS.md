@@ -55,6 +55,7 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 - 告警：失败告警按接口路径节流（同路径 60s 内只发一条）；webhook 在**连接层**再判一次——`AlarmHttpRequestFactory.forWebhook()` 把 DNS 解析出的每个地址过 `AlarmEndpointGuard`，回环/私网/链路本地直接拒绝。详情接口对非管理员脱敏 query（`maskQuery`），回写脱敏值只在等于已存地址的脱敏形式时沿用已存地址。
 - 访问记录的日清理是分批删除（`AccessRecordMapper.deleteHistoryBatch`，批大小 `access.log.clean.batch-size`）；别改回单条无界 DELETE。
 - 数据源凭据加密失败即拒绝保存（`DataSourceUtils.encrypt` 抛错）；解密仍容忍失败（兼容明文行）。
+- 接口调试恒把 SQL 与参数明文写进 manager 日志（不读 `print-sql-log`），日志按敏感数据对待。
 - 需要请求体的认证算法（`requiresRequestBody()`）与 multipart 上传不兼容，`AuthenticationFilter` 对该组合直接 400。
 - 宿主扩展：顶层 `datapoly-extension/`（独立 git 仓库，被 .gitignore 排除）下 `backend/` 放 Maven 扩展模块（`build-extension.sh` 宿主机 JDK 25 构建后投放 `lib-extra/`，jar 不入库）、`front/` 放扩展 UI。API 扩展点 `ApiAssignmentPostProcessor` 须同步执行且保持轻量。
 - 用户角色见 `DATAPOLY_SYSTEM_USER.user_role`（`ADMIN`/`USER`，新行默认 `USER`）；角色判定只认**数据库行**，前端传的任何值不作数。`datapoly-manager-ui/src/utils/permissions.js` 是前端**唯一**判据；后端 `@RequireAdmin` 的入口同时要求 `$isAdmin()`——勿在页面里散写角色字符串比较。

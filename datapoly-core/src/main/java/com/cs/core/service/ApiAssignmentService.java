@@ -305,6 +305,11 @@ public class ApiAssignmentService {
         try {
             DebugExecuteLogger.init();
             HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dataSourceEntity, driverPath.getAbsolutePath());
+            // printSqlLog is true here on purpose, whatever the executor's print-sql-log says: debugging is
+            // troubleshooting, and the switch governs the executor's day-to-day service traffic. The SQL
+            // record of the debug response (DebugExecuteLogger) is filled either way; the flag only decides
+            // whether SqlJdbcUtils and DbVarModule also write every statement and parameter value to the
+            // manager log at INFO. That log is therefore handled as sensitive data (AGENTS.md, section 5).
             List<Object> results = ApiExecutorEngineFactory
                     .getExecutor(request.getEngine(), dataSource, dataSourceEntity.getType(), true)
                     .execute(scripts, params, request.getNamingStrategy(),
