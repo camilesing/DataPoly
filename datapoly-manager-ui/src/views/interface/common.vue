@@ -1259,12 +1259,17 @@ export default {
           this.$refs.sqlEditors.setTableHints(this.tableHints)
         }
         this.treeData = []
+        // the answer belongs to the data source it was asked for: another one chosen meanwhile, it is dropped
+        const dsId = this.createParam.dataSourceId;
         setTimeout(() => {
           this.$http({
             method: "GET",
-            url: "/datapoly/manager/api/v1/datasource/schemas/get/" + this.createParam.dataSourceId
+            url: "/datapoly/manager/api/v1/datasource/schemas/get/" + dsId
           }).then(
             res => {
+              if (dsId !== this.createParam.dataSourceId) {
+                return;
+              }
               if (0 === res.data.code) {
                 for (let element of res.data.data) {
                   let obj = new Object();
@@ -1280,6 +1285,9 @@ export default {
               }
             }
           ).catch(() => {
+            if (dsId !== this.createParam.dataSourceId) {
+              return;
+            }
             // The root level is not lazy-loaded, so no node is waiting on a resolve here: the
             // tree stays as it was left before the request, i.e. empty
             this.treeData = [];

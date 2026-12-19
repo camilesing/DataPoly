@@ -438,6 +438,8 @@ import {
 export default {
   data () {
     return {
+      // sequence of the latest list request: an answer to an older one is dropped, not shown
+      loadRequestId: 0,
       paramLocation: [
         { name: this.$t('service.query'), value: "REQUEST_FORM" },
         { name: this.$t('service.body'), value: "REQUEST_BODY" },
@@ -581,6 +583,7 @@ export default {
       });
     },
     reloadAccessLogList: function () {
+      const requestId = ++this.loadRequestId;
       var params = "?page=" + this.currentAccessPageNum + "&size=" + this.currentAccessPageSize;
       if (this.logStatusCode !== null && this.logStatusCode !== '') {
         params += "&statusCode=" + this.logStatusCode;
@@ -594,6 +597,9 @@ export default {
       this.$http.get(
         "/datapoly/manager/api/v1/overview/log/" + this.currentInterfaceId + params
       ).then(res => {
+        if (requestId !== this.loadRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.totalAccessItemCount = res.data.pagination.total
           this.accessLogData = res.data.data;

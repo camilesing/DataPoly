@@ -97,6 +97,8 @@ export default {
   name: 'ServiceSearch',
   data () {
     return {
+      // sequence of the latest list request: an answer to an older one is dropped, not shown
+      loadRequestId: 0,
       searchKeyword: '',
       moduleItemList: [],
       selectedModuleList: [],
@@ -127,6 +129,7 @@ export default {
       );
     },
     loadInterface: function () {
+      const requestId = ++this.loadRequestId;
       this.$http({
         method: "POST",
         headers: {
@@ -142,6 +145,9 @@ export default {
           }
         )
       }).then(res => {
+        if (requestId !== this.loadRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.currentPage = res.data.pagination.page;
           this.pageSize = res.data.pagination.size;
