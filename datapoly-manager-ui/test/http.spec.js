@@ -161,14 +161,22 @@ describe('响应拦截器（鉴权跳转与 ResultEntity 归一化）', () => {
     expect(localStorage.getItem('token')).toBe('tok')
   })
 
-  it('非 ResultEntity 错误（无 code 字段）原样 reject', async () => {
-    const { responseError } = registerInterceptors(fakeRouter('/dashboard'))
+  // Regression: these were rejected as the raw response and undefined — no message, and no page looked
+  // at them — so a gateway 502 or a dropped connection left the user without any feedback at all
+  it('非 ResultEntity 错误（无 code 字段）reject 一个带 message 的 Error，提示一次，并带上 response', async () => {
+    const { responseError, notify } = registerInterceptors(fakeRouter('/dashboard'))
     const resp = { data: 'Bad Gateway', status: 502 }
-    await expect(responseError({ response: resp })).rejects.toBe(resp)
+    await expect(responseError({ response: resp })).rejects.toMatchObject({
+      message: 'HTTP 502', status: 502, response: resp
+    })
+    expect(notify).toHaveBeenCalledWith('HTTP 502')
   })
 
-  it('网络错误（无 response）reject undefined', async () => {
-    const { responseError } = registerInterceptors(fakeRouter('/dashboard'))
-    await expect(responseError(new Error('network'))).rejects.toBeUndefined()
+  it('网络错误（无 response）reject 一个带 message 的 Error', async () => {
+    const { responseError, notify } = registerInterceptors(fakeRouter('/dashboard'))
+    await expect(responseError(new Error('network'))).rejects.toMatchObject({
+      message: 'Network error or timeout', status: undefined, response: undefined
+    })
+    expect(notify).toHaveBeenCalledWith('Network error or timeout')
   })
 })

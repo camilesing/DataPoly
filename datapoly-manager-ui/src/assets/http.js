@@ -82,6 +82,16 @@ export function setupHttpInterceptors (axios, router, notifyError) {
       redirectToLoginIfAuthError(resp.data, router, notifyError)
       return Promise.resolve({data: resp.data, status: resp.status, headers: resp.headers})
     }
-    return Promise.reject(resp)
+    // Nothing of the backend's shape reaches here: a gateway's HTML 502/504, a timeout, a dropped
+    // connection. The raw response (or undefined) used to be rejected with — no message, and the pages
+    // never looked at it — so the user saw nothing at all. One plain Error now, named after what happened,
+    // shown once through the popup gate, and still carrying the response for a caller that wants it.
+    const status = resp ? resp.status : undefined
+    const message = status ? 'HTTP ' + status : 'Network error or timeout'
+    notifyError(message)
+    const failure = new Error(message)
+    failure.response = resp
+    failure.status = status
+    return Promise.reject(failure)
   })
 }
