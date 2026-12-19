@@ -28,10 +28,12 @@ import java.util.regex.Pattern;
  *
  * <p>Default statement (no {@code distinct_sql_<param>} override): the parameter name is read
  * as the column, the first {@code FROM} of the definition's SQL as the table, and the result is
- * capped at {@code maxValues}. For MaxCompute the latest partition is assumed — {@code WHERE dt =
- * (SELECT MAX(dt) FROM <table>)} — because a full distinct over a large ODPS table is both slow
- * and meaningless for the run dialog; an explicit override is the escape hatch when the source
- * has no {@code dt} column or the table cannot be parsed.</p>
+ * capped at {@code maxValues}. On a dialect without {@code LIMIT} the default cannot run at all:
+ * such a parameter needs the override, which {@link #validate} enforces on save. For MaxCompute the
+ * latest partition is assumed — {@code WHERE dt = (SELECT MAX(dt) FROM <table>)} — because a full
+ * distinct over a large ODPS table is both slow and meaningless for the run dialog; an explicit
+ * override is the escape hatch when the source has no {@code dt} column or the table cannot be
+ * parsed.</p>
  *
  * <p>This is deliberately the only provider that knows SQL. A future remote-metadata provider
  * implements the same SPI and claims its requests through {@link #supports}; the host's
@@ -52,6 +54,16 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
     private static final Pattern COLUMN_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
     private static final Pattern SELECT_START = Pattern.compile("(?is)^\\s*select\\b");
 
+    /**
+     * The product types whose SQL dialect has no {@code LIMIT n} clause — exactly those whose
+     * {@link ProductTypeEnum} page template is not LIMIT-based. The default statement ends in
+     * {@code LIMIT}, so on one of these a parameter needs a {@code distinct_sql_<param>} override;
+     * that is refused on save, not on the first refresh. Package-private for the test that ties the
+     * set to the page templates.
+     */
+    static final Set<ProductTypeEnum> NO_LIMIT_CLAUSE = Collections.unmodifiableSet(EnumSet.of(
+            ProductTypeEnum.ORACLE, ProductTypeEnum.SQLSERVER, ProductTypeEnum.DB2, ProductTypeEnum.SYBASE));
+
     private final DataSourceDao dataSourceDao;
     private final DriverLoadService driverLoadService;
 
@@ -71,6 +83,9 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
             validateCustomSql(request.getCustomSql(), request.getParamName());
             return;
         }
+        // a dialect without LIMIT cannot run the default statement: refused here, on save, naming
+        // the way out — not at the first refresh, wrapped as a connectivity problem
+        requireLimitClause(request.getDatasourceType(), request.getParamName());
         // construct the default statement: this is where an unparseable table/column is reported
         defaultSql(request, false);
     }
@@ -95,6 +110,11 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
                     "common.datasource.not.found", request.getDatasourceId());
         }
         boolean odps = ProductTypeEnum.ODPS == datasource.getType();
+        if (StringUtils.isBlank(request.getCustomSql())) {
+            // saved before this check existed, or the datasource's type changed since: say what is
+            // wrong instead of letting the dialect error surface as "cannot connect remote"
+            requireLimitClause(datasource.getType(), request.getParamName());
+        }
         String sql = StringUtils.isNotBlank(request.getCustomSql())
                 ? request.getCustomSql().trim()
                 : defaultSql(request, odps);
@@ -231,6 +251,27 @@ public class JdbcDataTaskEnumValueProvider implements DataTaskEnumValueProvider 
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                     "datatask.enum.config.sql.invalid", paramName);
         }
+    }
+
+    /** The save-time form: the request carries the datasource type by name, nothing is looked up. */
+    private static void requireLimitClause(String datasourceType, String paramName) {
+        String name = StringUtils.trimToEmpty(datasourceType);
+        for (ProductTypeEnum type : NO_LIMIT_CLAUSE) {
+            if (type.name().equalsIgnoreCase(name) || type.getContext().getName().equalsIgnoreCase(name)) {
+                throw noLimitClause(type, paramName);
+            }
+        }
+    }
+
+    private static void requireLimitClause(ProductTypeEnum type, String paramName) {
+        if (null != type && NO_LIMIT_CLAUSE.contains(type)) {
+            throw noLimitClause(type, paramName);
+        }
+    }
+
+    private static CommonException noLimitClause(ProductTypeEnum type, String paramName) {
+        return new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                "datatask.enum.sql.limit.unsupported", paramName, type.getContext().getName());
     }
 
     private static CommonException unresolved(DataTaskEnumFetchRequest request) {

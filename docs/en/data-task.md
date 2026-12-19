@@ -114,7 +114,10 @@ Without a `distinct_sql_*` override the built-in SQL provider takes the table af
 definition SQL and the parameter name as the column, rendering
 `SELECT DISTINCT <param> FROM <table> LIMIT 32`; for MaxCompute (ODPS) it appends
 `WHERE dt = (SELECT MAX(dt) FROM <table>)` (write an override when the table has no `dt` or the table cannot be
-parsed). `POST {V1}/data-task/enum/refresh` (administrator only) fetches once; the same "datasource + schema/table
+parsed). A datasource type without a `LIMIT` clause (Oracle, SQL Server, DB2, Sybase) cannot run the default
+statement: the save is refused with a parameter error asking for `distinct_sql_<param>` (a refresh that meets
+one says the same instead of reporting a connectivity failure). `POST {V1}/data-task/enum/refresh` (administrator
+only) fetches once; the same "datasource + schema/table
 written in the SQL" is allowed once per minute (429 otherwise). On an existing definition a successful refresh is
 stored immediately; on the create page the values are shown first and stored with the save (`enumValues`: `null` =
 leave untouched, `{}` = clear). Saving enum content (an `isEnum` parameter, or a non-empty `enumConfig`) is

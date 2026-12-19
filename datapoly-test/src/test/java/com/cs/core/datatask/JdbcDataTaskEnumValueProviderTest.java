@@ -99,6 +99,75 @@ public class JdbcDataTaskEnumValueProviderTest {
         expectInvalid(unresolved, "datatask.enum.sql.unresolved");
     }
 
+    /**
+     * The default statement ends in LIMIT n, which Oracle, SQL Server, DB2 and Sybase reject: such a
+     * parameter is refused on save, naming the override that gets it through, instead of saving fine
+     * and failing at every refresh as "cannot connect remote".
+     */
+    @Test
+    public void aDialectWithoutLimitIsRefusedOnSaveUnlessOverridden() {
+        for (ProductTypeEnum type : JdbcDataTaskEnumValueProvider.NO_LIMIT_CLAUSE) {
+            DataTaskEnumFetchRequest request = request("city", "select city from t");
+            request.setDatasourceType(type.name());
+            expectInvalid(request, "datatask.enum.sql.limit.unsupported");
+
+            // the override is the way out; it is checked as a statement, not against the dialect
+            request.setCustomSql("SELECT DISTINCT city FROM t WHERE ROWNUM <= 32");
+            provider.validate(request);
+        }
+        // the lower-case spelling the datasource form shows is understood the same way
+        DataTaskEnumFetchRequest spelled = request("city", "select city from t");
+        spelled.setDatasourceType("oracle");
+        expectInvalid(spelled, "datatask.enum.sql.limit.unsupported");
+    }
+
+    @Test
+    public void aLimitDialectNeedsNoOverride() {
+        for (ProductTypeEnum type : new ProductTypeEnum[]{ProductTypeEnum.MYSQL, ProductTypeEnum.POSTGRESQL,
+                ProductTypeEnum.DM, ProductTypeEnum.ODPS}) {
+            DataTaskEnumFetchRequest request = request("city", "select city from t");
+            request.setDatasourceType(type.name());
+            provider.validate(request);
+        }
+    }
+
+    /**
+     * The classification follows the one place the dialects are written down: a type with a page
+     * template that is not LIMIT-based has no LIMIT clause, so a new such type fails here until it
+     * is classified. Types without a template (ODPS among them) claim nothing and are left alone.
+     */
+    @Test
+    public void theTypesWithoutLimitAreExactlyThoseWhosePageTemplateIsNotLimitBased() {
+        for (ProductTypeEnum type : ProductTypeEnum.values()) {
+            String paged = type.getPageSql("%s", 1, 1);
+            if (!"%s".equals(paged)) {
+                Assert.assertEquals(type.name(), paged.contains("LIMIT"),
+                        !JdbcDataTaskEnumValueProvider.NO_LIMIT_CLAUSE.contains(type));
+            }
+        }
+    }
+
+    @Test
+    public void aDefaultThatCannotRunIsNotReportedAsAConnectivityProblemOnRefresh() {
+        RecordingJdbc jdbc = new RecordingJdbc();
+        DataTaskEnumFetchRequest request = fetchRequest("select city from t", 5, 120);
+        request.setDatasourceType(ProductTypeEnum.ORACLE.name());
+
+        com.cs.manager.EnglishMessages.run(() -> {
+            try {
+                providerFor(datasource(ProductTypeEnum.ORACLE), jdbc.pool, null).fetch(request);
+                Assert.fail("expected CommonException");
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                Assert.assertEquals("datasource type oracle has no LIMIT clause, so the default statement"
+                        + " cannot fetch the values of this parameter; configure distinct_sql_city", e.getMessage());
+            }
+        });
+        // nothing is opened: the statement was never renderable
+        Assert.assertTrue(openedWith.isEmpty());
+        Assert.assertTrue(jdbc.calls.isEmpty());
+    }
+
     // ------------------------------------------------------ fetch over a recording pool
 
     /**

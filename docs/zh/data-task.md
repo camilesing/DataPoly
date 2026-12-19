@@ -88,7 +88,9 @@ xlsx 上传对象存储、写入消息队列、生成 CSV 文件等。框架本�
 没有 `distinct_sql_*` 时，内置 SQL provider 从定义 SQL 的**第一个** `FROM` 取表、参数名作列，生成
 `SELECT DISTINCT <参数> FROM <表> LIMIT 32`；数据源是 MaxCompute（ODPS）时再追加
 `WHERE dt = (SELECT MAX(dt) FROM <表>)` 取最新分区（表没有 `dt` 或表名无法解析时，为该参数写
-`distinct_sql_*` 覆盖）。`POST {V1}/data-task/enum/refresh`（仅管理员）执行一次取值：同一「数据源 + SQL 中写出的
+`distinct_sql_*` 覆盖）。数据源类型没有 `LIMIT` 子句（Oracle、SQL Server、DB2、Sybase）时默认 SQL 无法执行，
+保存即报参数错误并要求为该参数写 `distinct_sql_*`（刷新时遇到同样明确报错，不会伪装成连接失败）。
+`POST {V1}/data-task/enum/refresh`（仅管理员）执行一次取值：同一「数据源 + SQL 中写出的
 schema/table」每分钟只允许一次（超限返回 429）；编辑已有配置时刷新成功即落库，新建页先展示、随保存落库
 （`enumValues`：`null` = 不修改，空对象 = 清空）。
 带枚举内容的保存（`isEnum` 参数，或非空的 `enumConfig`）同样仅限管理员，非管理员得到 403：否则持有 C/U 的
