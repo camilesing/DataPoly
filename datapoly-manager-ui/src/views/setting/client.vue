@@ -264,6 +264,8 @@ export default {
   },
   data () {
     return {
+      // sequence of the latest list request: an answer to an older one is dropped, not shown
+      loadRequestId: 0,
       loading: true,
       groupId: null,
       keyword: null,
@@ -339,6 +341,7 @@ export default {
   },
   methods: {
     loadData: function () {
+      const requestId = ++this.loadRequestId;
       this.$http({
         method: "POST",
         headers: {
@@ -352,6 +355,9 @@ export default {
           size: this.pageSize
         })
       }).then(res => {
+        if (requestId !== this.loadRequestId) {
+          return;
+        }
         if (0 === res.data.code) {
           this.currentPage = res.data.pagination.page;
           this.pageSize = res.data.pagination.size;
