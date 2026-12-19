@@ -135,19 +135,15 @@ export default {
   data () {
     return {
       loading: true,
-      lists: [],
       tableData: [
       ],
       currentPageNum: 1,
       currentPageSize: 10,
       totalItemCount: 0,
       searchText: '',
-      createform: {
-        title: "",
-      },
+      createform: {},
       updateform: {
         id: 0,
-        title: "",
       },
       rules: {
         name: [

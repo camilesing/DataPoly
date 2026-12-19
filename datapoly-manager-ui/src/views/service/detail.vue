@@ -452,11 +452,6 @@ export default {
         { name: this.$t('service.object'), value: "OBJECT" }
       ],
       showDetail: false,
-      tableData: [],
-      currentModuleId: 0,
-      currentPageNum: 1,
-      currentPageSize: 10,
-      totalItemCount: 0,
       interfaceDetail: {},
       gatewayApiPrefix: null,
       currentInterfaceId: 0,

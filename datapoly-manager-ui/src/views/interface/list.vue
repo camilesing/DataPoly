@@ -399,7 +399,6 @@ export default {
 
   data () {
     return {
-      loading: true,
       currentPage: 1,
       pageSize: 10,
       totalCount: 2,
@@ -1036,14 +1035,12 @@ export default {
         });
     },
     handleSizeChange: function (pageSize) {
-      this.loading = true;
       this.pageSize = pageSize;
       this.currentPage = 1;
       this.loadData();
     },
 
     handleCurrentChange: function (currentPage) {
-      this.loading = true;
       this.currentPage = currentPage;
       this.loadData();
     }
