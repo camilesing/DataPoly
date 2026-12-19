@@ -189,9 +189,15 @@ public class DataTaskPreviewGuardTest {
             tail.append('x');
         }
         tail.append("'");
-        CommonException refused = refused("select 1; " + tail);
-        String message = String.valueOf(refused.getMessage());
-        Assert.assertTrue("message: " + message, message.length() < 200);
+        // behind a message source: without one the message is the bare key, always short, and the
+        // length said nothing about the abbreviation
+        EnglishMessages.run(() -> {
+            String message = String.valueOf(refused("select 1; " + tail).getMessage());
+            Assert.assertTrue("message: " + message, message.length() < 200);
+            Assert.assertTrue("the abbreviated text is still named: " + message,
+                    message.contains("delete from t where note = 'xxx"));
+            Assert.assertFalse("the whole offending text is not echoed", message.contains(tail.toString()));
+        });
     }
 
     @Test
