@@ -455,7 +455,8 @@ export default {
       ],
       showDetail: false,
       interfaceDetail: {},
-      gatewayApiPrefix: null,
+      // empty until known: a null here rendered as "null/path" and a refused prefix request never resolved
+      gatewayApiPrefix: '',
       currentInterfaceId: 0,
       currentCommitId: 0,
       accessLogData: [],
@@ -548,7 +549,10 @@ export default {
             }
           }
         }
-      );
+      ).catch(() => {
+        // the request was refused (no ResultEntity body): the page still loads, with an empty prefix
+        return '';
+      });
     },
     reloadIntefaceDetail: function () {
       // Wait for the prefix before composing the path — otherwise it renders as "null/xxx"
@@ -559,6 +563,10 @@ export default {
         this.$http.get(
           "/datapoly/manager/api/v1/version/show/" + this.currentCommitId
         ).then(res => {
+          if (0 !== res.data.code) {
+            this.$alert(this.$t('common2.loadFailed') + (res.data.message || ''), this.$t('common.error'));
+            return;
+          }
           if (0 === res.data.code) {
             let detail = res.data.data.detail;
             this.interfaceDetail = {
