@@ -11,13 +11,13 @@ import static org.junit.Assert.*;
 
 /**
  * Covers the default methods on the sink contracts: {@link SinkSession#abort(Throwable)}
- * (close-once, never throws), {@link SinkOutcome#empty()}, and the statement-sink
+ * (delegates to close on every call, never throws), {@link SinkOutcome#empty()}, and the statement-sink
  * defaults ({@code openSession} unsupported, inline-parameters off).
  */
 public class DataTaskSinkDefaultsTest {
 
     @Test
-    public void testAbortClosesSessionExactlyOnceAndSwallowsCloseFailure() {
+    public void testAbortDelegatesToCloseOnEveryCallAndNeverThrows() {
         final AtomicInteger closes = new AtomicInteger();
         SinkSession session = new SinkSession() {
             @Override
