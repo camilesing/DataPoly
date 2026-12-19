@@ -27,7 +27,8 @@ describe('write entry points are offered only to users the backend lets through'
 
   it('interface form: save (C while creating, U afterwards), quick online (U), debug and parse (X)', () => {
     expect(tagOf(common, '@click="handleSave"'))
-      .toMatch(/\sv-if="!isOnlyShowDetail && \$can\('API', isUpdatePage\(\) \? 'U' : 'C'\)"/)
+      // not in the version view either: saving there wrote the old snapshot over the draft without a word
+      .toMatch(/\sv-if="!isOnlyShowDetail && !showVersionDetail && \$can\('API', isUpdatePage\(\) \? 'U' : 'C'\)"/)
     expect(tagOf(common, '@click="handleQuickOnline"'))
       .toMatch(/\sv-if="!isOnlyShowDetail && isUpdatePage\(\) && !showVersionDetail && \$can\('API','U'\)"/)
     expect(tagOf(common, '@click="handleDebug"')).toMatch(/\sv-if="!isOnlyShowDetail && \$can\('API','X'\)"/)

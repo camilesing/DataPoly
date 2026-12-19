@@ -48,7 +48,7 @@
           </el-button>
           <el-button type="primary"
                      size="mini"
-                     v-if="!isOnlyShowDetail && $can('API', isUpdatePage() ? 'U' : 'C')"
+                     v-if="!isOnlyShowDetail && !showVersionDetail && $can('API', isUpdatePage() ? 'U' : 'C')"
                      icon="el-icon-arrow-left"
                      @click="handleSave">
             {{ $t('common2.save') }}
