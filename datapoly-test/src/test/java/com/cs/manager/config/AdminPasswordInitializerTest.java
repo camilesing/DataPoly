@@ -141,11 +141,18 @@ public class AdminPasswordInitializerTest {
     }
 
     @Test
-    public void blankPropertyWithFactoryDefaultHashDoesNotTouchAnything() {
+    public void blankPropertyWithFactoryDefaultHashWarnsAndTouchesNothing() {
         userDao.found = admin(AdminPasswordInitializer.DEFAULT_ADMIN_BCRYPT_HASH, newSalt());
+        // the branch this case is for: the security warning about the factory default password
+        com.cs.manager.WarnLogCapture warned = com.cs.manager.WarnLogCapture.attach(AdminPasswordInitializer.class);
+        try {
+            initializer.initAdminPassword();
 
-        initializer.initAdminPassword();
-
+            assertEquals(1, warned.messages().size());
+            assertTrue(warned.messages().get(0), warned.messages().get(0).contains("factory default"));
+        } finally {
+            warned.detach();
+        }
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
         assertEquals("the row was read before the warning decision", 1, userDao.findCalls);
@@ -154,9 +161,14 @@ public class AdminPasswordInitializerTest {
     @Test
     public void blankPropertyWithChangedHashDoesNothing() {
         userDao.found = admin(PasswordUtils.encryptPassword("user-changed", newSalt()), newSalt());
-
-        initializer.initAdminPassword();
-
+        com.cs.manager.WarnLogCapture warned = com.cs.manager.WarnLogCapture.attach(AdminPasswordInitializer.class);
+        try {
+            initializer.initAdminPassword();
+            assertTrue("a changed password raises no factory-default warning: " + warned.messages(),
+                    warned.messages().isEmpty());
+        } finally {
+            warned.detach();
+        }
         assertEquals(0, userDao.updateCount);
         assertEquals(0, loginSessionService.revokeAllCount);
         assertEquals("the row was read and its hash compared before nothing was done", 1, userDao.findCalls);
