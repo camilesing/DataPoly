@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -37,14 +38,27 @@ public class DataTaskMessageBundlesTest {
 
     @Test
     public void everyKeyResolvesInAllThreeBundlesWithTheSamePlaceholders() throws IOException {
-        for (String key : KEYS.keySet()) {
+        // every datatask.* key of the default bundle, not a hand-kept list: 27 of the 32 keys used to be
+        // outside the check, and a key missing from a bundle surfaced only at runtime, in that language
+        Properties defaults = load("messages");
+        Set<String> keys = new TreeSet<>();
+        for (String key : defaults.stringPropertyNames()) {
+            if (key.startsWith("datatask.")) {
+                keys.add(key);
+            }
+        }
+        Assert.assertTrue("the manual table names keys that no longer exist", keys.containsAll(KEYS.keySet()));
+        Assert.assertTrue("the default bundle carries the data task messages", keys.size() >= 32);
+        for (String key : keys) {
             String english = null;
+            // the order is the language's to choose; which arguments a text fills is not. The table names
+            // it for the keys whose arguments matter; every other key takes it from the default bundle.
+            List<String> expected = KEYS.containsKey(key) ? KEYS.get(key) : placeholders(defaults.getProperty(key));
             for (String bundle : BUNDLES) {
                 String message = load(bundle).getProperty(key);
                 Assert.assertNotNull(bundle + " lacks " + key, message);
                 Assert.assertTrue(bundle + " has an empty text for " + key, !message.trim().isEmpty());
-                // the order is the language's to choose; which arguments a text fills is not
-                Assert.assertEquals(bundle + " / " + key + " placeholders", KEYS.get(key).toString(),
+                Assert.assertEquals(bundle + " / " + key + " placeholders", new TreeSet<>(expected).toString(),
                         new TreeSet<>(placeholders(message)).toString());
                 if (!bundle.endsWith("zh_CN")) {
                     if (null == english) {
