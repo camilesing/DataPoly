@@ -224,21 +224,37 @@ public class ScriptSandboxConfigurationTest {
         GroovyShell shell = ScriptSandboxConfiguration.createGroovyShell(new Binding());
         CountDownLatch started = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean();
+        shell.setVariable("running", running);
+        AtomicReference<Throwable> interruptedBy = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
                 started.countDown();
-                shell.evaluate("while(true) { }\n");
+                // the script announces that it is inside the loop: a script that failed to compile would
+                // throw before, and the test could not tell that from an interrupted loop
+                shell.evaluate("running.set(true)\nwhile(true) { }\n");
                 failure.set(new AssertionError("infinite loop finished unexpectedly"));
             } catch (Throwable t) {
-                // Expected: interruption surfaces as InterruptedException or a related exception
+                interruptedBy.set(t);
             }
         });
         worker.setDaemon(true);
         worker.start();
         Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
+        // interrupt only once the script is inside its loop: sent right after the start signal it landed
+        // during compilation, the loop never ran, and the test passed all the same
+        long loopDeadline = System.currentTimeMillis() + 5000L;
+        while (!running.get() && System.currentTimeMillis() < loopDeadline) {
+            Thread.sleep(10L);
+        }
+        Assert.assertTrue("the script must be inside its loop before the interrupt lands", running.get());
         worker.interrupt();
         worker.join(5000);
         Assert.assertFalse("worker should terminate after interrupt", worker.isAlive());
+        Assert.assertTrue("the loop was running when the interrupt landed", running.get());
+        Assert.assertNotNull("the interrupt surfaced as an exception", interruptedBy.get());
+        Assert.assertFalse("not a compile error: " + interruptedBy.get(),
+                interruptedBy.get() instanceof org.codehaus.groovy.control.CompilationFailedException);
         Assert.assertNull("infinite loop should not finish normally", failure.get());
     }
 
@@ -305,12 +321,16 @@ public class ScriptSandboxConfigurationTest {
                 (Callable<Object>) ScriptSandboxConfiguration::getScriptTimeoutSeconds);
     }
 
+    /**
+     * The guard installation takes the same double-checked path: a caller that passed the outer check
+     * with the flag still unset, and waited on the monitor while it was set, completes without failing.
+     * Whether it re-ran the guard scripts is not observable from outside the class, so it is not claimed.
+     */
     @Test
-    public void runtimeGuardSecondLockCheckSkipsReinstallation() throws Exception {
+    public void runtimeGuardSecondLockCheckCompletesWithTheFlagSetMeanwhile() throws Exception {
         Method install = ScriptSandboxConfiguration.class.getDeclaredMethod("installRuntimeGuards");
         install.setAccessible(true);
-        // original flag state is restored by the helper; the worker skips the guard scripts
-        // because the flag flips to true while it waits on the monitor
+        // original flag state is restored by the helper
         assertSecondLockCheckSeesTheCachedValue("runtimeCommandGuardInstalled",
                 Boolean.FALSE, Boolean.TRUE,
                 (Callable<Object>) () -> {
@@ -341,6 +361,10 @@ public class ScriptSandboxConfigurationTest {
         properties.put("datapoly.executor.script.timeout-seconds", "   ");
         Object previousEnabled = readStatic("sandboxEnabled");
         Object previousTimeout = readStatic("timeoutSeconds");
+        // the lookups are cached after their first read: with a value already cached the property is never
+        // consulted, and the blank-fallback branch stayed untested whenever an earlier test ran first
+        writeStatic("sandboxEnabled", null);
+        writeStatic("timeoutSeconds", null);
         try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
             Assert.assertTrue("blank value must fall back to the enabled default",
                     ScriptSandboxConfiguration.isSandboxEnabled());
@@ -356,11 +380,18 @@ public class ScriptSandboxConfigurationTest {
 
     @Test
     public void propertyValuesAreCachedAfterTheFirstLookup() throws Exception {
-        // the outer null check of the double-checked lock: a second call must reuse the cache
+        // the outer null check of the double-checked lock: a second call must reuse the cache. Reading the
+        // same value twice proved nothing (it holds without a cache too); a changed environment does: the
+        // cached value survives it.
         Object first = ScriptSandboxConfiguration.isSandboxEnabled();
-        Assert.assertEquals(first, ScriptSandboxConfiguration.isSandboxEnabled());
         long timeout = ScriptSandboxConfiguration.getScriptTimeoutSeconds();
-        Assert.assertEquals(timeout, ScriptSandboxConfiguration.getScriptTimeoutSeconds());
+        Map<String, String> changed = new HashMap<>();
+        changed.put("datapoly.executor.script.sandbox-enabled", "false");
+        changed.put("datapoly.executor.script.timeout-seconds", "1");
+        try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(changed))) {
+            Assert.assertEquals("the enabled flag is cached", first, ScriptSandboxConfiguration.isSandboxEnabled());
+            Assert.assertEquals("the timeout is cached", timeout, ScriptSandboxConfiguration.getScriptTimeoutSeconds());
+        }
     }
 
     @Test
@@ -370,6 +401,10 @@ public class ScriptSandboxConfigurationTest {
         properties.put("datapoly.executor.script.timeout-seconds", "33");
         Object previousEnabled = readStatic("sandboxEnabled");
         Object previousTimeout = readStatic("timeoutSeconds");
+        // the lookups are cached after their first read: with a value already cached the property is never
+        // consulted, and the blank-fallback branch stayed untested whenever an earlier test ran first
+        writeStatic("sandboxEnabled", null);
+        writeStatic("timeoutSeconds", null);
         try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
             writeStatic("sandboxEnabled", null);
             writeStatic("timeoutSeconds", null);
