@@ -73,7 +73,7 @@ public class SystemParamServiceTest {
     public void testUpdateByParamKeyRejectsBlankConvertibleValue() {
         recorder.stub("selectOne", param(ParamTypeEnum.LONG, "1"), (Object) null);
         // a blank value converts to null: an invalid value, not a missing row
-        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_INTERNAL_ERROR,
+        DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                 () -> service.updateByParamKey("k", " "));
         DataTaskTestSupport.assertThrows(ResponseErrorCode.ERROR_RESOURCE_NOT_EXISTS,
                 () -> service.updateByParamKey("k", "1"));

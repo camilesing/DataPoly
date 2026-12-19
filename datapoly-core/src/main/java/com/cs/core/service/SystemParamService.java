@@ -36,7 +36,8 @@ public class SystemParamService {
         Class clazz = entity.getParamType().getClazz();
         Object paramValue = clazz.cast(entity.getParamType().getConverter().apply(value));
         if (null == paramValue) {
-            throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "common.invalid.param.value", value);
+            // the caller's value does not convert: an argument error (400), not an internal one (500)
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "common.invalid.param.value", value);
         }
         systemParamDao.updateByParamKey(key, String.valueOf(paramValue));
     }
