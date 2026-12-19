@@ -1,21 +1,28 @@
-// Use of this source code is governed by a BSD-style license
+// Use of this source code is governed by a BSD license
 package com.cs.persistence.dao;
 
+import com.cs.manager.WarnLogCapture;
 import org.junit.Test;
+
+import java.util.List;
 
 import static org.junit.Assert.*;
 
 public class ListGuardTest {
 
+    /** At the bound the guard warns (results may be truncated); one row below, it says nothing. */
     @Test
-    public void testGuardConstants() {
-        assertEquals(10_000, ListGuard.MAX_ROWS);
-        assertEquals("LIMIT 10000", ListGuard.LIMIT_SQL);
-    }
-
-    @Test
-    public void testWarnIfHitDoesNotThrowAtOrBelowBound() {
-        ListGuard.warnIfHit("api online", 9_999);
-        ListGuard.warnIfHit("api online", 10_000);
+    public void warnIfHitWarnsAtTheBoundOnly() {
+        WarnLogCapture captured = WarnLogCapture.attach(ListGuard.class);
+        try {
+            ListGuard.warnIfHit("api online", ListGuard.MAX_ROWS - 1);
+            assertTrue("below the bound nothing is warned: " + captured.messages(), captured.messages().isEmpty());
+            ListGuard.warnIfHit("api online", ListGuard.MAX_ROWS);
+            List<String> warnings = captured.messages();
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0), warnings.get(0).contains("api online") && warnings.get(0).contains("10000"));
+        } finally {
+            captured.detach();
+        }
     }
 }

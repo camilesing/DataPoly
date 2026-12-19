@@ -138,7 +138,6 @@ public class SystemUserManageServiceTest {
         Assert.assertNotNull(latecomer);
         Assert.assertEquals(UserRole.USER.name(), newcomer.getRole());
         Assert.assertEquals(Boolean.FALSE, newcomer.getLocked());
-        Assert.assertNotEquals("plain", newcomer.getPassword());
         Assert.assertTrue(newcomer.getPassword(), newcomer.getPassword().startsWith("$2"));
         // the stored hash verifies against the stored salt
         Assert.assertEquals(newcomer.getPassword(), PasswordUtils.encryptPassword("longenough", newcomer.getSalt()));
