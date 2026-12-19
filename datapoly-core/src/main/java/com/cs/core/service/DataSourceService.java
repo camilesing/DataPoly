@@ -245,10 +245,10 @@ public class DataSourceService {
 
     public void deleteDataSource(Long id) {
         if (SpringUtil.getBean(ApiAssignmentDao.class).existsDataSourceById(id)) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED, "common.id.not.found", id);
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED, "datasource.used.by.assignment");
         }
         if (SpringUtil.getBean(ApiOnlineDao.class).existsDataSourceById(id)) {
-            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED, "common.id.not.found", id);
+            throw new CommonException(ResponseErrorCode.ERROR_RESOURCE_ALREADY_USED, "datasource.used.by.online");
         }
         dataSourceDao.deleteById(id);
         DataSourceUtils.dropHikariDataSource(id);
