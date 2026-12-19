@@ -75,4 +75,13 @@ describe('self-service password change', () => {
     expect(zh.user.passwordMinLength).toBe('最少8个字符')
     expect(en.user.passwordMinLength).toBe('Minimum 8 characters')
   })
+
+  // Regression: the form-encoded body went out without its content type, so the browser sent it as
+  // text/plain and the backend's @RequestParam never saw a value — every change failed with 400
+  it('the request declares the form content type its qs.stringify body needs', () => {
+    const text = source('../src/views/user/self.vue')
+    const at = text.indexOf("url: '/datapoly/manager/api/v1/user/changePassword'")
+    const call = text.slice(at, text.indexOf('data: qs.stringify(', at))
+    expect(call).toMatch(/'Content-Type': 'application\/x-www-form-urlencoded'/)
+  })
 })

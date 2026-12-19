@@ -174,6 +174,12 @@ export default {
         this.$http({
           method: 'POST',
           url: '/datapoly/manager/api/v1/user/changePassword',
+          // the controller reads @RequestParam: a string body only arrives as form data under this
+          // content type (every other qs.stringify call of the UI declares it); without it the browser
+          // sends text/plain and the backend answers "required parameter not present"
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
           data: qs.stringify({
             oldPassword: this.pwdModify.password,
             newPassword: this.pwdModify.newPassword
