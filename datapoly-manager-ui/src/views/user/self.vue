@@ -98,15 +98,16 @@ export default {
   components: { ElDescription, ElDescriptionItem },
   data () {
     return {
+      // nothing of the admin demo account: until the detail request answers the page shows blanks, not
+      // someone else's profile (it used to show admin's, and keep showing it when the request failed)
       userinfo: {
-        id: 0,
-        username: "admin",
-        realName: "Administrator",
-        email: "admin@datapoly.com",
+        username: "",
+        realName: "",
+        email: "",
         address: "",
         locked: false,
-        createTime: "2021-07-19 20:26:06",
-        updateTime: "2021-07-19 20:26:06"
+        createTime: "",
+        updateTime: ""
       },
       activeName: "userinfo",
       showPassword: false,
