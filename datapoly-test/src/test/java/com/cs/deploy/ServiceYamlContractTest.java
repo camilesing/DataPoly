@@ -320,7 +320,18 @@ public class ServiceYamlContractTest {
     @Test
     public void ciRunsTheFrontEndNextToTheUnchangedMavenJob() throws IOException {
         String workflow = ConfigFiles.read(".github/workflows/ci.yml");
-        assertTrue(workflow, workflow.contains("mvn -B -ntp test\n          -pl datapoly-test\n          -am"));
+        // The Maven step is wrapped in a one-shot retry for a throttled Maven Central download (429/503), so its command
+        // is spelled on one line, twice: the first run and the retry. Every mvn line must be the documented CI command,
+        // so neither the step nor its retry can quietly run something else.
+        String ciCommand = "mvn -B -ntp test -pl datapoly-test -am";
+        List<String> mavenLines = new ArrayList<>();
+        for (String line : workflow.split("\n")) {
+            if (line.trim().startsWith("mvn ")) {
+                mavenLines.add(line.trim().replaceFirst(" 2>&1.*$", ""));
+            }
+        }
+        assertEquals("ci.yml: the Maven step and its retry run exactly the documented CI command",
+                Arrays.asList(ciCommand, ciCommand), mavenLines);
         for (String step : Arrays.asList("node-version: '24'", "run: npm ci", "run: npx vitest run",
                 "run: npm run build", "cache: npm")) {
             assertTrue("missing in ci.yml: " + step, workflow.contains(step));
