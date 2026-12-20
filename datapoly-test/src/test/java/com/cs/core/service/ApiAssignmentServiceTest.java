@@ -1623,6 +1623,12 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * Every runtime serializer renders an instant in {@link com.cs.core.util.JacksonUtils#getTimezone()} (Asia/Shanghai
+     * without a container), whatever the JVM default zone is; CI runs on UTC. So the {@code java.sql} values are built
+     * as the instant of the expected Beijing wall-clock: {@code valueOf(String)} reads it in the default zone, and
+     * 12:30 read on a UTC host came out as 20:30.
+     */
     @Test
     public void acceptedFormatsReallySerializeWithTheRuntimeSerializers() {
         ApiAssignmentService.validateFormatMap(validFormatList());
@@ -1630,21 +1636,28 @@ public class ApiAssignmentServiceTest {
         for (DataTypeFormatMapValue item : validFormatList()) {
             formats.put(item.getKey(), item.getValue());
         }
+        java.time.ZoneId beijing = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.LocalDateTime twelveThirty = java.time.LocalDateTime.of(2026, 11, 1, 12, 30, 0);
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("d", java.sql.Date.valueOf("2026-11-01"));
+        // not java.sql.Date.from: that static is inherited from java.util.Date and returns a java.util.Date,
+        // which DateValueSerializer (registered for java.sql.Date) does not handle — it came out as epoch millis
+        row.put("d", new java.sql.Date(twelveThirty.toLocalDate().atStartOfDay(beijing).toInstant().toEpochMilli()));
         row.put("ld", java.time.LocalDate.of(2026, 11, 1));
-        row.put("t", java.sql.Time.valueOf("12:30:00"));
-        row.put("ldt", java.time.LocalDateTime.of(2026, 11, 1, 12, 30, 0));
-        row.put("ts", java.sql.Timestamp.valueOf("2026-11-01 12:30:00.123"));
-        row.put("i", java.time.Instant.parse("2026-11-01T04:30:00Z"));
+        row.put("t", new java.sql.Time(twelveThirty.toLocalTime().atDate(java.time.LocalDate.EPOCH)
+                .atZone(beijing).toInstant().toEpochMilli()));
+        row.put("ldt", twelveThirty);
+        row.put("ts", java.sql.Timestamp.from(twelveThirty.withNano(123_000_000).atZone(beijing).toInstant()));
+        row.put("i", twelveThirty.atZone(beijing).toInstant());
         row.put("n", new java.math.BigDecimal("3.14159265"));
 
         String json = com.cs.core.util.JacksonUtils.toJsonStr(row, formats);
 
-        Assert.assertTrue(json, json.contains("\"ldt\":\"2026-11-01 12:30:00\""));
+        Assert.assertTrue(json, json.contains("\"d\":\"2026-11-01\""));
         Assert.assertTrue(json, json.contains("\"ld\":\"2026/11/01\""));
         Assert.assertTrue(json, json.contains("\"t\":\"12:30:00\""));
+        Assert.assertTrue(json, json.contains("\"ldt\":\"2026-11-01 12:30:00\""));
         Assert.assertTrue(json, json.contains("\"ts\":\"2026-11-01 12:30:00.123\""));
+        Assert.assertTrue(json, json.contains("\"i\":\"2026-11-01T12:30:00Z\""));
         Assert.assertTrue(json, json.contains("\"n\":3.14"));
     }
 
