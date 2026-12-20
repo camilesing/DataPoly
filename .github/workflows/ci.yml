@@ -28,10 +28,19 @@ jobs:
           cache: maven
 
       - name: Build and run tests
-        run: >
-          mvn -B -ntp test
-          -pl datapoly-test
-          -am
+        # Maven Central answers 429 to the shared runner IPs once in a while (seen 2026-12-13: the three BOMs could not be
+        # fetched and the build died before compiling). Retry once, and only when the log shows a throttled download; a real
+        # test failure must still fail on the first run.
+        run: |
+          set +e
+          mvn -B -ntp test -pl datapoly-test -am 2>&1 | tee mvn.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ] && grep -q -E 'Could not transfer artifact|status code: (429|503)' mvn.log; then
+            echo "::warning::Maven Central throttled a dependency download; retrying once"
+            mvn -B -ntp test -pl datapoly-test -am
+            exit $?
+          fi
+          exit "$status"
 
   ui:
     name: Front-end tests & build (Node 24)
