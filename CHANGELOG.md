@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Known limitations and operational conventions are documented in
   `AGENTS.md`.
 
-## [Unreleased]
+## [1.11.0] - 2026-12-20
 
 ### Added
 
