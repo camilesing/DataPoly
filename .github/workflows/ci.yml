@@ -29,14 +29,17 @@ jobs:
 
       - name: Build and run tests
         # Maven Central answers 429 to the shared runner IPs once in a while (seen 2026-12-13: the three BOMs could not be
-        # fetched and the build died before compiling). Retry once, and only when the log shows a throttled download; a real
-        # test failure must still fail on the first run.
+        # fetched and the build died before compiling). Retry once, and only when the log shows a failed dependency download;
+        # a real test failure must still fail on the first run. The pattern is Maven's transfer-error line, artifact and
+        # repository included, never the bare phrase or a status code on its own: a failing test can print this very file
+        # into the log, and on 2026-12-20 the bare phrase was the text of this grep, so a plain test failure was retried.
+        # ServiceYamlContractTest checks the pattern against this file's own text; keep the two in step.
         run: |
           set +e
           mvn -B -ntp test -pl datapoly-test -am 2>&1 | tee mvn.log
           status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ] && grep -q -E 'Could not transfer artifact|status code: (429|503)' mvn.log; then
-            echo "::warning::Maven Central throttled a dependency download; retrying once"
+          if [ "$status" -ne 0 ] && grep -q -E 'Could not transfer artifact [^ ]+ from/to ' mvn.log; then
+            echo "::warning::A dependency download failed, probably Maven Central throttling the runner IP; retrying once"
             mvn -B -ntp test -pl datapoly-test -am
             exit $?
           fi

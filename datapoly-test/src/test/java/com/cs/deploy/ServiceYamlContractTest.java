@@ -338,6 +338,29 @@ public class ServiceYamlContractTest {
         }
     }
 
+    @Test
+    public void ciRetriesOnlyOnAFailedDependencyDownload() throws IOException {
+        String workflow = ConfigFiles.read(".github/workflows/ci.yml");
+        Matcher grep = Pattern.compile("grep -q -E '([^']+)' mvn\\.log").matcher(workflow);
+        assertTrue("ci.yml: the Maven step no longer greps its log before it retries", grep.find());
+        Pattern condition = Pattern.compile(grep.group(1));
+        // A failing test can print this very file into the Maven log (this class used to on a mismatch), so the condition
+        // must not be satisfied by the workflow's own text: on 2026-12-20 the bare phrase was the grep spelled out here,
+        // and a plain test failure ran the whole suite a second time.
+        assertFalse("ci.yml: the retry condition is satisfied by the workflow's own text: " + condition,
+                condition.matcher(workflow).find());
+        // Nor by a status code on its own: that is application output, not a download. The line Maven prints when Central
+        // refuses a download carries the artifact and the repository, and that is what the retry is keyed on.
+        assertFalse("ci.yml: the retry condition is satisfied by a status code alone: " + condition,
+                condition.matcher("java.lang.RuntimeException: Unexpected status code: 503").find());
+        assertTrue("ci.yml: the retry condition misses a download that Central refused: " + condition,
+                condition.matcher("[ERROR] Non-resolvable import POM: The following artifacts could not be resolved: "
+                        + "org.springframework.boot:spring-boot-dependencies:pom:3.5.16 (absent): Could not transfer "
+                        + "artifact org.springframework.boot:spring-boot-dependencies:pom:3.5.16 from/to central "
+                        + "(https://repo.maven.apache.org/maven2): status code: 429, reason phrase: Too Many Requests (429)")
+                        .find());
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
