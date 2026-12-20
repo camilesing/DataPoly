@@ -11,12 +11,15 @@
 
 ### 新增
 
+- manager 接入 Spring Security：按用户配置「模块 × 操作」权限矩阵（ADMIN 全通过；USER 未配置的模块默认只读，配置为空的模块连读也收回），端点统一标注 `@RequirePermission` / `@RequireAdmin`，新增管理员用户管理；`GET {V1}/user/permission/effective?username=` 返回某账号的有效权限矩阵。
+- 客户端认证算法按客户端选择：`DATAPOLY_APP_CLIENT.auth_type`（默认 `token`），扩展实现经 SPI `ClientAuthenticator` 注册，无实现、多实现或与客户端声明不符一律 401。
+- 数据任务枚举参数：`params[].isEnum` 标记的参数保存候选值，取值只经 SPI `DataTaskEnumValueProvider`（内置 SQL provider），非默认 provider 恰好一个命中才解析；带枚举内容的保存与枚举刷新仅管理员可做。
+- 接口列表：「快速上线」（发布并部署最新版本）成为离线接口的主操作，选版本上线移入 More 菜单；工具栏只留「新建接口」，导出、导入、在线文档入口及其开关收进 More 菜单。客户端应用列表恢复 Token Life 列。
+- 管理端：路由守卫把未登录的深链先送到 `/login?redirect=…`、登录后回跳，401 时清除本地登录态；下线与编辑页「快速上线」增加二次确认；下拉列表改为每页 50 条循环翻页，不再一次请求全量；管理 MCP 令牌可在令牌页创建与识别（仅管理员）；权限对话框展示有效矩阵并区分默认与自定义授权；登录失败提示不再被弹窗去重闸门吞掉。
+- 每个请求带一个链路 ID（`X-DATAPOLY-Trace-Id`）：gateway 在入口定下它——调用方自带的值格式合法即沿用，否则生成 UUID——写入转发请求与响应头，并以它记录每请求两行日志（进入行与带状态码、耗时的完成行）；manager 与 executor 把它绑定到日志 MDC（脚本池线程同样带上），同一个 ID 串起 `gateway_server.log`、`executor_server.log` 与 `manager_server.log`。只做日志关联、不参与任何判定，格式不合法的值被替换、绝不进日志。
 - 真实元库集成契约（`MetaStoreMySqlTest` / `MetaStorePostgresTest`，Testcontainers 起 MySQL 8.0 与 PostgreSQL 14）：两个引擎上跑全部 Liquibase 变更、把每条 mapper 注解 SQL 各执行一遍，并钉住两边必须一致的行为（update_time、整行替换更新、分批清理访问记录、建版本重试）。探测不到 Docker 时整体跳过，CI 有 Docker 所以会跑。
 - 为此前只有 fake 的路径补回归测试：真实安全过滤链（豁免清单、`/error`、响应头、CORS、`@RequirePermission/@RequireAdmin` advisor）、网关来源过滤对伪造转发头的拒绝、数据任务引擎（阻塞语句的取消、资源回收、预览守卫、终态事件、真实库上的租约语句）、枚举取值 provider、畸形 JSON 请求体、HTTP 数据源空列表、防火墙 fail-closed、方法级 403 映射、接口文档开关缓存、`I18nUtils` 占位符、Jedis 连接归还。
-- 管理端：路由守卫把未登录的深链先送到 `/login?redirect=…`、登录后回跳，401 时清除本地登录态；下线与编辑页「快速上线」增加二次确认；下拉列表改为每页 50 条循环翻页，不再一次请求全量；管理 MCP 令牌可在令牌页创建与识别（仅管理员）；权限对话框展示有效矩阵并区分默认与自定义授权；登录失败提示不再被弹窗去重闸门吞掉。
-- `GET {V1}/user/permission/effective?username=`：返回某账号的有效权限矩阵，供权限对话框使用。
 - CI 增加与 Maven job 并行的前端 job（Node 24：`npm ci`、vitest、生产构建）。
-- 每个请求带一个链路 ID（`X-DATAPOLY-Trace-Id`）：gateway 在入口定下它——调用方自带的值格式合法即沿用，否则生成 UUID——写入转发请求与响应头，并以它记录每请求两行日志（进入行与带状态码、耗时的完成行）；manager 与 executor 把它绑定到日志 MDC（脚本池线程同样带上），同一个 ID 串起 `gateway_server.log`、`executor_server.log` 与 `manager_server.log`。只做日志关联、不参与任何判定，格式不合法的值被替换、绝不进日志。
 
 ### 变更
 
