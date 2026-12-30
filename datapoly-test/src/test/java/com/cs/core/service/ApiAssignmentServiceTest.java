@@ -275,6 +275,7 @@ public class ApiAssignmentServiceTest {
             request.setGroupId(10L);
             request.setModuleId(20L);
             request.setOpen(Boolean.FALSE);
+            request.setDollarAllowed(Boolean.TRUE);
             request.setSearchText("demo");
             request.setOnline(online);
             request.setPage(1);
@@ -294,6 +295,7 @@ public class ApiAssignmentServiceTest {
             Assert.assertEquals(state, Long.valueOf(10L), harness.searched.get(0).groupId);
             Assert.assertEquals(state, Long.valueOf(20L), harness.searched.get(0).moduleId);
             Assert.assertEquals(state, Boolean.FALSE, harness.searched.get(0).open);
+            Assert.assertEquals(state, Boolean.TRUE, harness.searched.get(0).dollarAllowed);
             Assert.assertEquals(state, "demo", harness.searched.get(0).searchText);
             // the flag filters one source; it never turns into a read of the online snapshot table
             Assert.assertEquals(state, 0, harness.onlineTableQueries);
@@ -306,7 +308,8 @@ public class ApiAssignmentServiceTest {
     @Test
     public void assignmentSearchRendersTheOnlineFlagAsATriStateFilter() throws Exception {
         String script = com.cs.persistence.mapper.ApiAssignmentMapper.class
-                .getMethod("searchAll", Long.class, Long.class, Boolean.class, String.class, Boolean.class)
+                .getMethod("searchAll", Long.class, Long.class, Boolean.class, Boolean.class,
+                        String.class, Boolean.class)
                 .getAnnotation(org.apache.ibatis.annotations.Select.class).value()[0];
         org.apache.ibatis.scripting.xmltags.XMLLanguageDriver driver =
                 new org.apache.ibatis.scripting.xmltags.XMLLanguageDriver();
@@ -319,6 +322,24 @@ public class ApiAssignmentServiceTest {
         Assert.assertFalse(onlineOnly, onlineOnly.contains("not exists"));
         String draftsOnly = renderAssignmentSearch(driver, configuration, script, Boolean.FALSE);
         Assert.assertTrue(draftsOnly, draftsOnly.contains("and not exists (select 1 from datapoly_api_online"));
+    }
+
+    @Test
+    public void assignmentSearchRendersDollarAllowedAsAnOptionalFilter() throws Exception {
+        String script = com.cs.persistence.mapper.ApiAssignmentMapper.class
+                .getMethod("searchAll", Long.class, Long.class, Boolean.class, Boolean.class,
+                        String.class, Boolean.class)
+                .getAnnotation(org.apache.ibatis.annotations.Select.class).value()[0];
+        org.apache.ibatis.scripting.xmltags.XMLLanguageDriver driver =
+                new org.apache.ibatis.scripting.xmltags.XMLLanguageDriver();
+        org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
+
+        String unfiltered = renderAssignmentSearch(driver, configuration, script, null, null);
+        Assert.assertFalse(unfiltered, unfiltered.contains("dollar_allowed"));
+        String enabled = renderAssignmentSearch(driver, configuration, script, null, Boolean.TRUE);
+        Assert.assertTrue(enabled, enabled.contains("and a.dollar_allowed = ?"));
+        String disabled = renderAssignmentSearch(driver, configuration, script, null, Boolean.FALSE);
+        Assert.assertTrue(disabled, disabled.contains("and a.dollar_allowed = ?"));
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
@@ -2752,7 +2773,7 @@ public class ApiAssignmentServiceTest {
         }
 
         @Override
-        public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open,
+        public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open, Boolean dollarAllowed,
                                                    String searchText, Boolean online) {
             return searchResult;
         }
@@ -2928,10 +2949,17 @@ public class ApiAssignmentServiceTest {
     private static String renderAssignmentSearch(org.apache.ibatis.scripting.xmltags.XMLLanguageDriver driver,
                                                  org.apache.ibatis.session.Configuration configuration,
                                                  String script, Boolean online) {
+        return renderAssignmentSearch(driver, configuration, script, online, null);
+    }
+
+    private static String renderAssignmentSearch(org.apache.ibatis.scripting.xmltags.XMLLanguageDriver driver,
+                                                 org.apache.ibatis.session.Configuration configuration,
+                                                 String script, Boolean online, Boolean dollarAllowed) {
         Map<String, Object> params = new HashMap<>();
         params.put("groupId", null);
         params.put("moduleId", null);
         params.put("open", null);
+        params.put("dollarAllowed", dollarAllowed);
         params.put("searchText", null);
         params.put("online", online);
         org.apache.ibatis.mapping.SqlSource sqlSource = driver.createSqlSource(configuration, script, Map.class);
@@ -3064,9 +3092,9 @@ public class ApiAssignmentServiceTest {
         });
         DataTaskTestSupport.setField(service, "apiAssignmentDao", new ApiAssignmentDao() {
             @Override
-            public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open,
+            public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open, Boolean dollarAllowed,
                                                        String searchText, Boolean online) {
-                harness.searched.add(new SearchCall(groupId, moduleId, open, searchText, online));
+                harness.searched.add(new SearchCall(groupId, moduleId, open, dollarAllowed, searchText, online));
                 return Collections.singletonList(ApiAssignmentEntity.builder()
                         .id(1L).name("demo").method(HttpMethodEnum.GET).path("/demo").build());
             }
@@ -3096,13 +3124,16 @@ public class ApiAssignmentServiceTest {
         final Long groupId;
         final Long moduleId;
         final Boolean open;
+        final Boolean dollarAllowed;
         final String searchText;
         final Boolean online;
 
-        SearchCall(Long groupId, Long moduleId, Boolean open, String searchText, Boolean online) {
+        SearchCall(Long groupId, Long moduleId, Boolean open, Boolean dollarAllowed,
+                   String searchText, Boolean online) {
             this.groupId = groupId;
             this.moduleId = moduleId;
             this.open = open;
+            this.dollarAllowed = dollarAllowed;
             this.searchText = searchText;
             this.online = online;
         }

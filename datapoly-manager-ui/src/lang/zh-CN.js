@@ -242,6 +242,7 @@ export default {
     selectGroup: '选择授权分组',
     selectModule: '请选择模块',
     isPublic: '是否公开',
+    dollarAllowed: '允许 ${} 替换',
     searchByName: '名称搜索',
     export: '导出接口',
     import: '导入接口',

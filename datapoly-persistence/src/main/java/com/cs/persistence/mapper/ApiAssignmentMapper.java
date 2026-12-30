@@ -84,6 +84,9 @@ public interface ApiAssignmentMapper extends BaseMapper<ApiAssignmentEntity> {
             + "<if test='open != null '>"
             + " AND a.open = #{open} "
             + "</if>"
+            + "<if test='dollarAllowed != null '>"
+            + " AND a.dollar_allowed = #{dollarAllowed} "
+            + "</if>"
             + "<if test='online != null and online == true '>"
             + " AND exists (SELECT 1 FROM DATAPOLY_API_ONLINE o where o.api_id=a.id)"
             + "</if>"
@@ -96,7 +99,8 @@ public interface ApiAssignmentMapper extends BaseMapper<ApiAssignmentEntity> {
             + " ORDER BY a.id desc "
             + "</script>")
     List<ApiAssignmentEntity> searchAll(@Param("groupId") Long groupId, @Param("moduleId") Long moduleId,
-                                        @Param("open") Boolean open, @Param("searchText") String searchText, @Param("online") Boolean online);
+                                        @Param("open") Boolean open, @Param("dollarAllowed") Boolean dollarAllowed,
+                                        @Param("searchText") String searchText, @Param("online") Boolean online);
 
     @Select("SELECT engine as name,count(1) as count from DATAPOLY_API_ASSIGNMENT GROUP BY engine ORDER BY count DESC")
     List<NameCount> getEngineRatio();

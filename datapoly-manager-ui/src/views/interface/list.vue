@@ -47,6 +47,18 @@
                        :label="$t('common.no')"
                        :value=false></el-option>
           </el-select>
+          <el-select v-model="dollarAllowed"
+                     size="mini"
+                     :clearable="true"
+                     style="width:10%"
+                     :placeholder="$t('interface.dollarAllowed')">
+            <el-option :key=true
+                       :label="$t('common.yes')"
+                       :value=true></el-option>
+            <el-option :key=false
+                       :label="$t('common.no')"
+                       :value=false></el-option>
+          </el-select>
           <el-input :placeholder="$t('interface.searchByName')"
                     size="mini"
                     v-model="keyword"
@@ -410,6 +422,7 @@ export default {
       moduleId: null,
       statusFilter: 'ALL',
       open: null,
+      dollarAllowed: null,
       apiDocStatus: true,
       groupLists: [],
       moduleLists: [],
@@ -463,6 +476,7 @@ export default {
             moduleId: this.moduleId,
             online: this.statusFilter === 'ALL' ? null : this.statusFilter === 'ONLINE',
             open: this.open,
+            dollarAllowed: this.dollarAllowed,
             searchText: this.keyword,
             page: this.currentPage,
             size: this.pageSize

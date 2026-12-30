@@ -121,16 +121,17 @@ public class ApiAssignmentDaoTest {
     @Test
     public void testSearchAllWrapsSearchText() {
         assignmentRecorder.stub("searchAll", Collections.<ApiAssignmentEntity>emptyList());
-        dao.searchAll(1L, 2L, Boolean.TRUE, "text", Boolean.FALSE);
+        dao.searchAll(1L, 2L, Boolean.TRUE, Boolean.TRUE, "text", Boolean.FALSE);
         Object[] args = assignmentRecorder.argsOf("searchAll");
         assertEquals(1L, args[0]);
         assertEquals(2L, args[1]);
         assertEquals(Boolean.TRUE, args[2]);
-        assertEquals("%text%", args[3]);
-        assertEquals(Boolean.FALSE, args[4]);
+        assertEquals(Boolean.TRUE, args[3]);
+        assertEquals("%text%", args[4]);
+        assertEquals(Boolean.FALSE, args[5]);
 
-        dao.searchAll(null, null, null, "", null);
-        assertEquals("blank search text is passed through unchanged", "", assignmentRecorder.calls("searchAll").get(1)[3]);
+        dao.searchAll(null, null, null, null, "", null);
+        assertEquals("blank search text is passed through unchanged", "", assignmentRecorder.calls("searchAll").get(1)[4]);
     }
 
     @Test

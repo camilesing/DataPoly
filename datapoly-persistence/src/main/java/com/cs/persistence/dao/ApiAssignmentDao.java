@@ -93,12 +93,12 @@ public class ApiAssignmentDao {
         return apiConfigEntity;
     }
 
-    public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open,
+    public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open, Boolean dollarAllowed,
                                                String searchText, Boolean online) {
         if (StringUtils.isNotEmpty(searchText)) {
             searchText = "%" + searchText + "%";
         }
-        return apiAssignmentMapper.searchAll(groupId, moduleId, open, searchText, online);
+        return apiAssignmentMapper.searchAll(groupId, moduleId, open, dollarAllowed, searchText, online);
     }
 
     public List<ApiAssignmentEntity> listAll() {

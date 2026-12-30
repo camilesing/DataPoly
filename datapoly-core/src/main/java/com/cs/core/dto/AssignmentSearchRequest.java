@@ -21,4 +21,7 @@ public class AssignmentSearchRequest extends EntitySearchRequest {
 
     @Schema(description = "是否公开")
     private Boolean open;
+
+    @Schema(description = "是否允许 ${} 替换: true=仅开启, false=仅关闭, 不传=全部")
+    private Boolean dollarAllowed;
 }

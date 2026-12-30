@@ -242,6 +242,7 @@ export default {
     selectGroup: 'Select Auth Group',
     selectModule: 'Select Module',
     isPublic: 'Public',
+    dollarAllowed: 'Allow ${} substitution',
     searchByName: 'Search by name',
     export: 'Export Interface',
     import: 'Import Interface',

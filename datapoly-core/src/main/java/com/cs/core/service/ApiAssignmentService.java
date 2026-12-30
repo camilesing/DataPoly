@@ -826,7 +826,7 @@ public class ApiAssignmentService {
      */
     private List<ApiAssignmentEntity> searchAll(AssignmentSearchRequest request) {
         return apiAssignmentDao.searchAll(request.getGroupId(), request.getModuleId(),
-                request.getOpen(), request.getSearchText(), request.getOnline());
+                request.getOpen(), request.getDollarAllowed(), request.getSearchText(), request.getOnline());
     }
 
     private List<ApiContextEntity> getContextListEntity(List<String> contextList) {
