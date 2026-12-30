@@ -769,6 +769,8 @@ export default {
     outputParams: 'Output Params',
     addOutputParams: 'Add Output',
     interfaceConfig: 'Interface Config',
+    allowDollarSubstitution: 'Allow ${} substitution',
+    dollarNotAllowedTip: 'SQL contains ${} substitution; enable "Allow ${} substitution" first',
     path: 'Path',
     method: 'Method',
     module: 'Module',

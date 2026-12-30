@@ -37,6 +37,9 @@ public class ApiAssignmentDetailResponse extends ApiAssignmentBaseResponse {
     @Schema(description = "HTTP请求的contentType")
     private String contentType;
 
+    @Schema(description = "是否允许${}替换（默认禁止）")
+    private Boolean dollarAllowed;
+
     @Schema(description = "SQL列表")
     private List<ApiContextEntity> sqlList;
 

@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.12.0-api-assignment-dollar-allowed-ddl
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_12_0__api-assignment-dollar-allowed.sql

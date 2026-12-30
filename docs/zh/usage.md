@@ -33,7 +33,8 @@ type User { id: Long  name: String  age: Int  birthday: Date }
   `@sql`；接口方法固定为 **POST**；入参固定为 `query`（GraphQL 查询语句，必填）与 `variables`
   （变量对象，选填），保存时自动生成，无需手工配置。
 - `@sql` 内的 SQL 与 SQL 引擎同构：`#{}` 走预编译参数绑定、`<if>/<where>/<foreach>` 等动态标签可用；
-  字段参数与 `variables` 合并后注入模板；open=true 公开接口照旧强制禁 `${}` 字面量替换。
+  字段参数与 `variables` 合并后注入模板；`${}` 字面量替换需在「接口配置」中开启「允许 ${} 替换」（默认关闭），
+  open=true 公开接口仍强制禁 `${}`。
 - 标量：内置 `Long`、`Date`（yyyy-MM-dd）、`Time`（HH:mm:ss）、`DateTime`
   （ISO `yyyy-MM-dd'T'HH:mm:ss`），其余为 GraphQL 标准标量；同名声明以用户文档为准。
 - 输出类型字段名需与 SQL 列名（按命名策略转换后）一致；调用方选择的字段集自动裁剪输出。

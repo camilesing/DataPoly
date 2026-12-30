@@ -61,6 +61,9 @@ public class ApiAssignmentEntity {
     @TableField("alarm")
     private Boolean alarm;
 
+    @TableField("dollar_allowed")
+    private Boolean dollarAllowed;
+
     @TableField("content_type")
     private String contentType;
 

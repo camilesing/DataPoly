@@ -313,7 +313,7 @@ public class ApiAssignmentService {
             List<Object> results = ApiExecutorEngineFactory
                     .getExecutor(request.getEngine(), dataSource, dataSourceEntity.getType(), true)
                     .execute(scripts, params, request.getNamingStrategy(),
-                            SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE));
+                            SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
             answer = results.size() > 1 ? results : (1 == results.size()) ? results.get(0) : null;
             if (ProductTypeEnum.HTTP == dataSourceEntity.getType() && answer instanceof List) {
                 answer = ((List) answer).get(0);
@@ -427,6 +427,8 @@ public class ApiAssignmentService {
             request.setCacheKeyExpr(null);
         }
 
+        validateDollarSubstitution("create", request.getName(), request.getOpen(), request.getEngine(),
+                request.getDollarAllowed(), request.getContextList());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -439,6 +441,7 @@ public class ApiAssignmentService {
         assignmentEntity.setPath(request.getPath());
         assignmentEntity.setOpen(Optional.ofNullable(request.getOpen()).orElse(false));
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
+        assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -454,8 +457,6 @@ public class ApiAssignmentService {
         assignmentEntity.setCacheExpireSeconds(Optional.ofNullable(request.getCacheExpireSeconds()).orElse(0L));
 
         apiAssignmentDao.insert(assignmentEntity);
-        warnDollarSubstitution("create", request.getName(), request.getOpen(), request.getEngine(),
-                request.getContextList());
         return assignmentEntity.getId();
     }
 
@@ -526,11 +527,13 @@ public class ApiAssignmentService {
             request.setCacheKeyExpr(null);
         }
 
-        List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
         if (ExecuteEngineEnum.GRAPHQL == request.getEngine()) {
             validateGraphqlAssignment(request);
         }
         validateFormatMap(request.getFormatMap());
+        validateDollarSubstitution("update", request.getName(), request.getOpen(), request.getEngine(),
+                request.getDollarAllowed(), request.getContextList());
+        List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
         assignmentEntity.setId(request.getId());
@@ -543,6 +546,7 @@ public class ApiAssignmentService {
         //assignmentEntity.setPath(request.getPath());
         assignmentEntity.setOpen(Optional.ofNullable(request.getOpen()).orElse(false));
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
+        assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -558,8 +562,6 @@ public class ApiAssignmentService {
         assignmentEntity.setCacheExpireSeconds(Optional.ofNullable(request.getCacheExpireSeconds()).orElse(0L));
 
         apiAssignmentDao.update(assignmentEntity);
-        warnDollarSubstitution("update", request.getName(), request.getOpen(), request.getEngine(),
-                request.getContextList());
 
         postProcessors.postUpdate(ApiUpdatePostContext.builder()
                 .request(request)
@@ -605,11 +607,13 @@ public class ApiAssignmentService {
     }
 
     /**
-     * ${} usage detection warning (S3, warn-only): ${} in open=true public APIs is forcibly rejected at execution time;
-     * warn the admin early at save/publish time; non-public APIs only get an injection-risk warning.
+     * ${} policy at save/publish time (S3): SQL/GraphQL templates containing ${} are refused unless the API
+     * explicitly opted in through {@code dollarAllowed=true}; open=true public APIs still get a runtime warning
+     * because public APIs may additionally force-forbid ${} (open-dollar-forbidden).
      */
-    private static void warnDollarSubstitution(String action, String apiName, Boolean open,
-                                               ExecuteEngineEnum engine, List<String> contextList) {
+    private static void validateDollarSubstitution(String action, String apiName, Boolean open,
+                                                   ExecuteEngineEnum engine, Boolean dollarAllowed,
+                                                   List<String> contextList) {
         boolean sqlEngine = ExecuteEngineEnum.SQL == engine || ExecuteEngineEnum.GRAPHQL == engine;
         if (!sqlEngine || CollectionUtils.isEmpty(contextList)) {
             return;
@@ -618,13 +622,21 @@ public class ApiAssignmentService {
         if (!hasDollar) {
             return;
         }
+        if (!Boolean.TRUE.equals(dollarAllowed)) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.sql.dollar.not.allowed");
+        }
         if (Boolean.TRUE.equals(open)) {
             log.warn("API [{}] on {}: open API SQL uses dollar substitution which will be rejected at runtime, "
                     + "use hash parameterization instead", apiName, action);
-        } else {
-            log.warn("API [{}] on {}: SQL uses dollar substitution, prefer hash parameterization to avoid injection risk",
-                    apiName, action);
         }
+    }
+
+    private static List<String> sqlTexts(List<ApiContextEntity> contextList) {
+        if (CollectionUtils.isEmpty(contextList)) {
+            return Collections.emptyList();
+        }
+        return contextList.stream().map(ApiContextEntity::getSqlText)
+                .filter(Objects::nonNull).collect(Collectors.toList());
     }
 
     public ApiAssignmentDetailResponse detailAssignment(Long id) {
@@ -682,11 +694,11 @@ public class ApiAssignmentService {
             throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
                     "description must not exceed " + VERSION_DESCRIPTION_MAX_LENGTH + " characters");
         }
+        validateDollarSubstitution("publish", assignmentEntity.getName(), assignmentEntity.getOpen(),
+                assignmentEntity.getEngine(), assignmentEntity.getDollarAllowed(),
+                sqlTexts(assignmentEntity.getContextList()));
         String content = JsonUtils.toJsonString(assignmentEntity);
         versionCommitDao.createVersion(assignmentEntity.getId(), description, content);
-        warnDollarSubstitution("publish", assignmentEntity.getName(), assignmentEntity.getOpen(),
-                assignmentEntity.getEngine(),
-                assignmentEntity.getContextList().stream().map(ApiContextEntity::getSqlText).collect(Collectors.toList()));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -702,6 +714,9 @@ public class ApiAssignmentService {
         requireOwnedCommit(assignmentEntity.getId(), commitId, commitEntity);
         String content = commitEntity.getContent();
         ApiAssignmentEntity onlineAssignment = JsonUtils.toBeanObject(content, ApiAssignmentEntity.class);
+        validateDollarSubstitution("deploy", onlineAssignment.getName(), onlineAssignment.getOpen(),
+                onlineAssignment.getEngine(), onlineAssignment.getDollarAllowed(),
+                sqlTexts(onlineAssignment.getContextList()));
         ApiOnlineEntity onlineEntity = ApiOnlineEntity.builder()
                 .name(onlineAssignment.getName())
                 .method(onlineAssignment.getMethod())
@@ -881,6 +896,12 @@ public class ApiAssignmentService {
         VersionCommitEntity commitEntity = requireOwnedCommit(bizId, commitId, versionCommitDao.getByCommitId(commitId));
         ApiAssignmentEntity assignmentEntity = JsonUtils.toBeanObject(commitEntity.getContent(), ApiAssignmentEntity.class);
         assignmentEntity.setId(bizId);
+        if (null == assignmentEntity.getDollarAllowed()) {
+            assignmentEntity.setDollarAllowed(Boolean.FALSE);
+        }
+        validateDollarSubstitution("revert", assignmentEntity.getName(), assignmentEntity.getOpen(),
+                assignmentEntity.getEngine(), assignmentEntity.getDollarAllowed(),
+                sqlTexts(assignmentEntity.getContextList()));
         apiAssignmentDao.update(assignmentEntity);
     }
 

@@ -353,14 +353,22 @@ public class ApiExecuteServiceTest {
         useRecordingEngine();
         ApiAssignmentEntity openConfig = config(CacheKeyTypeEnum.NONE);
         openConfig.setOpen(true);
+        openConfig.setDollarAllowed(true);
         service.execute(openConfig, Collections.emptyMap(), false);
-        Assert.assertEquals("open=true public API must pass dollarAllowed=false",
+        Assert.assertEquals("open=true public API must pass dollarAllowed=false even when opted in",
                 Boolean.FALSE, recordingEngine.dollarAllowed);
         ApiAssignmentEntity closedConfig = config(CacheKeyTypeEnum.NONE);
         closedConfig.setOpen(false);
+        closedConfig.setDollarAllowed(true);
         service.execute(closedConfig, Collections.emptyMap(), false);
-        Assert.assertEquals("non-public API keeps ${} enabled by default",
+        Assert.assertEquals("opted-in non-public API passes dollarAllowed=true",
                 Boolean.TRUE, recordingEngine.dollarAllowed);
+        ApiAssignmentEntity defaultConfig = config(CacheKeyTypeEnum.NONE);
+        defaultConfig.setOpen(false);
+        defaultConfig.setDollarAllowed(null);
+        service.execute(defaultConfig, Collections.emptyMap(), false);
+        Assert.assertEquals("non-public API without opt-in forbids ${}",
+                Boolean.FALSE, recordingEngine.dollarAllowed);
     }
 
     @Test

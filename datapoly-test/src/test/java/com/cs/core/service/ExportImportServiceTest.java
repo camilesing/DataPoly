@@ -156,6 +156,7 @@ public class ExportImportServiceTest {
         assertEquals(ExecuteEngineEnum.SQL, request.getEngine());
         assertEquals(Collections.singletonList("select 1"), request.getContextList());
         assertEquals(NamingStrategyEnum.CAMEL_CASE, request.getNamingStrategy());
+        assertEquals(Boolean.TRUE, request.getDollarAllowed());
         assertEquals(CacheKeyTypeEnum.NONE, request.getCacheKeyType());
         assertEquals(1, request.getFormatMap().size());
         assertEquals(DataTypeFormatEnum.DATE, request.getFormatMap().get(0).getKey());
@@ -395,6 +396,7 @@ public class ExportImportServiceTest {
         model.setPath("demo");
         model.setEngine(ExecuteEngineEnum.SQL);
         model.setNamingStrategy(NamingStrategyEnum.CAMEL_CASE);
+        model.setDollarAllowed(Boolean.TRUE);
         model.setCacheKeyType(CacheKeyTypeEnum.NONE);
         Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
         formats.put(DataTypeFormatEnum.DATE, "yyyy-MM-dd");

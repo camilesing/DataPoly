@@ -58,6 +58,9 @@ public class ApiAssignmentSaveRequest {
     @Schema(description = "是否告警")
     private Boolean alarm;
 
+    @Schema(description = "是否允许${}替换（默认禁止）")
+    private Boolean dollarAllowed;
+
     @NotNull(message = "engine不能为null")
     @Schema(description = "执行引擎:SQL, SCRIPT")
     private ExecuteEngineEnum engine;

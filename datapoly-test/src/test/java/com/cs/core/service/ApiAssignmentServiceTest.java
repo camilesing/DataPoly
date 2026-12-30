@@ -648,9 +648,8 @@ public class ApiAssignmentServiceTest {
     }
 
     /**
-     * The ${} warning of createAssignment is a log line and nothing else, so no test can see whether
-     * it fired. What the three cases below pin is the part with an observable effect: none of them is
-     * rejected, and the SQL is stored exactly as written. (They used to be named after the warning.)
+     * Per-interface ${} switch (default off): SQL containing ${} must be refused unless the interface explicitly
+     * opts in. SCRIPT stays outside this SQL/GraphQL check — in Groovy, ${x} inside single quotes is text.
      */
     @Test
     public void createAssignmentDoesNotRejectDollarSyntaxOnTheScriptEngine() {
@@ -669,33 +668,62 @@ public class ApiAssignmentServiceTest {
     }
 
     @Test
-    public void createAssignmentDoesNotRejectDollarSubstitutionOnPrivateApis() {
+    public void createAssignmentRejectsDollarSubstitutionByDefault() {
         Harness harness = new Harness();
         ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withOpen(false);
         String sql = "select * from t where name = '${name}'";
         request.setContextList(Collections.singletonList(sql));
 
+        try {
+            harness.service.createAssignment(request);
+            Assert.fail("SQL containing ${} must be rejected while the switch is off");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertTrue("a rejected request must not be inserted", harness.assignment.inserted.isEmpty());
+    }
+
+    @Test
+    public void createAssignmentAllowsDollarSubstitutionWhenOptedIn() {
+        Harness harness = new Harness();
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withOpen(false);
+        String sql = "select * from t where name = '${name}'";
+        request.setContextList(Collections.singletonList(sql));
+        request.setDollarAllowed(Boolean.TRUE);
+
         Long id = harness.service.createAssignment(request);
 
-        // private API: warn-only, the row is saved with the SQL as written
         Assert.assertNotNull(id);
         assertEquals(1, harness.assignment.inserted.size());
+        assertEquals(Boolean.TRUE, harness.assignment.inserted.get(0).getDollarAllowed());
         assertEquals(sql, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
     @Test
-    public void createAssignmentDoesNotRejectDollarSubstitutionOnOpenApis() {
+    public void createAssignmentStoresDollarAllowedOffByDefault() {
+        Harness harness = new Harness();
+
+        harness.service.createAssignment(validCreateRequest());
+
+        assertEquals(1, harness.assignment.inserted.size());
+        assertEquals(Boolean.FALSE, harness.assignment.inserted.get(0).getDollarAllowed());
+    }
+
+    @Test
+    public void createAssignmentAllowsDollarSubstitutionOnOpenApisWhenOptedIn() {
         Harness harness = new Harness();
         ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withOpen(true);
         String sql = "select * from t where name = '${name}'";
         request.setContextList(Collections.singletonList(sql));
+        request.setDollarAllowed(Boolean.TRUE);
 
         Long id = harness.service.createAssignment(request);
 
-        // public API: saving warns only as well; the rejection is the execution time's job
+        // public API: saving succeeds when opted in; the open-API rejection is the execution time's job
         Assert.assertNotNull(id);
         Assert.assertEquals(1, harness.assignment.inserted.size());
         assertEquals(sql, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
+        assertEquals(Boolean.TRUE, harness.assignment.inserted.get(0).getDollarAllowed());
     }
 
     /////////////////////////////////////////////////////////////////////////////////////
@@ -724,6 +752,35 @@ public class ApiAssignmentServiceTest {
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
+    }
+
+    @Test
+    public void updateAssignmentRejectsDollarSubstitutionByDefault() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest();
+        request.setContextList(Collections.singletonList("select * from t where name = '${name}'"));
+        try {
+            harness.service.updateAssignment(request);
+            Assert.fail("SQL containing ${} must be rejected while the switch is off");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertTrue(harness.assignment.updated.isEmpty());
+    }
+
+    @Test
+    public void updateAssignmentAllowsDollarSubstitutionWhenOptedIn() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest();
+        request.setContextList(Collections.singletonList("select * from t where name = '${name}'"));
+        request.setDollarAllowed(Boolean.TRUE);
+
+        harness.service.updateAssignment(request);
+
+        assertEquals(1, harness.assignment.updated.size());
+        assertEquals(Boolean.TRUE, harness.assignment.updated.get(0).getDollarAllowed());
     }
 
     @Test
@@ -989,6 +1046,17 @@ public class ApiAssignmentServiceTest {
     }
 
     @Test
+    public void detailAssignmentReturnsDollarAllowedField() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity entity = assignmentEntityWithFullState();
+        entity.setDollarAllowed(Boolean.TRUE);
+        harness.assignment.byId = entity;
+        harness.online.filterOnlineSingle = null;
+
+        Assert.assertEquals(Boolean.TRUE, harness.service.detailAssignment(1L).getDollarAllowed());
+    }
+
+    @Test
     public void detailAssignmentOfflineHasNoVersion() {
         Harness harness = new Harness();
         harness.assignment.byId = assignmentEntityWithFullState();
@@ -1090,6 +1158,42 @@ public class ApiAssignmentServiceTest {
         Assert.assertEquals("first release", call[1]);
         String content = (String) call[2];
         Assert.assertTrue("snapshot must embed the assignment state", content.contains("\"name\":\"demo\""));
+    }
+
+    @Test
+    public void publishRejectsDollarSubstitutionWhileSwitchOff() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity entity = assignmentEntityWithFullState();
+        entity.setDollarAllowed(Boolean.FALSE);
+        entity.setContextList(new ArrayList<>(Collections.singletonList(
+                new ApiContextEntity("select * from t where name = '${name}'"))));
+        harness.assignment.byId = entity;
+        AssignmentPublishRequest request = new AssignmentPublishRequest();
+        request.setId(1L);
+
+        try {
+            harness.service.publish(request);
+            Assert.fail("a version carrying ${} needs the interface switch on");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertEquals(0, harness.versionCommit.created.size());
+    }
+
+    @Test
+    public void publishAllowsDollarSubstitutionWhenOptedIn() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity entity = assignmentEntityWithFullState();
+        entity.setDollarAllowed(Boolean.TRUE);
+        entity.setContextList(new ArrayList<>(Collections.singletonList(
+                new ApiContextEntity("select * from t where name = '${name}'"))));
+        harness.assignment.byId = entity;
+        AssignmentPublishRequest request = new AssignmentPublishRequest();
+        request.setId(1L);
+
+        harness.service.publish(request);
+
+        assertEquals(1, harness.versionCommit.created.size());
     }
 
     @Test
@@ -1414,6 +1518,42 @@ public class ApiAssignmentServiceTest {
         Assert.assertEquals("rollback targets the current assignment id", Long.valueOf(1L), restored.getId());
         Assert.assertEquals("demo", restored.getName());
         Assert.assertEquals("select 1", restored.getContextList().get(0).getSqlText());
+    }
+
+    @Test
+    public void revertVersionRejectsSnapshotWithDollarSubstitutionWhileSwitchOff() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity snapshot = assignmentEntityWithFullState();
+        snapshot.setId(999L);
+        snapshot.setContextList(new ArrayList<>(Collections.singletonList(
+                new ApiContextEntity("select * from t where name = '${name}'"))));
+        harness.versionCommit.byCommitId = VersionCommitEntity.builder()
+                .id(100L).bizId(1L).version(2).content(JsonUtils.toJsonString(snapshot)).build();
+
+        try {
+            harness.service.revertVersion(1L, 100L);
+            Assert.fail("rolling back to a ${} template needs the interface switch on");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertTrue(harness.assignment.updated.isEmpty());
+    }
+
+    @Test
+    public void revertVersionRestoresOptedInDollarSnapshot() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity snapshot = assignmentEntityWithFullState();
+        snapshot.setId(999L);
+        snapshot.setDollarAllowed(Boolean.TRUE);
+        snapshot.setContextList(new ArrayList<>(Collections.singletonList(
+                new ApiContextEntity("select * from t where name = '${name}'"))));
+        harness.versionCommit.byCommitId = VersionCommitEntity.builder()
+                .id(100L).bizId(1L).version(2).content(JsonUtils.toJsonString(snapshot)).build();
+
+        harness.service.revertVersion(1L, 100L);
+
+        Assert.assertEquals(1, harness.assignment.updated.size());
+        Assert.assertEquals(Boolean.TRUE, harness.assignment.updated.get(0).getDollarAllowed());
     }
 
     @Test

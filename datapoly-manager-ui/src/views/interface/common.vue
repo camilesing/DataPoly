@@ -493,6 +493,21 @@
                 </el-row>
                 <el-row>
                   <el-col :span="24">
+                    <el-form-item :label="$t('common2.allowDollarSubstitution')"
+                                  label-width="120px">
+                      <el-switch v-model="createParam.dollarAllowed"
+                                 active-color="#13ce66"
+                                 :active-value="true"
+                                 :inactive-value="false"
+                                 :active-text="$t('setting.open')"
+                                 :inactive-text="$t('setting.closeText')"
+                                 :disabled="isOnlyShowDetail">
+                      </el-switch>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+                <el-row>
+                  <el-col :span="24">
                     <el-form-item :label="$t('common2.description')"
                                   label-width="60px"
                                   prop="description"
@@ -891,6 +906,7 @@ export default {
         formatMap: null,
         open: false,
         alarm: false,
+        dollarAllowed: false,
         flowStatus: false,
         flowGrade: 1,
         flowCount: 5,
@@ -1055,6 +1071,7 @@ export default {
         formatMap: mergedFormatMap,
         open: detail.open,
         alarm: detail.alarm,
+        dollarAllowed: detail.dollarAllowed === true,
         flowStatus: detail.flowStatus,
         flowGrade: detail.flowGrade,
         flowCount: detail.flowCount,
@@ -1696,6 +1713,10 @@ export default {
       }
       return false
     },
+    containsDollarSubstitution: function (sqls) {
+      const dollarPattern = /\$\{[^}]*\}/;
+      return sqls.some(sql => dollarPattern.test(sql || ''));
+    },
     handleSave: function () {
       this.validateAndSubmit(false);
     },
@@ -1751,6 +1772,15 @@ export default {
                 type: "error"
               }
             );
+          } else if (!this.createParam.dollarAllowed
+            && (this.createParam.engine === 'SQL' || this.createParam.engine === 'GRAPHQL')
+            && this.containsDollarSubstitution(sqls)) {
+            this.$alert(this.$t('common2.dollarNotAllowedTip'), this.$t('common2.parseError'),
+              {
+                confirmButtonText: this.$t('common.confirm'),
+                type: "error"
+              }
+            );
           } else {
             if (quickOnline) {
               this.handleUpdateSave(sqls, true);
@@ -1786,6 +1816,7 @@ export default {
           formatMap: this.createParam.formatMap,
           open: this.createParam.open,
           alarm: this.createParam.alarm,
+          dollarAllowed: this.createParam.dollarAllowed,
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -1840,6 +1871,7 @@ export default {
           formatMap: this.createParam.formatMap,
           open: this.createParam.open,
           alarm: this.createParam.alarm,
+          dollarAllowed: this.createParam.dollarAllowed,
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -2119,6 +2151,7 @@ export default {
           namingStrategy: this.createParam.namingStrategy,
           formatMap: this.createParam.formatMap,
           contextList: sqls,
+          dollarAllowed: this.createParam.dollarAllowed,
           paramValues: this.debugParams
         })
       }).then(

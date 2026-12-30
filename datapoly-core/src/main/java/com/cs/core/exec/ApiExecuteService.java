@@ -140,8 +140,10 @@ public class ApiExecuteService {
                                    Map<String, Object> paramValues, boolean printSqlLog) {
         File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
         HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
-        // open=true public APIs forcibly forbid ${} literal substitution (S3); the global switch can tighten this to all APIs
-        boolean dollarSubstitutionAllowed = SqlTemplateGuard.isDollarSubstitutionAllowed(config.getOpen());
+        // per-API opt-in (default off) + open=true public APIs forcibly forbid ${} literal substitution (S3);
+        // the global switch can tighten this to all APIs
+        boolean dollarSubstitutionAllowed = SqlTemplateGuard.isDollarSubstitutionAllowed(
+                config.getOpen(), config.getDollarAllowed());
         List<Object> results = ApiExecutorEngineFactory
                 .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog)
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);

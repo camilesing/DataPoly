@@ -42,8 +42,8 @@ datapoly:
       ttl-seconds: ${DATAPOLY_EXECUTOR_METADATA_CACHE_TTL_SECONDS:10}
       maximum-size: ${DATAPOLY_EXECUTOR_METADATA_CACHE_MAXIMUM_SIZE:2000}
       auth-group-enabled: ${DATAPOLY_EXECUTOR_METADATA_CACHE_AUTH_GROUP_ENABLED:true}
-    # SQL 模板 ${} 字面替换管控（S3）：open=true 公开 API 强制禁 ${}（默认）；
-    # dollar-enabled=false 收紧到全部 API 禁用（存量 API 需改用 #{} 参数化）
+    # SQL 模板 ${} 字面替换管控（S3）：接口需在「接口配置」中显式开启「允许 ${} 替换」（默认关闭）；
+    # open=true 公开 API 仍强制禁 ${}（默认）；dollar-enabled=false 收紧到全部 API 禁用（存量 API 需改用 #{} 参数化）
     sql:
       dollar-enabled: ${DATAPOLY_EXECUTOR_SQL_DOLLAR_ENABLED:true}
       open-dollar-forbidden: ${DATAPOLY_EXECUTOR_SQL_OPEN_DOLLAR_FORBIDDEN:true}

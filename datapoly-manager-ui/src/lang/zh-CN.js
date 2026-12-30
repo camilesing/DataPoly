@@ -769,6 +769,8 @@ export default {
     outputParams: '出参',
     addOutputParams: '添加出参',
     interfaceConfig: '接口配置',
+    allowDollarSubstitution: '允许 ${} 替换',
+    dollarNotAllowedTip: 'SQL 中包含 ${} 替换，请先开启「允许 ${} 替换」',
     path: '路径',
     method: '方法',
     module: '模块',

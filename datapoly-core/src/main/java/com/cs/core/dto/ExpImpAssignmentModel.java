@@ -33,6 +33,8 @@ public class ExpImpAssignmentModel {
 
     private Boolean alarm;
 
+    private Boolean dollarAllowed;
+
     private String contentType;
 
     private ExecuteEngineEnum engine;

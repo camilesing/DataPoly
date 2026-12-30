@@ -36,7 +36,8 @@ type User { id: Long  name: String  age: Int  birthday: Date }
   `query` (the GraphQL document, required) and `variables` (an object, optional), generated automatically on save.
 - SQL inside `@sql` behaves exactly like the SQL engine: `#{}` binds prepared-statement placeholders,
   `<if>/<where>/<foreach>` dynamic tags work; field arguments merged over `variables` feed the template;
-  open=true public APIs still forbid `${}` literal substitution.
+  `${}` literal substitution requires "Allow ${} substitution" in the Interface Config tab (off by default);
+  open=true public APIs still forbid `${}`.
 - Scalars: built-in `Long`, `Date` (yyyy-MM-dd), `Time` (HH:mm:ss), `DateTime`
   (ISO `yyyy-MM-dd'T'HH:mm:ss`); everything else is standard GraphQL. User declarations of the same
   names win over the built-ins.

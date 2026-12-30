@@ -9,10 +9,13 @@ import org.springframework.core.env.Environment;
 /**
  * SQL template ${} literal substitution policy (S3):
  * <ul>
+ *   <li>per-API switch {@code dollar_allowed} (default false): a SQL template may use ${} only when the API
+ *       explicitly opts in through the interface configuration;</li>
  *   <li>{@code datapoly.executor.sql.dollar-enabled} (default true): global switch; when disabled, SQL templates of all APIs
  *       forbid ${} (the escape/compat path is to switch to #{} parameterization);</li>
  *   <li>{@code datapoly.executor.sql.open-dollar-forbidden} (default true): open=true public APIs
- *       forcibly forbid ${} — their request parameters come from end users, and ${} concatenation is an injection surface.</li>
+ *       forcibly forbid ${} even when the API switch is on — their request parameters come from end users,
+ *       and ${} concatenation is an injection surface.</li>
  * </ul>
  * The engine is not a Spring bean; config is read lazily from the Environment (same pattern as PageSizeUtils).
  */
@@ -27,18 +30,20 @@ public final class SqlTemplateGuard {
     private SqlTemplateGuard() {
     }
 
-    public static boolean isDollarSubstitutionAllowed(Boolean openApi) {
-        return isDollarSubstitutionAllowed(openApi, getProperty(KEY_DOLLAR_ENABLED, DEFAULT_DOLLAR_ENABLED),
+    public static boolean isDollarSubstitutionAllowed(Boolean openApi, Boolean dollarAllowed) {
+        return isDollarSubstitutionAllowed(openApi, dollarAllowed,
+                getProperty(KEY_DOLLAR_ENABLED, DEFAULT_DOLLAR_ENABLED),
                 getProperty(KEY_OPEN_DOLLAR_FORBIDDEN, DEFAULT_OPEN_DOLLAR_FORBIDDEN));
     }
 
     /**
-     * Pure decision function (package-visible for unit tests): allowed iff the global switch is on and (the API is not public, or public APIs are not forcibly forbidden).
+     * Pure decision function (package-visible for unit tests): allowed iff the API opted in, the global switch
+     * is on, and (the API is not public, or public APIs are not forcibly forbidden).
      */
-    static boolean isDollarSubstitutionAllowed(Boolean openApi, boolean dollarEnabled,
-                                               boolean openDollarForbidden) {
+    static boolean isDollarSubstitutionAllowed(Boolean openApi, Boolean dollarAllowed,
+                                               boolean dollarEnabled, boolean openDollarForbidden) {
         boolean open = Boolean.TRUE.equals(openApi);
-        return dollarEnabled && !(open && openDollarForbidden);
+        return Boolean.TRUE.equals(dollarAllowed) && dollarEnabled && !(open && openDollarForbidden);
     }
 
     private static boolean getProperty(String key, boolean defaultValue) {

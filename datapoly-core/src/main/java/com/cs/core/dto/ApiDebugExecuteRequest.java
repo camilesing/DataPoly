@@ -36,4 +36,7 @@ public class ApiDebugExecuteRequest {
 
     @Schema(description = "接口入参列表")
     private List<ParamValue> paramValues;
+
+    @Schema(description = "是否允许${}替换（默认禁止）")
+    private Boolean dollarAllowed;
 }
