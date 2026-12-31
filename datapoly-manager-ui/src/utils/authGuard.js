@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 // 登录闸门与登录后的回跳：判据只有这一份（router/index.js 装配、assets/http.js 的 401 跳转、
 // 登录页的回跳都用它）。「有没有登录态」只问 utils/authStorage.js，不在这里另读 localStorage。

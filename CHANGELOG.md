@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Known limitations and operational conventions are documented in
   `AGENTS.md`.
 
+## [Unreleased]
+
+### Changed
+
+- The license changes from BSD 3-Clause to the MIT + No Capture License 1.1 (MITNC-1.1): a source-available license (not OSI Open Source) that grants MIT-style rights — including commercial use — to everyone except the Excluded Parties the license text defines. Per-file headers now carry the two-line `SPDX-License-Identifier: LicenseRef-MITNC-1.1` / `Rights-Reserved` pair; vendored third-party code keeps its own notices, and earlier releases remain available under BSD 3-Clause.
+
 ## [1.11.0] - 2026-12-20
 
 ### Added

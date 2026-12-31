@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 // 菜单项 → 权限模块（PermissionModule）：无读取权限的模块整项隐藏。
 // 未列出的路由（仪表盘、关于、个人中心）对任何登录者可见；用户管理只看 ADMIN。

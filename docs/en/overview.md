@@ -2,7 +2,7 @@
 
 Language: [简体中文](../zh/overview.md) [English](overview.md)
 
-DataPoly (abbreviated as DP) is a fully open-source project designed to provide a simple yet powerful way to transform
+DataPoly (abbreviated as DP) is a source-available project designed to provide a simple yet powerful way to transform
 SQL (or SQL-Like, i.e., DSL) operations into RESTful APIs. It supports multiple databases and allows users to create
 APIs by configuring SQL (or DSL) statements without writing complex backend logic. Users only need to select a data
 source, input SQL or scripts, and configure a simple path to quickly generate API endpoints.

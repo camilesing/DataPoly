@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 // 前端权限判据只有这一份：can(module, action) 与 isAdmin() 供菜单显隐（asideBar 的
 // ROUTE_MODULES）、按钮显隐（各页面 v-if="$can(...)"）与用户管理入口（ADMIN）使用。

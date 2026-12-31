@@ -7,6 +7,12 @@
 
 - 已知限制与运维约定见 `AGENTS.md`。
 
+## [未发布]
+
+### 变更
+
+- 许可证由 BSD 3-Clause 改为 MIT + No Capture License 1.1（MITNC-1.1）：source-available 许可（非 OSI 开源），对除许可证文本所定义的 Excluded Party 之外的所有人（含商用）授予 MIT 风格的权利。源文件许可头改为 `SPDX-License-Identifier: LicenseRef-MITNC-1.1` / `Rights-Reserved` 两行；vendored 第三方代码保留原声明，已发布的历史版本仍以 BSD 3-Clause 提供。
+
 ## [1.11.0] - 2026-12-20
 
 ### 新增

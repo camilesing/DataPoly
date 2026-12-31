@@ -1,4 +1,5 @@
-<!-- Use of this source code is governed by a BSD-style license -->
+<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.1 -->
+<!-- Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE -->
 <!--
   docker-maven-build.sh / docker-maven-clean.sh 容器内 Maven 专用 settings：
   maven 官方镜像的 entrypoint 会强制拷贝并使用自带的 settings-docker.xml（宿主

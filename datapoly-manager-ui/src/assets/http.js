@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 // 从 main.js 抽出的 HTTP 拦截器与鉴权跳转逻辑（行为不变，供单测覆盖）。
 // axios 1.x 起拦截器里的 config.headers 是 AxiosHeaders 实例，统一经 setHeader

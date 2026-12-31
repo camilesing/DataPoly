@@ -2,11 +2,11 @@
 语言: [简体中文](README.zh.md) [English](README.md)
 
 [![CI](https://github.com/camilesing/datapoly/actions/workflows/ci.yml/badge.svg)](https://github.com/camilesing/datapoly/actions/workflows/ci.yml)
-[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 > 将 SQL 操作转化为 RESTful API 的便捷工具
 
-DataPoly 是一款开源的 SQL/DSL 数据访问中间件：只需选择数据源、配置 SQL 或脚本、设置路由，即可快速生成 RESTful API，无需编写后端代码。支持 20+ 种常见数据库及国产主流库，具备 MyBatis 动态 SQL、Groovy 脚本、GraphQL 接口（SDL 定义、`@sql` 挂 SQL、运行时装配 schema）、Token 认证、Sentinel 流控、Hazelcast/Redis 缓存、在线接口文档、大模型 MCP 服务等能力。
+DataPoly 是一款源码可用（source-available）的 SQL/DSL 数据访问中间件：只需选择数据源、配置 SQL 或脚本、设置路由，即可快速生成 RESTful API，无需编写后端代码。支持 20+ 种常见数据库及国产主流库，具备 MyBatis 动态 SQL、Groovy 脚本、GraphQL 接口（SDL 定义、`@sql` 挂 SQL、运行时装配 schema）、Token 认证、Sentinel 流控、Hazelcast/Redis 缓存、在线接口文档、大模型 MCP 服务等能力。
 
 ## 使用 Docker Compose 快速启动
 ```
@@ -98,4 +98,4 @@ IntelliJ 原生支持 Maven；请确认已启用 Lombok 插件与注解处理。
 ## 参与与安全
 
 - 欢迎贡献：[贡献指南](CONTRIBUTING.md)；使用问题请在 issue 中反馈。
-- 对外部署前请阅读 [SECURITY.md](SECURITY.md)；本项目基于 [BSD 3-Clause](LICENSE) 开源，第三方组件见 [NOTICE](NOTICE)。
+- 对外部署前请阅读 [SECURITY.md](SECURITY.md)；本项目采用 [MITNC-1.1](LICENSE)（MIT + No Capture，source-available，非 OSI 开源）协议，第三方组件见 [NOTICE](NOTICE)。

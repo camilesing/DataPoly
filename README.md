@@ -2,11 +2,11 @@
 Language: [简体中文](README.zh.md) [English](README.md)
 
 [![CI](https://github.com/camilesing/datapoly/actions/workflows/ci.yml/badge.svg)](https://github.com/camilesing/datapoly/actions/workflows/ci.yml)
-[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 > A convenient tool that transforms SQL operations into RESTful APIs
 
-DataPoly is an open-source SQL/DSL data access middleware: pick a data source, configure SQL or scripts, and set a
+DataPoly is a source-available SQL/DSL data access middleware: pick a data source, configure SQL or scripts, and set a
 path to create RESTful APIs — no backend code required. It supports 20+ databases including mainstream Chinese
 domestic ones, with MyBatis dynamic SQL, Groovy scripting, GraphQL APIs (SDL definitions with `@sql`-bound SQL and
 runtime schema assembly), token authentication, Sentinel flow control, Hazelcast/Redis caching, online API docs,
@@ -103,5 +103,5 @@ Check out our [CONTRIBUTING.md](CONTRIBUTING.md) guide and the [Build & Deployme
 ## Contribute & Security
 
 - Contributions welcome: see [CONTRIBUTING.md](CONTRIBUTING.md); please report bugs in issues.
-- Before production deployment, read [SECURITY.md](SECURITY.md). Licensed under [BSD 3-Clause](LICENSE); third-party
-  notices in [NOTICE](NOTICE).
+- Before production deployment, read [SECURITY.md](SECURITY.md). Licensed under [MITNC-1.1](LICENSE) (MIT + No Capture:
+  source-available, not OSI Open Source); third-party notices in [NOTICE](NOTICE).

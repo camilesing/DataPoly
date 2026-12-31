@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "A Vue.js project for datapoly",
   "author": "The DataPoly Authors",
-  "license": "BSD-3-Clause",
+  "license": "SEE LICENSE IN ../LICENSE",
   "private": true,
   "scripts": {
     "dev": "webpack serve --progress --config build/webpack.dev.conf.js",

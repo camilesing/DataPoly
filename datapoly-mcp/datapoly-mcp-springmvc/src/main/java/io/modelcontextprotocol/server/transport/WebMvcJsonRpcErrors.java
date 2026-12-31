@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 // Copyright 2025-2026 the DataPoly authors (local addition to the vendored MCP SDK)
 package io.modelcontextprotocol.server.transport;
 

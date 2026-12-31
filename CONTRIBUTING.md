@@ -74,8 +74,9 @@ are started and the commands that start them.
 - Do not commit build artifacts, `node_modules`, IDE files or JDBC driver jars
   (the `drivers/` directory is local-only and git-ignored).
 - Do not hardcode credentials, internal IPs or personal namespaces.
-- Source files carry no license header by project convention; the repository
-  LICENSE (BSD 3-Clause) governs. Do not re-introduce per-file headers.
+- Source files carry the two-line MITNC-1.1 header (`SPDX-License-Identifier`
+  / `Rights-Reserved`, copy it from any existing source) and no personal
+  copyright line; the repository LICENSE (MITNC-1.1) governs.
 - If you touch the vendored `io.modelcontextprotocol.*` sources, keep their
   upstream copyright headers untouched (see `NOTICE`).
 

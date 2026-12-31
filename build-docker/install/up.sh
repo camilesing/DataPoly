@@ -1,5 +1,6 @@
 #!/bin/sh
-# Use of this source code is governed by a BSD-style license
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 # compose 一键部署入口：直接执行 docker compose up（只使用 docker-compose.yml）。
 # 仓库内的 macOS 本地覆盖不会自动合并，本地调试需显式叠加：

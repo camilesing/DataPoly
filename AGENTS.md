@@ -2,11 +2,11 @@
 
 > 安全弱点上报见 SECURITY.md；内部评审细节不入库。机制解释、实现细节与变更背景见 docs/{zh,en}/agents-notes.md，改到对应模块前按需读。**全文不超过 8,192 字符（`wc -m`）**：新增规则时先把等量细则挪到 agents-notes.md。
 
-Maven 多模块，BSD-3-Clause。本机与 CI 统一 JDK 25。测试全部集中在 datapoly-test（JUnit 4，勿引 junit-jupiter），其余模块不含 src/test；CI 经 `mvn test -pl datapoly-test -am` 运行，`MetaStore*Test`（Testcontainers 起 MySQL/PG）随之运行——**种子数据必须能在全新库上自洽消费**。测试代码本身受 `TestSuiteContractTest` 的 AIR 契约约束：不打印、不 `@Ignore`、不固定顺序、不 ≥1s 固定 sleep，JVM 级状态配 `Restore*` 规则。
+Maven 多模块，MITNC-1.1。本机与 CI 统一 JDK 25。测试全部集中在 datapoly-test（JUnit 4，勿引 junit-jupiter），其余模块不含 src/test；CI 经 `mvn test -pl datapoly-test -am` 运行，`MetaStore*Test`（Testcontainers 起 MySQL/PG）随之运行——**种子数据必须能在全新库上自洽消费**。测试代码本身受 `TestSuiteContractTest` 的 AIR 契约约束：不打印、不 `@Ignore`、不固定顺序、不 ≥1s 固定 sleep，JVM 级状态配 `Restore*` 规则。
 - lombok 1.18.48、groovy 4.0.33（org.apache.groovy）为钉版勿回退；注解处理器依赖必须走 `annotationProcessorPaths`。
 - 三服务经 Eureka 互联：manager（8090，Liquibase 唯一迁移执行方）、executor（8092）、gateway（8091 唯一对外入口）。actuator 只暴露 health,info,metrics 且只在**管理端口**（manager 18090 / gateway 18091 / executor 18092，env `DATAPOLY_MANAGEMENT_PORT`）；服务端口无 `/actuator/**`。管理端口无鉴权、仅内网：不发布、不经网关/ingress、不进 `EXPOSE`。
 - 前端 datapoly-manager-ui 非 Maven：manager resources 下的 `index.html` 与 `static/` 是构建产物**不入库**，由 `build-ui.sh` 生成；`build.sh`/`docker-maven-build.sh` 已前置 `build-extension.sh` 与该步骤，纯 `mvn package` 的 jar 不含 UI。`build-ui.sh debug` 只限本机联调、勿随发行版发布。
-- 许可头：新改文件只写 BSD 许可声明行，勿写个人 Copyright 头；vendored 文件（如 io.modelcontextprotocol.*）保留原版权声明。
+- 许可头：新改文件只写 MITNC-1.1 两行许可头，勿写个人 Copyright 头；vendored 文件（如 io.modelcontextprotocol.*）保留原版权声明。
 
 ## 常用命令
 

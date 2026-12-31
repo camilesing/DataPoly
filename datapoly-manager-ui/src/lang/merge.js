@@ -1,4 +1,5 @@
-// Use of this source code is governed by a BSD-style license
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 // 从 main.js 抽出的扩展 i18n 深合并逻辑（行为不变，供单测覆盖）：
 // 在创建 i18n 实例前把 UI 扩展词条深合并进宿主 messages，扩展页共享同一个

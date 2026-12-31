@@ -1,4 +1,5 @@
-# Use of this source code is governed by a BSD-style license
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 # ============================================================================
 # 单 Dockerfile 全自动构建(多阶段):UI(node:24) → 宿主扩展后端(可选,temurin 25) → Maven 打包(temurin 25) → 运行时(temurin 25 JRE)
