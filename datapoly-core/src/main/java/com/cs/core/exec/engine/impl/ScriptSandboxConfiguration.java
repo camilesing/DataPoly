@@ -7,16 +7,33 @@ import cn.hutool.extra.spring.SpringUtil;
 import groovy.lang.*;
 import groovy.transform.ThreadInterrupt;
 import org.apache.commons.lang3.StringUtils;
-import org.codehaus.groovy.ast.expr.*;
+import org.codehaus.groovy.ast.AnnotationNode;
+import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.CodeVisitorSupport;
+import org.codehaus.groovy.ast.ImportNode;
+import org.codehaus.groovy.ast.FieldNode;
+import org.codehaus.groovy.ast.MethodNode;
+import org.codehaus.groovy.ast.ModuleNode;
+import org.codehaus.groovy.ast.Parameter;
+import org.codehaus.groovy.ast.stmt.ForStatement;
+import org.codehaus.groovy.classgen.GeneratorContext;
+import org.codehaus.groovy.control.CompilePhase;
+import org.codehaus.groovy.control.CompilationFailedException;
 import org.codehaus.groovy.control.CompilerConfiguration;
+import org.codehaus.groovy.control.SourceUnit;
 import org.codehaus.groovy.control.customizers.*;
+import org.codehaus.groovy.ast.expr.*;
 import org.springframework.core.env.Environment;
 
 import java.util.*;
 
 /**
- * Groovy script sandbox configuration: blacklist interception based on {@link SecureASTCustomizer} plus expression checkers,
- * forbidding scripts from reaching system commands, reflection, arbitrary file/network/classloading and other dangerous capabilities (S1).
+ * Groovy script sandbox (S1), shared by manager and executor: an explicit allowlist of what a script may name plus
+ * name checks on what it may call, enforced at compile time through {@link SecureASTCustomizer} (import allowlists,
+ * receivers blacklist, the {@link #isExpressionAuthorized} checker and an annotation guard) and at runtime through
+ * metaclass guards on command execution and reflection for the dynamic receivers a static check cannot type.
+ * Anything the allowlists do not name is refused: OS commands, files, network, reflection, the Spring container, the
+ * Groovy meta protocol and the JDK process/thread/module entry points are all out of reach of a script.
  *
  * <p>Can be disabled entirely via {@code datapoly.executor.script.sandbox-enabled=false} (escape hatch).
  */
@@ -31,6 +48,9 @@ public final class ScriptSandboxConfiguration {
     private static volatile Long timeoutSeconds;
 
     private static volatile boolean runtimeCommandGuardInstalled = false;
+
+    /** The module under examination: the annotation visitor runs per source unit and resolves bare names through its imports. */
+    private static final ThreadLocal<ModuleNode> currentModule = new ThreadLocal<>();
 
     /**
      * Runtime command-execution backstop (S1): at compile time {@code def l=['sh']; l.execute()} cannot be distinguished from the legitimate
@@ -103,7 +123,39 @@ public final class ScriptSandboxConfiguration {
                     + "}";
 
     /**
-     * Types scripts must not reference (matched by fully qualified name, covering imports, FQ references, constructors and method/property receivers).
+     * Packages a script may name explicitly (import, class literal, {@code new}, cast, static call owner, declared type).
+     * Everything else — io/nio/net/sql/concurrent/logging, javax, spring, hutool, the Groovy runtime plumbing — is refused
+     * by omission, so a new library on the classpath does not widen the sandbox. {@code groovy.lang} is in because range,
+     * GString and closure literals are typed with it; its dangerous members are on {@link #DISALLOWED_CLASS_TYPES}.
+     */
+    private static final Set<String> ALLOWED_PACKAGES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "java.lang",
+            "java.util",
+            "java.util.regex",
+            "java.util.stream",
+            "java.util.function",
+            "java.math",
+            "java.text",
+            "java.time",
+            "java.time.chrono",
+            "java.time.format",
+            "java.time.temporal",
+            "java.time.zone",
+            "groovy.lang",
+            "groovy.transform")));
+
+    /** Static members a script may import: {@code Math} and whatever lives in the data packages above. */
+    private static final List<String> ALLOWED_STATIC_STAR_IMPORTS = Collections.unmodifiableList(Arrays.asList(
+            "java.lang.Math", "java.util.", "java.math.", "java.text.", "java.time."));
+
+    /** Primitive type names as Groovy's AST spells them: literals, casts and arrays produce them as receiver types. */
+    private static final Set<String> PRIMITIVE_TYPES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "boolean", "byte", "short", "int", "long", "char", "float", "double", "void")));
+
+    /**
+     * Types scripts must not reference (matched by fully qualified name, inner classes included), on top of the package
+     * allowlist: the entry points that stay dangerous even where the package is allowed, and the documented face of the
+     * classes outside it (they also feed the receivers blacklist, a second layer under the expression checker).
      */
     private static final Set<String> DISALLOWED_CLASS_TYPES = Collections.unmodifiableSet(
             new LinkedHashSet<>(Arrays.asList(
@@ -111,12 +163,19 @@ public final class ScriptSandboxConfiguration {
                     "java.lang.System",
                     "java.lang.Runtime",
                     "java.lang.ProcessBuilder",
+                    "java.lang.Process",
+                    "java.lang.ProcessHandle",
                     "java.lang.Class",
                     "java.lang.ClassLoader",
+                    "java.lang.ClassValue",
                     "java.lang.Compiler",
                     "java.lang.SecurityManager",
                     "java.lang.Thread",
                     "java.lang.ThreadGroup",
+                    "java.lang.ThreadLocal",
+                    "java.lang.Module",
+                    "java.lang.ModuleLayer",
+                    "java.lang.StackWalker",
                     // Reflection
                     "java.lang.reflect.Method",
                     "java.lang.reflect.Field",
@@ -146,11 +205,20 @@ public final class ScriptSandboxConfiguration {
                     "java.net.Socket",
                     "java.net.ServerSocket",
                     "java.net.DatagramSocket",
+                    // JDK helpers inside allowed packages that spawn threads, open files or walk the classpath
+                    "java.util.ServiceLoader",
+                    "java.util.Timer",
+                    "java.util.TimerTask",
+                    "java.util.Formatter",
                     // Script engines / dynamic class loading (every entry point that can spawn unsandboxed nested scripts)
                     "javax.script.ScriptEngineManager",
                     "javax.script.ScriptEngine",
                     "groovy.lang.GroovyShell",
                     "groovy.lang.GroovyClassLoader",
+                    "groovy.lang.Script",
+                    "groovy.lang.Binding",
+                    "groovy.lang.GroovyCodeSource",
+                    "groovy.lang.GroovyResourceLoader",
                     "groovy.util.Eval",
                     "groovy.ui.Console",
                     "groovy.text.SimpleTemplateEngine",
@@ -159,60 +227,155 @@ public final class ScriptSandboxConfiguration {
                     "groovy.text.XmlTemplateEngine",
                     "org.codehaus.groovy.runtime.InvokerHelper",
                     "sun.misc.Unsafe",
-                    "groovy.grape.Grape")));
+                    "groovy.grape.Grape",
+                    // Groovy meta protocol: a handle on the registry or a metaclass lets a script strip the runtime guards
+                    "groovy.lang.GroovySystem",
+                    "groovy.lang.MetaClassRegistry",
+                    "groovy.lang.MetaClassRegistryImpl",
+                    "groovy.lang.MetaClass",
+                    "groovy.lang.MetaClassImpl",
+                    "groovy.lang.ExpandoMetaClass",
+                    "groovy.lang.MetaMethod",
+                    "groovy.lang.MetaProperty",
+                    "groovy.lang.MetaBeanProperty",
+                    "groovy.lang.MetaFieldProperty",
+                    "groovy.lang.Reference",
+                    "groovy.lang.GroovyObjectSupport",
+                    // Static plumbing of the Groovy runtime: execute/getText/pipeTo and the file/network helpers
+                    "org.codehaus.groovy.runtime.ProcessGroovyMethods",
+                    "org.codehaus.groovy.runtime.DefaultGroovyMethods",
+                    "org.codehaus.groovy.runtime.StringGroovyMethods",
+                    "org.codehaus.groovy.runtime.ResourceGroovyMethods",
+                    "org.codehaus.groovy.runtime.IOGroovyMethods",
+                    "org.codehaus.groovy.runtime.NioExtensions",
+                    // Annotations whose transforms run code at compile time (ASTTest closures, type-checking extension scripts)
+                    "groovy.transform.ASTTest",
+                    "groovy.transform.TypeChecked",
+                    "groovy.transform.CompileStatic",
+                    // Hutool helpers: commands, files, the Spring container, reflection, class loading, raw HTTP
+                    "cn.hutool.core.util.RuntimeUtil",
+                    "cn.hutool.core.util.ProcessUtil",
+                    "cn.hutool.core.util.ReflectUtil",
+                    "cn.hutool.core.util.ClassLoaderUtil",
+                    "cn.hutool.core.io.FileUtil",
+                    "cn.hutool.core.io.IoUtil",
+                    "cn.hutool.extra.spring.SpringUtil",
+                    "cn.hutool.http.HttpUtil",
+                    "cn.hutool.http.HttpRequest",
+                    "cn.hutool.system.RuntimeUtil")));
 
     /**
-     * Packages whose wildcard import is forbidden.
+     * Annotations a script may carry. Everything else is refused at CONVERSION, before any transform runs:
+     * {@code @ASTTest} executes its closure while compiling, outside the reach of the expression checker.
+     * The {@code @Log} family is deliberately absent: it adds a {@code log} field that shadows the log module.
      */
-    private static final Set<String> DISALLOWED_STAR_IMPORTS = Collections.unmodifiableSet(
-            new LinkedHashSet<>(Arrays.asList(
-                    "java.lang.reflect",
-                    "javax.script",
-                    "javax.naming",
-                    "javax.management",
-                    "java.io",
-                    "java.nio.file",
-                    "java.net",
-                    "sun.misc",
-                    "groovy.ui",
-                    "groovy.grape",
-                    "groovy.text",
-                    "org.codehaus.groovy.runtime")));
+    private static final Set<String> ALLOWED_ANNOTATION_TYPES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "java.lang.Deprecated", "java.lang.Override", "java.lang.SafeVarargs", "java.lang.SuppressWarnings",
+            "java.lang.FunctionalInterface",
+            "java.lang.annotation.Documented", "java.lang.annotation.Inherited", "java.lang.annotation.Repeatable",
+            "java.lang.annotation.Retention", "java.lang.annotation.Target",
+            "groovy.lang.Delegate", "groovy.lang.DelegatesTo", "groovy.lang.Lazy",
+            "groovy.transform.Field", "groovy.transform.BaseScript",
+            "groovy.transform.Canonical", "groovy.transform.EqualsAndHashCode", "groovy.transform.ToString",
+            "groovy.transform.TupleConstructor", "groovy.transform.MapConstructor", "groovy.transform.InheritConstructors",
+            "groovy.transform.Immutable", "groovy.transform.ImmutableOptions", "groovy.transform.PropertyOptions",
+            "groovy.transform.Singleton", "groovy.transform.Lazy", "groovy.transform.Newify", "groovy.transform.Memoized",
+            "groovy.transform.IndexedProperty", "groovy.transform.ListenerFor", "groovy.transform.PackageScope",
+            "groovy.transform.VisibilityOptions", "groovy.transform.AutoClone", "groovy.transform.AutoExternalize",
+            "groovy.transform.ExternalizeMethods", "groovy.transform.Synchronized",
+            "groovy.transform.WithReadLock", "groovy.transform.WithWriteLock")));
 
     /**
-     * Reflection entry method names: forbidden regardless of receiver type — the only way a script can obtain
-     * reflective handles when direct Class/ClassLoader receivers are already blacklisted is an untyped (def)
-     * variable whose compile-time type is Object, and the name check does not depend on the receiver.
+     * Method names forbidden whatever the receiver: reflection entry points, the Groovy meta protocol (handles on the
+     * metaclass let a script strip the runtime guards), nested unsandboxed scripts and the URL/process plumbing of
+     * DefaultGroovyMethods. A def/Object receiver cannot be typed, so these are refused by name alone.
      */
-    private static final Set<String> DISALLOWED_REFLECTION_METHODS = Collections.unmodifiableSet(
-            new HashSet<>(Arrays.asList(
-                    "forName", "loadClass",
-                    "getMethod", "getDeclaredMethod",
-                    "getConstructor", "getDeclaredConstructor",
-                    "getField", "getDeclaredField",
-                    "newInstance", "getClassLoader",
-                    // These two collide with real same-signature methods on Class and can slip past the
-                    // runtime metaclass guard, so they are banned at compile time instead
-                    "getResource", "getResourceAsStream")));
+    private static final Set<String> DISALLOWED_METHOD_NAMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            // reflection
+            "forName", "loadClass", "getClass", "getClassLoader", "getResource", "getResourceAsStream",
+            "getMethod", "getDeclaredMethod", "getMethods", "getDeclaredMethods",
+            "getConstructor", "getDeclaredConstructor", "getConstructors", "getDeclaredConstructors",
+            "getField", "getDeclaredField", "getFields", "getDeclaredFields", "newInstance", "getProtectionDomain",
+            // Groovy meta protocol
+            "metaClass", "getMetaClass", "setMetaClass", "getMetaPropertyValues",
+            "invokeMethod", "getProperty", "setProperty", "getProperties", "setProperties",
+            "mixin", "dump", "inspect",
+            "registerInstanceMethod", "registerStaticMethod", "registerBeanProperty", "registerStaticProperty",
+            "registerConstructorMethod", "addMetaMethod", "addNewInstanceMethod", "addNewStaticMethod",
+            "addMetaBeanProperty", "modifyMetaMethod", "define",
+            // nested unsandboxed scripts, URL/URI handles
+            "evaluate", "toURL", "toURI",
+            // process plumbing of DefaultGroovyMethods/ProcessGroovyMethods
+            "pipeTo", "consumeProcessOutput", "consumeProcessErrorStream", "waitForProcessOutput", "waitForOrKill",
+            "closeStreams")));
 
     /**
-     * Command-execution vectors: execute()/exec() offered by Groovy DGM on String/collection receivers.
+     * Process-related methods that are only forbidden on the receivers DefaultGroovyMethods offers them on: {@code execute}
+     * is also the http module's call, {@code getText} a common getter, so they cannot be refused by name alone.
      */
-    private static final Set<String> DISALLOWED_COMMAND_METHODS = Collections.unmodifiableSet(
-            new HashSet<>(Arrays.asList("execute", "exec")));
+    private static final Set<String> DISALLOWED_PROCESS_METHODS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("execute", "exec", "getText")));
 
+    /** Receivers of {@link #DISALLOWED_PROCESS_METHODS}; array receivers are unwrapped to their component type first. */
     private static final Set<String> DISALLOWED_COMMAND_RECEIVERS = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList(
                     "java.lang.String",
                     "java.lang.CharSequence",
                     "groovy.lang.GString",
+                    "java.lang.StringBuffer",
+                    "java.lang.StringBuilder",
                     "java.util.List",
                     "java.util.Collection",
                     "java.util.ArrayList",
                     "java.util.LinkedList",
+                    "java.util.Vector",
+                    "java.util.Stack",
                     "java.util.Arrays$ArrayList",
-                    "[Ljava.lang.String;",
-                    "[Ljava.lang.Object;")));
+                    "java.util.concurrent.CopyOnWriteArrayList",
+                    "java.lang.Process",
+                    "java.lang.ProcessBuilder")));
+
+    /**
+     * Properties forbidden whatever the receiver: {@code class}/{@code metaClass} hand out a Class or metaclass handle that
+     * bypasses the type checks (also refused as bare identifiers, which resolve against the delegate inside {@code with {}}).
+     * A map key of the same name is still reachable as {@code map['class']}.
+     */
+    private static final Set<String> DISALLOWED_PROPERTY_NAMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "class", "metaClass", "classLoader", "protectionDomain", "metaPropertyValues")));
+
+    /**
+     * Groovy's default imports: at CONVERSION the parser has resolved annotations reached through an explicit import but
+     * leaves default-imported ones as bare names ({@code @Field}), so those are resolved against the classpath.
+     */
+    private static final List<String> DEFAULT_IMPORT_PACKAGES = Collections.unmodifiableList(Arrays.asList(
+            "java.lang", "java.util", "java.io", "java.net", "groovy.lang", "groovy.util", "groovy.transform"));
+
+    /** Walks statements and closures collecting the annotations the expression checker sees too late (CONVERSION vs CANONICALIZATION). */
+    private static final CodeVisitorSupport ANNOTATION_VISITOR = new CodeVisitorSupport() {
+        @Override
+        public void visitDeclarationExpression(DeclarationExpression expression) {
+            assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), currentModule.get());
+            super.visitDeclarationExpression(expression);
+        }
+
+        @Override
+        public void visitClosureExpression(ClosureExpression expression) {
+            if (null != expression.getParameters()) {
+                for (Parameter parameter : expression.getParameters()) {
+                    assertAnnotationsAllowed(parameter.getAnnotations(), expression.getText(), currentModule.get());
+                }
+            }
+            super.visitClosureExpression(expression);
+        }
+
+        @Override
+        public void visitForLoop(ForStatement forLoop) {
+            if (null != forLoop.getVariable()) {
+                assertAnnotationsAllowed(forLoop.getVariable().getAnnotations(), forLoop.getText(), currentModule.get());
+            }
+            super.visitForLoop(forLoop);
+        }
+    };
 
     private ScriptSandboxConfiguration() {
         throw new IllegalStateException("Utility class");
@@ -270,15 +433,25 @@ public final class ScriptSandboxConfiguration {
 
     private static CompilerConfiguration buildCompilerConfiguration() {
         SecureASTCustomizer secureCustomizer = new SecureASTCustomizer();
-        secureCustomizer.setImportsBlacklist(new java.util.ArrayList<>(DISALLOWED_CLASS_TYPES));
-        secureCustomizer.setStaticImportsBlacklist(new java.util.ArrayList<>(DISALLOWED_CLASS_TYPES));
-        secureCustomizer.setStarImportsBlacklist(new java.util.ArrayList<>(DISALLOWED_STAR_IMPORTS));
-        secureCustomizer.setReceiversBlackList(new java.util.ArrayList<>(DISALLOWED_CLASS_TYPES));
-        secureCustomizer.setIndirectImportCheckEnabled(true);
+        // imports are allowlisted: an import outside the allowed packages is refused at the import statement already
+        secureCustomizer.setAllowedStarImports(new ArrayList<>(ALLOWED_PACKAGES));
+        secureCustomizer.setAllowedStaticImports(new ArrayList<>());
+        secureCustomizer.setAllowedStaticStarImports(new ArrayList<>(ALLOWED_STATIC_STAR_IMPORTS));
+        // second layer under the expression checker for class-literal receivers and static call owners. InvokerHelper is
+        // left out: the compiler's own main() calls InvokerHelper.runScript when the module declares more than the script
+        // class, the expression checker lets exactly that generated call (no source position) through and refuses every
+        // user-written reference to the type
+        List<String> receiversBlacklist = new ArrayList<>(DISALLOWED_CLASS_TYPES);
+        receiversBlacklist.remove("org.codehaus.groovy.runtime.InvokerHelper");
+        secureCustomizer.setReceiversBlackList(receiversBlacklist);
+        // the customizer's own indirect import check stays off: applied to every receiver it rejects primitives
+        // (1.toString()) and generic type parameters, so the receiver rule lives in the expression checker instead
         secureCustomizer.addExpressionCheckers(ScriptSandboxConfiguration::isExpressionAuthorized);
 
         CompilerConfiguration configuration = new CompilerConfiguration();
-        configuration.addCompilationCustomizers(secureCustomizer);
+        // the annotation guard runs first and at CONVERSION: @ASTTest executes code while compiling; the SecureASTCustomizer
+        // checks run right after the semantic analysis through SandboxCustomizer, see there
+        configuration.addCompilationCustomizers(new AnnotationGuard(), new SandboxCustomizer(secureCustomizer));
         // Make loops/method bodies respond to thread interruption so Future.cancel(true) works on infinite-loop scripts
         configuration.addCompilationCustomizers(
                 new ASTTransformationCustomizer(ThreadInterrupt.class));
@@ -288,34 +461,269 @@ public final class ScriptSandboxConfiguration {
         return configuration;
     }
 
-    private static boolean isExpressionAuthorized(Expression expression) {
+    /**
+     * Runs the {@link SecureASTCustomizer} checks at the end of the semantic analysis instead of at CANONICALIZATION, the
+     * phase it registers for by default. Types and imports are resolved by then, which is all the checks need, while the
+     * code the allowed AST transformations generate at CANONICALIZATION ({@code @ToString} & co. call Groovy runtime
+     * helpers that are not on the allowlist) is not user code and must not meet the checker.
+     */
+    private static final class SandboxCustomizer extends CompilationCustomizer {
+
+        private final SecureASTCustomizer delegate;
+
+        private SandboxCustomizer(SecureASTCustomizer delegate) {
+            super(CompilePhase.SEMANTIC_ANALYSIS);
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void call(SourceUnit source, GeneratorContext context, ClassNode classNode) throws CompilationFailedException {
+            delegate.call(source, context, classNode);
+        }
+    }
+
+    /**
+     * Refuses annotations outside {@link #ALLOWED_ANNOTATION_TYPES} on packages, classes, members, parameters and local
+     * declarations at CONVERSION — the phase before any AST transformation runs, so a transform with compile-time side
+     * effects never gets to run. The expression checker repeats the check on annotated expressions it visits.
+     */
+    private static final class AnnotationGuard extends CompilationCustomizer {
+
+        private AnnotationGuard() {
+            super(CompilePhase.CONVERSION);
+        }
+
+        @Override
+        public void call(SourceUnit source, GeneratorContext context, ClassNode classNode) {
+            ModuleNode module = source.getAST();
+            currentModule.set(module);
+            try {
+                check(module, classNode);
+            } finally {
+                currentModule.remove();
+            }
+        }
+
+        private void check(ModuleNode module, ClassNode classNode) {
+            if (null != module.getPackage()) {
+                assertAnnotationsAllowed(module.getPackage().getAnnotations(), "package " + module.getPackageName(), module);
+            }
+            // the customizer runs once per class of the module; which call carries the script class is not specified,
+            // so the script body is walked on each call (idempotent) and the class members of the node at hand only
+            module.getStatementBlock().visit(ANNOTATION_VISITOR);
+            assertAnnotationsAllowed(classNode.getAnnotations(), classNode.getName(), module);
+            // declared members only: inherited JDK methods carry @IntrinsicCandidate and friends from the runtime image
+            for (MethodNode method : classNode.getMethods()) {
+                if (method.getDeclaringClass() != classNode) {
+                    continue;
+                }
+                String where = classNode.getName() + "." + method.getName();
+                assertAnnotationsAllowed(method.getAnnotations(), where, module);
+                for (Parameter parameter : method.getParameters()) {
+                    assertAnnotationsAllowed(parameter.getAnnotations(), where, module);
+                }
+                if (null != method.getCode()) {
+                    method.getCode().visit(ANNOTATION_VISITOR);
+                }
+            }
+            for (FieldNode field : classNode.getFields()) {
+                assertAnnotationsAllowed(field.getAnnotations(), classNode.getName() + "." + field.getName(), module);
+            }
+        }
+    }
+
+    /**
+     * The compile-time rule set, run for every expression of the script. Throws rather than returning false so the
+     * compile error names what was refused. Order matters: AttributeExpression extends PropertyExpression.
+     */
+    static boolean isExpressionAuthorized(Expression expression) {
         if (expression instanceof MethodPointerExpression) {
-            return false;
+            // also covers the :: method reference
+            throw rejected("method pointer", expression.getText());
         }
-        if (expression instanceof ClassExpression) {
-            return !DISALLOWED_CLASS_TYPES.contains(expression.getType().getName());
+        if (expression instanceof AttributeExpression) {
+            // x.@field: behind the getters and the env allowlist (env.@environment)
+            throw rejected("field access", expression.getText());
         }
-        if (expression instanceof ConstructorCallExpression) {
-            ConstructorCallExpression call = (ConstructorCallExpression) expression;
-            return !DISALLOWED_CLASS_TYPES.contains(call.getType().getName());
-        }
-        if (expression instanceof MethodCallExpression) {
+        assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), null);
+        if (expression instanceof DeclarationExpression) {
+            // left side is a TupleExpression for a multi-declaration; its variables are visited on their own
+            if (((DeclarationExpression) expression).getLeftExpression() instanceof VariableExpression) {
+                assertExplicitTypeAllowed("declared type", ((DeclarationExpression) expression).getVariableExpression().getType(),
+                        expression.getText());
+            }
+        } else if (expression instanceof ClosureExpression) {
+            if (null != ((ClosureExpression) expression).getParameters()) {
+                for (Parameter parameter : ((ClosureExpression) expression).getParameters()) {
+                    assertExplicitTypeAllowed("closure parameter type", parameter.getType(), expression.getText());
+                }
+            }
+        } else if (expression instanceof ClassExpression
+                || expression instanceof ConstructorCallExpression
+                || expression instanceof CastExpression) {
+            // class literals (Foo, Foo.class, instanceof/case types), new Foo(), (Foo) x / x as Foo
+            assertExplicitTypeAllowed("type", expression.getType(), expression.getText());
+        } else if (expression instanceof StaticMethodCallExpression) {
+            StaticMethodCallExpression call = (StaticMethodCallExpression) expression;
+            if (isCompilerGeneratedRunScript(call)) {
+                // the entry point the compiler writes into main() when the module declares more than the script class:
+                // it has no source position, a user-written call to the same method does
+                return true;
+            }
+            assertExplicitTypeAllowed("type", call.getOwnerType(), expression.getText());
+            assertMethodNameAllowed(call.getMethod(), call.getOwnerType(), expression.getText());
+        } else if (expression instanceof VariableExpression) {
+            VariableExpression variable = (VariableExpression) expression;
+            // a bare metaClass/classLoader resolves against the delegate inside with { } and yields the handle the property rule refuses
+            if (DISALLOWED_PROPERTY_NAMES.contains(variable.getName())) {
+                throw rejected("identifier", variable.getName());
+            }
+            // catch parameters and references to declared variables carry their declared type
+            assertReceiverTypeAllowed(variable.getType(), expression.getText());
+        } else if (expression instanceof FieldExpression) {
+            assertReceiverTypeAllowed(expression.getType(), expression.getText());
+        } else if (expression instanceof MethodCallExpression) {
             MethodCallExpression call = (MethodCallExpression) expression;
             String methodName = call.getMethodAsString();
             if (null == methodName) {
                 // Dynamic (GString) method names cannot be checked statically — fail closed
-                return false;
+                throw rejected("dynamic method name", expression.getText());
             }
-            if (DISALLOWED_REFLECTION_METHODS.contains(methodName)) {
-                return false;
+            ClassNode receiver = unwrapArray(call.getObjectExpression().getType());
+            assertReceiverTypeAllowed(receiver, expression.getText());
+            assertMethodNameAllowed(methodName, receiver, expression.getText());
+        } else if (expression instanceof PropertyExpression) {
+            PropertyExpression property = (PropertyExpression) expression;
+            String propertyName = property.getPropertyAsString();
+            if (null == propertyName) {
+                // Dynamic (GString) property names cannot be checked statically — fail closed
+                throw rejected("dynamic property name", expression.getText());
             }
-            if (DISALLOWED_COMMAND_METHODS.contains(methodName)
-                    && DISALLOWED_COMMAND_RECEIVERS.contains(
-                    call.getObjectExpression().getType().getName())) {
-                return false;
+            ClassNode receiver = unwrapArray(property.getObjectExpression().getType());
+            assertReceiverTypeAllowed(receiver, expression.getText());
+            if (DISALLOWED_PROPERTY_NAMES.contains(propertyName)) {
+                throw rejected("property", expression.getText());
             }
         }
         return true;
+    }
+
+    /**
+     * A type the script names explicitly must be primitive or come from an allowed package and not be on the deny list.
+     * A default-package name is a class the script declares itself (helper classes) or a generic type parameter: the
+     * semantic analysis already refused unresolvable names, and no library on the runtime classpath is unpackaged.
+     */
+    private static void assertExplicitTypeAllowed(String kind, ClassNode type, String text) {
+        String name = unwrapArray(type).getName();
+        if (PRIMITIVE_TYPES.contains(name) || name.indexOf('.') < 0) {
+            return;
+        }
+        if (isDenyListed(name) || !ALLOWED_PACKAGES.contains(packageOf(name))) {
+            throw rejected(kind, text);
+        }
+    }
+
+    /**
+     * The compile-time type of a value a member is called on. Object and primitives are the dynamic surface the name rules
+     * cover; a default-package name is a script-declared class or a generic type parameter.
+     */
+    private static void assertReceiverTypeAllowed(ClassNode type, String text) {
+        String name = unwrapArray(type).getName();
+        if (PRIMITIVE_TYPES.contains(name) || "java.lang.Object".equals(name)) {
+            return;
+        }
+        if (isDenyListed(name) || (name.indexOf('.') >= 0 && !ALLOWED_PACKAGES.contains(packageOf(name)))) {
+            throw rejected("receiver type " + name, text);
+        }
+    }
+
+    private static void assertMethodNameAllowed(String methodName, ClassNode receiver, String text) {
+        if (DISALLOWED_METHOD_NAMES.contains(methodName)
+                || (DISALLOWED_PROCESS_METHODS.contains(methodName)
+                && DISALLOWED_COMMAND_RECEIVERS.contains(receiver.getName()))) {
+            throw rejected("method", text);
+        }
+    }
+
+    private static boolean isCompilerGeneratedRunScript(StaticMethodCallExpression call) {
+        return call.getLineNumber() < 0
+                && "runScript".equals(call.getMethod())
+                && "org.codehaus.groovy.runtime.InvokerHelper".equals(call.getOwnerType().getName());
+    }
+
+    private static void assertAnnotationsAllowed(List<AnnotationNode> annotations, String where, ModuleNode module) {
+        if (null == annotations) {
+            return;
+        }
+        for (AnnotationNode annotation : annotations) {
+            String name = resolvedAnnotationName(annotation, module);
+            if (!ALLOWED_ANNOTATION_TYPES.contains(name)) {
+                throw rejected("annotation", name + " on " + where);
+            }
+        }
+    }
+
+    /**
+     * The fully qualified annotation type: resolved names are taken as they are; a bare name goes through the module's
+     * explicit imports and then the default-import packages. A name that resolves nowhere is reported by the semantic
+     * analysis and fails the allowlist here all the same.
+     */
+    private static String resolvedAnnotationName(AnnotationNode annotation, ModuleNode module) {
+        String name = annotation.getClassNode().getName();
+        if (name.indexOf('.') >= 0) {
+            return name;
+        }
+        if (null != module) {
+            for (ImportNode importNode : module.getImports()) {
+                if (name.equals(importNode.getAlias())) {
+                    return importNode.getClassName();
+                }
+            }
+        }
+        for (String packageName : DEFAULT_IMPORT_PACKAGES) {
+            String candidate = packageName + "." + name;
+            if (isLoadable(candidate)) {
+                return candidate;
+            }
+        }
+        return name;
+    }
+
+    private static boolean isLoadable(String className) {
+        try {
+            Class.forName(className, false, ScriptSandboxConfiguration.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError notThere) {
+            return false;
+        }
+    }
+
+    private static boolean isDenyListed(String className) {
+        for (String denied : DISALLOWED_CLASS_TYPES) {
+            if (className.equals(denied) || className.startsWith(denied + "$")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Arrays are unwrapped like SecureASTCustomizer does: [Ljava.lang.String; is checked as java.lang.String, [I as int. */
+    private static ClassNode unwrapArray(ClassNode type) {
+        ClassNode component = type;
+        while (null != component && component.isArray()) {
+            component = component.getComponentType();
+        }
+        return null == component ? type : component;
+    }
+
+    private static String packageOf(String className) {
+        int dot = className.lastIndexOf('.');
+        return dot < 0 ? "" : className.substring(0, dot);
+    }
+
+    private static SecurityException rejected(String what, String text) {
+        return new SecurityException("Script sandbox rejected " + what + " [" + text
+                + "]: only the script modules and the allowed JDK/Groovy types are available to scripts");
     }
 
     private static String getProperty(String key, String defaultValue) {
