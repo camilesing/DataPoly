@@ -32,7 +32,10 @@ SQL 文本里用 `#{name}` 绑定请求参数（与 SQL 引擎一致，支持 My
 | `db.selectAll(sqlOrXml)` | SQL 或带动态标签的 XML 文本 | `List<Map>` | 查全部 |
 | `db.selectOne(sqlOrXml)` | 同上 | `Map`，没有则 `null` | 查单条 |
 | `db.selectCount(sqlOrXml)` | 同上 | `Integer` | 计数 |
-| `db.page(sqlOrXml)` | 同上 | `List<Map>` | 分页查询，分页参数来自请求（page/size） |
+| `db.selectValue(sqlOrXml)` | 同上 | 首行首列的值（驱动原生类型：`Integer` / `Long` / `BigDecimal` / `String` / 日期…），没有则 `null` | 取单个值：`count(*)`、`max(price)` 之类；多行取第一行 |
+| `db.selectInt(sqlOrXml)` | 同上 | `Integer`，没有则 `null` | `selectValue` 的整数版：列不是整数类型（小数、文本、日期）报参数错误，不会悄悄变 0 |
+| `db.page(sqlOrXml)` | 同上 | `List<Map>` | 分页查询，分页参数来自请求（apiPageNum/apiPageSize） |
+| `db.page(sqlOrXml, bindings, page, size)` | bindings + 页码 + 每页条数 | `List<Map>` | **手动分页**：页码与条数由脚本给出（从 1 起；小于 1 或偏移溢出报参数错误），不再只看请求参数；`bindings` 可为 `null` |
 | `db.insert(sqlOrXml)` | 同上 | `Map`（生成的主键） | 插入 |
 | `db.update(sqlOrXml)` | 同上 | `int` 受影响行数 | 更新 |
 | `db.delete(sqlOrXml)` | 同上 | `int` | 删除 |
@@ -40,6 +43,12 @@ SQL 文本里用 `#{name}` 绑定请求参数（与 SQL 引擎一致，支持 My
 | `db.batchUpdate(sqlOrXml, List<List> paramRows)` | 一条语句 + 多行参数 | `int` | **真批量**：单事务内原子，任一行失败整批回滚；在脚本事务内调用则并入外层事务 |
 | `db.beginTx()` | — | `tx` | 开启事务，见下节 |
 | `db.beginTx(Map options)` | `isolation` / `propagation` / `readOnly`，均可选 | `tx` | 按选项开启事务，非法值报参数错误 |
+| `db.transaction { … }` | 闭包 | 闭包的返回值 | **事务模板**：开事务 → 跑闭包 → 提交；闭包抛出 `Throwable`（含 Error）则回滚并原样重抛。等价于下面的手写模板，不会忘记 commit |
+| `db.transaction(Map options) { … }` | `db.beginTx(options)` 的选项 + 闭包 | 闭包的返回值 | 同上，按选项开事务 |
+| `db.table(table)` | 表名（可带 `schema.`） | `DbTable` | **单表链式 DSL**，见下文「单表 DSL」 |
+| `db.call(sql)` / `db.call(sql, bindings)` / `db.call(sql, bindings, options)` | 存储过程调用文本 | `Map`：`{out, updateCounts, results}` | **存储过程**，见下文「存储过程」 |
+
+`selectValue / selectInt / page(手动) / call` 也都带 `bindings` 重载，语义同上：`#{name}` 先从 bindings 取、再从请求参数取。
 
 `selectAll / selectOne / selectCount / insert / update / delete` 都有第二个重载：末尾多传一个 `Map<String,Object> bindings`，`#{name}` 先从 bindings 取、再从请求参数取。它是复制出来的参数表，`req` 与请求参数本身不变——循环里传计算值不必再 `req.setParam`：
 
@@ -79,6 +88,69 @@ try {
 def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
 ```
 
+上面手写的「开事务 → try → commit → catch → rollback → 重抛」就是 `db.transaction { … }` 做的事，直接用它：
+
+```groovy
+// 闭包里的 db.* 与 db.batchUpdate(sql, rows) 都在同一事务内；闭包的返回值就是 transaction 的返回值
+def moved = db.transaction {
+    db.update('update t_account set balance = balance - #{amount} where id = #{id}')
+    db.update('insert into t_flow(account_id, amount) values (#{id}, #{amount})')
+    return db.selectValue('select balance from t_account where id = #{id}')
+}
+// 按选项：
+def n = db.transaction([isolation: 'SERIALIZABLE', readOnly: true]) {
+    return db.selectInt('select count(*) from t_account')
+}
+```
+
+闭包自己再 `db.beginTx()` 留下的事务，仍由脚本结束时的清理回滚（兜底不变）。
+
+### 单表 DSL：`db.table(name)`
+
+不想为一条单表查询拼 SQL 时，用链式 DSL：`db.table('t_user')` 返回 `DbTable`，`where()` 起一条**新的**条件链（同一个 `DbTable` 多次 `where()` 互不累积条件），比较方法都带一个 `boolean condition` 前置重载——`false` 时该条件不拼（相当于 MyBatis 的 `<if test>`）：
+
+```groovy
+// 查：按条件取一行 / 多行 / 计数 / 是否存在 / 分页
+def user = db.table('t_user').where().eq('id', id).selectOne()
+def rows  = db.table('t_user').where().eq('status', 'active', status != null)
+                            .like('name', "%${kw}%", kw != null)
+                            .in('dept_id', deptIds, deptIds != null)
+                            .orderByDesc('created_at').select('id', 'name', 'created_at')
+def total = db.table('t_user').where().eq('status', 'active').count()
+def any   = db.table('t_user').where().isNull('deleted_at').exists()
+def page  = db.table('t_user').orderBy('id').page(2, 20)          // 脚本给页码；page() 则取请求的 apiPageNum/apiPageSize
+
+// 条件连接：默认 AND；or() 让下一个条件用 OR；and { … } / or { … } 嵌套一组
+// （平铺的 a OR b AND c 按数据库优先级是 a OR (b AND c)，要另一种读法就用括号组）
+def either = db.table('t_user').where().eq('dept', 'a').or().eq('dept', 'b')
+def nested = db.table('t_user').where().gt('age', 20).and { eq('name', 'dan').or().eq('name', 'alice') }.select()
+
+// 写
+ def keys    = db.table('t_user').insert([name: 'dan', age: 1])                 // 返回生成的主键（同 db.insert）
+ def n       = db.table('t_user').batchInsert([[name: 'a', age: 1], [name: 'b', age: 2]]) // 真批量，原子；各行同列
+ def updated = db.table('t_user').where().eq('name', 'dan').update([age: 9])      // null 与空串默认不写；update(row, true) 才写
+ def deleted = db.table('t_user').where().eq('name', 'dan').delete()
+```
+
+比较方法：`eq / ne / lt / lte / gt / gte / like / notLike / in / notIn / isNull / isNotNull`（`in` 接单个值或 List；**空 List 的 `in` 不匹配任何行、`notIn` 匹配全部**）。子句：`orderBy(col)` / `orderBy(col, 'ASC'|'DESC')` / `orderByDesc(col)` / `groupBy(col)`。
+
+**安全**：表名与列名只接受普通标识符（字母、数字、下划线，可带一个 `.`）——`db.table('x').where().eq('id; drop table user', 1)` 在拼 SQL 之前就报参数错误；值一律走 `?` 绑定。`update` / `delete` **没有条件时拒绝执行**（整表写必须显式 `where().eq(...)`，或故意用 `db.update(sql)`）。`DebugExecuteLogger` 与 `print-sql-log` 的行为与其它 `db.*` 相同（方法名形如 `db.table.select`）。
+
+### 存储过程：`db.call(sql[, bindings][, options])`
+
+```groovy
+// 只有 IN 参数：与其它 db 方法一样用 #{} 绑定（或直接写 ?，模板不碰裸 ?）
+def r = db.call('{call dp_double(#{n})}', [n: 21])
+// r = [out: [:], updateCounts: [-1], results: [[[DP_DOUBLE: 42]]]]
+
+// 带 OUT / INOUT：在 options.registerOut 里声明——index 是该 ? 在文本里的序号（从 1 起），
+// sqlType 是 java.sql.Types 的常量名（VARCHAR / INTEGER / DECIMAL / DATE …，缺省 VARCHAR）
+def r = db.call('{call dp_double(#{n}, ?)}', [n: 21], [registerOut: [[index: 2, sqlType: 'INTEGER']]])
+// r.out[2] == 42；被声明的 ? 不绑值，其余 ? 按顺序取 #{} 的值
+```
+
+返回 `{out, updateCounts, results}`：`out` 是声明的 OUT 参数按序号取值（驱动原生对象）；`updateCounts` 是过程执行的每条语句的影响行数（返回结果集的那条记 -1）；`results` 是它回答的每个结果集（与 `selectAll` 同款行）。调用的**写法随驱动**：MySQL 是 `{call proc(?, ?)}`，PostgreSQL 是 `call proc(?, ?)` 或 `select func(?, ?)`，不做方言翻译。IN 占位符数与 `#{}` 给出的值数不一致时报参数错误；`?` 在引号里是文本不算占位符，在注释里则算（驱动不解析注释，`#{}` 模板也不解析）。options 里除 `registerOut` 外的键报参数错误。
+
 ### `ds`——其它数据源
 
 | 方法 | 参数 | 返回 | 说明 |
@@ -86,13 +158,54 @@ def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
 | `ds.getDB(id)` | 数据源 ID | `db` 同款模块 | 换库查询，方法与 `db` 相同 |
 | `ds.getDB(name)` | 数据源名称（唯一） | `db` 同款模块 | 同上，按名取库 |
 
-### `req`——请求参数
+### `req`——请求参数与请求本身
 
 | 方法 | 说明 |
 |---|---|
 | `req.setParam(name, value)` | 新增/覆盖参数，之后的 `#{name}` 绑定取新值 |
 | `req.getParam(name)` | 读参数，请求没带则为 `null` |
 | `req.hasParam(name)` | 请求是否带了该参数（值为 `null` 也算带了） |
+| `req.getHeader(name)` | 请求头的第一个值，没带则为 `null`；**拒绝名单**里的头（`Authorization`、`Cookie`、`X-DATAPOLY-` 前缀的全部内部头，以及 `datapoly.script.req.blocked-headers` 配置追加的）也回答 `null`，并在服务端日志 WARN 一次（每次执行一次，不逐次刷） |
+| `req.getHeaderValues(name)` | 请求头的全部值（同名多值按顺序），没带或被拒绝则为空列表 |
+| `req.hasHeader(name)` | 是否带了该头；被拒绝的头恒为 `false`（名单不可探测） |
+| `req.getHeaderNames()` | 可读的请求头名列表（按顺序；拒绝名单里的不在其中） |
+| `req.getBody()` | 请求体按 Content-Type 解析出的**原始** Map / List（声明的入参挑值之前）；GET 或无可解析体为 `null`；**调试时**等于参数表 |
+| `req.getHttpMethod()` | HTTP 方法（大写 `GET` / `POST` …）；调试时 `null`。叫 `getHttpMethod` 而不是 `getMethod`——后者是沙箱按名拒绝的反射入口 |
+| `req.getContentType()` | 请求的 Content-Type，没带为 `null`；调试时 `null` |
+| `req.getClientIp()` | 客户端地址：经网关时取网关写入的 `X-DATAPOLY-Client-IP`，否则是对端地址；调试时 `null`。**只作展示/审计，不作访问控制**（直连 executor 的请求可以随便写这个头） |
+| `req.getRemoteAddr()` | 对端地址（经网关时是网关自身）；调试时 `null` |
+
+拒绝名单缺省：`Authorization`、`Cookie`、`X-DATAPOLY-*`（覆盖 Trace-Id / Client-IP / Gateway-Token）。可用 `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔）追加，支持 `name` 精确与 `prefix*` 前缀两种写法、大小写不敏感。凭证只留在网关与过滤器之间，脚本读不到。
+
+### `resp`——脚本决定响应
+
+脚本可以决定自己的响应怎么写（每次执行独立，互不影响）。所有方法只**记录**，脚本跑完后由 executor 写出：
+
+| 方法 | 说明 |
+|---|---|
+| `resp.exit(code, message[, data])` | 以脚本自定义的**业务码**结束响应：响应体为 `{code, message, data}`，HTTP 状态码不变（200，除非 `resp.status` 设过）。**不抛异常**——服务端日志不记 ERROR 堆栈、不计失败告警。系统自己的码是 0（成功）与 1xxx（`ResponseErrorCode`），脚本的业务码建议从 **4000** 起。调用后脚本继续执行，通常紧跟 `return` |
+| `resp.text(body[, contentType])` | 用原始文本体替代序列化结果（缺省 `text/plain; charset=UTF-8`）。**不进接口的响应缓存** |
+| `resp.redirect(url[, status=302])` | 重定向替代序列化结果，状态码只能 300–308。**不进响应缓存** |
+| `resp.status(code)` | HTTP 状态码（100–599，最后一次生效）。脚本自设的非 2xx **是脚本自己的回答**：访问记录带该状态码，但**不触发失败告警**（异常逃出脚本才会） |
+| `resp.header(name, value)` | 加响应头（同名第二个值替换第一个）；容器管的 `Content-Length` / `Transfer-Encoding` / `Host` / `Connection` 被拒绝（返回 `false`、WARN 一次） |
+
+```groovy
+// 业务码：余额不足
+def balance = db.selectValue('select balance from t_account where id = #{id}')
+if (balance < amount) {
+    resp.exit(4001, '余额不足', [balance: balance, required: amount])
+    return
+}
+return [ok: true]
+
+// 原始体 / 重定向 / 头
+resp.header('X-Trace-Id', 'abc')
+resp.text('<xml><ok/></xml>', 'application/xml; charset=UTF-8')
+// 或
+resp.redirect('/login?next=%2Fx', 307)
+```
+
+调试抽屉执行后多一个「响应」页签，显示脚本决定的类型 / 状态码 / 响应头 / 业务码 / 原始体前 4 KB。带 `text` / `redirect` 的响应每次都重新执行脚本（不进缓存），所以副作用（如扣款）不要写在这类响应的脚本里依赖缓存。
 
 ### `http`——调用外部 HTTP
 
@@ -190,6 +303,8 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 - **校验按钮 / `POST {V1}/assignment/script/validate`**：只编译不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）。管理 MCP 的 `dp_api_validate_script` 相同。
 - **拒绝的文本**形如 `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts`，方括号里是被拒绝的表达式，前面的词是拒绝的类别（type / method / property / receiver type … / annotation / import）。
 - **长度上限**：脚本以 UTF-8 字节计不得超过 `DATAPOLY_SCRIPT_MAX_LENGTH`（缺省 65,535，即 `DATAPOLY_API_CONTEXT.sql_text` 这一 MySQL `text` 列的宽度——再长也存不进去）。超限的脚本在编译入口就拒绝（参数错误，消息带字节数与上限），编辑器 lint 显示为一条诊断；超过上限的文本连解析都不会解析，以免每次保存、调试、调用都在编译上被拖垮。0 = 不限。
+- **运行时失败的行号**：脚本在跑的时候抛了异常（或某个模块调用失败），调试响应里带 `errorLine`——失败来自脚本类（含闭包，闭包是脚本类的内部类）的第一个堆栈帧所在的行；模块内部失败（如 SQL 语法错）落在**调用它的那一行**。编辑器把该行标成错误（与编译诊断同一条渲染链，`source: runtime`，下一次校验替换）。服务端日志同时 WARN 一行 `Script failed at run time (api=…, line=N): 异常类名`，不带脚本文本。线上响应的 message 不变（仍是通用码）。
+- **内容检索**：接口列表的搜索区多了「按脚本/SQL 内容检索」输入与引擎下拉，`POST {V1}/assignment/search-content {keyword, engine?}` 对 `DATAPOLY_API_CONTEXT.sql_text` 做字面 `LIKE`（`%` / `_` 按字面；转义符是 `!`，MySQL 与 PG 读法一致），命中按接口列出首处匹配所在行与前 80 字符，点一条打开接口详情。
 - **超时**：`Script execute timeout after [N] seconds`，脚本被中断。
 - **池满**：HTTP 429 `Script execute rejected: too many concurrent scripts`——并发脚本超过线程池与队列，稍后重试或调池参数。
 
@@ -203,6 +318,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 线程池 | CPU 数 / 2×CPU / 队列 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | 编译缓存 | 256 条 | `DATAPOLY_SCRIPT_CACHE_SIZE`，0 = 每次执行都重新编译 |
 | 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
+| `req` 拒绝名单 | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔，`name` 或 `prefix*`），在缺省之上追加 |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名 |
 
 脚本按文本只编译一次：之后的执行直接用缓存的编译产物，改了脚本文本就是另一个条目，回滚到旧版本无需任何失效处理。脚本在独立线程池里执行，超时取消、事务清理都在线程池线程上完成；trace id 随请求带进日志。

@@ -308,6 +308,23 @@ SCRIPT 引擎的接口在创建、更新、导入、发布时即编译脚本并�
 发布与校验时以参数错误拒绝，编辑器 lint 显示为一条诊断）。executor 的管理端口 `/actuator/metrics` 暴露
 `datapoly.script.compile{result}` / `datapoly.script.execute` / `datapoly.script.rejected` / `datapoly.script.timeout`。
 
+脚本模块面（`db` / `req` / `resp`）：`db` 新增 `selectValue` / `selectInt`（单行单列）、手动分页 `page(sql, bindings, page, size)`、
+事务模板 `db.transaction { … }`、单表链式 DSL `db.table(name)`（表名与列名只接受普通标识符，值全走 `?` 绑定；
+无条件的 `update` / `delete` 拒绝执行）与存储过程 `db.call(sql[, bindings][, options])`（OUT 参数经
+`options.registerOut` 声明，`sqlType` 用 `java.sql.Types` 常量名；写法随驱动，不做方言翻译）。`req` 能读
+请求头（`getHeader` / `getHeaderValues` / `hasHeader` / `getHeaderNames`；`Authorization` / `Cookie` / `X-DATAPOLY-*`
+在拒绝名单里，`DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` 可追加，名单不可探测）、原始请求体 `getBody()`、
+方法 `getHttpMethod()`、Content-Type 与客户端地址 `getClientIp()`（只作展示/审计，不作访问控制）。
+新模块 `resp` 让脚本决定自己的响应：`resp.exit(code, message[, data])` 以自定义业务码结束（HTTP 200，
+不抛异常、不记 ERROR、不计失败告警；业务码建议从 4000 起）、`resp.text` / `resp.redirect` 写原始体或
+重定向（不进响应缓存）、`resp.status` / `resp.header` 叠加状态码与响应头（脚本自设的非 2xx 不告警）。
+
+**调试抽屉**：SCRIPT 引擎调试后多一个「响应」页签（显示脚本决定的类型 / 状态码 / 响应头 / 业务码 / 原始体前 4 KB）；
+脚本运行时失败时编辑器把出错行标红（`errorLine`：脚本类或其闭包的首帧所在行，模块内失败落在调用行），
+调试响应同时回放失败前的日志。**内容检索**：接口列表搜索区多了「按脚本/SQL 内容检索」输入与引擎下拉，
+`POST {V1}/assignment/search-content {keyword, engine?}` 对 `sql_text` 做字面匹配（`%` / `_` 按字面），
+命中列出接口与首处匹配行，点一条打开详情。详见 [Groovy 脚本接口指南](script.md)。
+
 安全须知：
 - manage 令牌等同管理员：可读写全部实体、读取 appSecret 与 MCP 令牌明文，请像保管管理员密码一样保管。
 - `/mcp/**`（含 admin 端点）不走管理页会话鉴权，网络暴露面与既有数据 MCP 端点一致，仅靠令牌区分权限；

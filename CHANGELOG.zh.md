@@ -11,6 +11,12 @@
 
 ### 新增
 
+- 脚本 `db` 模块第二轮补齐：`selectValue(sql[, bindings])`（首行首列的值，驱动原生类型，查不到 `null`）与 `selectInt`（整数版；列不是整数类型报参数错误，不会悄悄变 0）、`page(sql, bindings, page, size)`（按脚本给出的页码与条数手动分页）、`transaction { … }` / `transaction(options) { … }`（事务模板：开事务、跑闭包、提交，Throwable 回滚后重抛，返回闭包结果）、`table(name)` 单表链式 DSL——`where()` 起一条新条件链，`eq/ne/lt/lte/gt/gte/like/notLike/in/notIn/isNull/isNotNull` 各带 `boolean condition` 前置重载（false 不拼），`or()/and()` 连接，`and { … }/or { … }` 嵌套，`orderBy/orderByDesc/groupBy`，`select/selectOne/count/exists/page/insert/batchInsert/update/delete`——表名列名只接受普通标识符（否则拼 SQL 前就报参数错误）、值全走 `?` 绑定、空 `in` 不匹配任何行而空 `notIn` 匹配全部、无条件的 `update`/`delete` 拒绝；`call(sql[, bindings][, options])` 按驱动写法调用存储过程，IN 参数经 `#{}` 绑定、OUT 参数经 `options.registerOut`（`{index, sqlType}`，`java.sql.Types` 常量名）声明，返回 `{out, updateCounts, results}`。
+- 脚本 `req` 模块能读请求：`getHeader/getHeaderValues/hasHeader/getHeaderNames`（拒绝名单把 `Authorization`、`Cookie` 与全部 `X-DATAPOLY-*` 内部头从每一次读取里藏起来，名单不可探测；`DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` 可追加，`name` 精确或 `prefix*` 前缀）、`getBody()`（解析出的原始请求体）、`getHttpMethod()`（叫这个名字是因为 `getMethod` 是沙箱按名拒绝的反射入口）、`getContentType()`、`getClientIp()`（网关写的 `X-DATAPOLY-Client-IP`，否则对端地址；只作展示/审计）与 `getRemoteAddr()`；调试时没有请求，这些读取一律 `null`。
+- 脚本 `resp` 模块让脚本决定自己的响应：`exit(code, message[, data])` 以自定义业务码回答 `{code, message, data}`（HTTP 状态码不变；不抛异常、不记 ERROR、不计失败告警——业务码建议从 4000 起），`text(body[, contentType])` / `redirect(url[, status])` 用原始体或 Location 替代序列化结果（不进缓存），`status(code)` / `header(name, value)` 叠加其上（脚本自设的非 2xx 是它自己的回答，记录但不告警；容器管的头被拒绝）。
+- 脚本运行时失败定位到行：调试响应带 `errorLine`（脚本类或其闭包的首帧所在行；模块内失败落在调用行）并回放失败前的日志；编辑器把该行标成错误（经 lint 渲染链）；服务端日志 WARN 一行带接口与行号、不带文本。
+- `POST {V1}/assignment/search-content {keyword, engine?}` 在全部接口的脚本 / SQL / GraphQL 文本里找关键字（字面 `LIKE`，`%` 与 `_` 按字面）；接口列表搜索区多了内容关键字与引擎下拉，命中（接口、首处匹配行与前 80 字符）列在表格上方的面板里，点一条打开接口详情。
+- 调试抽屉在 SCRIPT 引擎调试后多一个「响应」页签，显示脚本经 `resp` 决定的内容（类型、状态码、响应头、业务码、原始体前 4 KB）。
 - SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，1~86400；留空用全局 `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`）：新列 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列；存量行沿用全局），随保存、详情、导入导出、管理 MCP 工具与调试一起传递。
 - `POST {V1}/assignment/script/validate` 与管理 MCP 工具 `dp_api_validate_script` 在沙箱下编译脚本但不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）——与编辑器 lint、保存路径共用同一检查。
 - 脚本引擎经 Micrometer 上报指标（executor 管理端口 `/actuator/metrics`）：`datapoly.script.compile{result=hit|miss|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名。池拒绝与超时各一条 WARN；运行时编译失败一条 WARN，只带接口与行号（不带文本）；沙箱关闭时 executor 启动与首次执行各告警一次。

@@ -32,7 +32,10 @@ Every object a script can use is a pre-bound variable. The tables follow the `@C
 | `db.selectAll(sqlOrXml)` | SQL or XML text with dynamic tags | `List<Map>` | all rows |
 | `db.selectOne(sqlOrXml)` | same | `Map`, `null` if none | one row |
 | `db.selectCount(sqlOrXml)` | same | `Integer` | count |
-| `db.page(sqlOrXml)` | same | `List<Map>` | paged query, page/size come from the request |
+| `db.selectValue(sqlOrXml)` | same | the first column of the first row as the driver's object (`Integer` / `Long` / `BigDecimal` / `String` / a date …), `null` if no row | one value out of a statement — `count(*)`, `max(price)`; several rows: the first one wins |
+| `db.selectInt(sqlOrXml)` | same | `Integer`, `null` if no row | `selectValue` as an integer: a column that is not an integer type (a decimal, text, a date) is an argument error, never a silent 0 |
+| `db.page(sqlOrXml)` | same | `List<Map>` | paged query, page/size come from the request (apiPageNum/apiPageSize) |
+| `db.page(sqlOrXml, bindings, page, size)` | bindings + page number + page size | `List<Map>` | **manual paging**: the page and size the script names (from 1; under 1 or an overflowing offset is an argument error), the request's paging parameters ignored; `bindings` may be `null` |
 | `db.insert(sqlOrXml)` | same | `Map` of generated keys | insert |
 | `db.update(sqlOrXml)` | same | `int` affected rows | update |
 | `db.delete(sqlOrXml)` | same | `int` | delete |
@@ -40,6 +43,12 @@ Every object a script can use is a pre-bound variable. The tables follow the `@C
 | `db.batchUpdate(sqlOrXml, List<List> paramRows)` | one statement with rows of values | `int` | **true batch**: atomic in one transaction, a failing row rolls the whole batch back; inside a script transaction it joins it |
 | `db.beginTx()` | — | `tx` | begin a transaction, see below |
 | `db.beginTx(Map options)` | `isolation` / `propagation` / `readOnly`, each optional | `tx` | begin under the named options; an invalid value is an argument error |
+| `db.transaction { … }` | a closure | the closure's answer | **transaction template**: begin, run the closure, commit; a `Throwable` out of the closure (an Error included) rolls back and is rethrown as is. The handwritten template below, without the chance of forgetting the commit |
+| `db.transaction(Map options) { … }` | the `db.beginTx(options)` options + a closure | the closure's answer | same, under the named options |
+| `db.table(table)` | the table (`schema.table` allowed) | `DbTable` | **the single-table chain**, see "Single-table DSL" below |
+| `db.call(sql)` / `db.call(sql, bindings)` / `db.call(sql, bindings, options)` | a stored-procedure call | `Map`: `{out, updateCounts, results}` | **stored procedure**, see "Stored procedures" below |
+
+`selectValue / selectInt / page (manual) / call` take the `bindings` overload too, with the same meaning: `#{name}` resolves from the bindings first and the request parameters second.
 
 `selectAll / selectOne / selectCount / insert / update / delete` each have a second overload with a trailing `Map<String, Object> bindings` argument: `#{name}` resolves from the bindings first and the request parameters second. The bindings are a copy — `req` and the request parameters stay as they were, so a loop passes its computed values without `req.setParam`:
 
@@ -79,6 +88,69 @@ Without options the isolation level is READ_COMMITTED and the propagation REQUIR
 def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
 ```
 
+The handwritten begin → try → commit → catch → rollback → rethrow above is what `db.transaction { … }` does — use it:
+
+```groovy
+// every db.* call and db.batchUpdate(sql, rows) inside the closure joins the transaction; the closure's answer is the call's
+def moved = db.transaction {
+    db.update('update t_account set balance = balance - #{amount} where id = #{id}')
+    db.update('insert into t_flow(account_id, amount) values (#{id}, #{amount})')
+    return db.selectValue('select balance from t_account where id = #{id}')
+}
+// with options:
+def n = db.transaction([isolation: 'SERIALIZABLE', readOnly: true]) {
+    return db.selectInt('select count(*) from t_account')
+}
+```
+
+A transaction the closure opens itself with `db.beginTx()` is still rolled back by the end-of-script cleanup.
+
+### Single-table DSL: `db.table(name)`
+
+When a single-table statement does not deserve hand-written SQL, chain it: `db.table('t_user')` answers a `DbTable`; `where()` starts a **fresh** condition chain (several `where()` calls on one `DbTable` never accumulate conditions), and every comparison has a `boolean condition` overload that appends nothing when false — the `<if test>` of the SQL template as a chain:
+
+```groovy
+// reads: one row / rows / count / exists / a page
+def user = db.table('t_user').where().eq('id', id).selectOne()
+def rows  = db.table('t_user').where().eq('status', 'active', status != null)
+                            .like('name', "%${kw}%", kw != null)
+                            .in('dept_id', deptIds, deptIds != null)
+                            .orderByDesc('created_at').select('id', 'name', 'created_at')
+def total = db.table('t_user').where().eq('status', 'active').count()
+def any   = db.table('t_user').where().isNull('deleted_at').exists()
+def page  = db.table('t_user').orderBy('id').page(2, 20)          // the page the script names; page() takes the request's
+
+// connectors: AND by default; or() makes the next comparison an OR; and { … } / or { … } nest a group
+// (a flat a OR b AND c follows the database's precedence, a OR (b AND c); a group spells the other reading)
+def either = db.table('t_user').where().eq('dept', 'a').or().eq('dept', 'b')
+def nested = db.table('t_user').where().gt('age', 20).and { eq('name', 'dan').or().eq('name', 'alice') }.select()
+
+// writes
+def keys    = db.table('t_user').insert([name: 'dan', age: 1])                 // the generated keys, like db.insert
+def n       = db.table('t_user').batchInsert([[name: 'a', age: 1], [name: 'b', age: 2]]) // the true batch, atomic; every row names the same columns
+def updated = db.table('t_user').where().eq('name', 'dan').update([age: 9])      // null and blank values skipped; update(row, true) writes them
+def deleted = db.table('t_user').where().eq('name', 'dan').delete()
+```
+
+Comparisons: `eq / ne / lt / lte / gt / gte / like / notLike / in / notIn / isNull / isNotNull` (`in` takes one value or a List; **an empty List matches nothing for `in` and everything for `notIn`**). Clauses: `orderBy(col)` / `orderBy(col, 'ASC'|'DESC')` / `orderByDesc(col)` / `groupBy(col)`.
+
+**Safety**: the table and column names must be plain identifiers (letters, digits, underscores, one optional `.`) — `db.table('x').where().eq('id; drop table user', 1)` is an argument error before any SQL is assembled; every value is a bound `?`. `update` and `delete` **without a condition are refused** (a whole-table write has to say so with `where().eq(...)`, or use `db.update(sql)` on purpose). The debug records and `print-sql-log` behave as for every `db.*` method (under names like `db.table.select`).
+
+### Stored procedures: `db.call(sql[, bindings][, options])`
+
+```groovy
+// IN parameters only: bound through #{} like every db method (a bare ? is left to the driver by the template)
+def r = db.call('{call dp_double(#{n})}', [n: 21])
+// r = [out: [:], updateCounts: [-1], results: [[[DP_DOUBLE: 42]]]]
+
+// with OUT / INOUT: declare them in options.registerOut — index is the ?'s position in the text (from 1),
+// sqlType a java.sql.Types constant name (VARCHAR / INTEGER / DECIMAL / DATE …, VARCHAR by default)
+def r = db.call('{call dp_double(#{n}, ?)}', [n: 21], [registerOut: [[index: 2, sqlType: 'INTEGER']]])
+// r.out[2] == 42; a declared ? is not bound, the other ?s take the #{} values in order
+```
+
+The answer is `{out, updateCounts, results}`: `out` the declared OUT parameters by position (the driver's object), `updateCounts` one count per statement the procedure ran (-1 where it answered a result set), `results` every result set it answered (rows like the select methods'). **The spelling is the driver's**: MySQL `{call proc(?, ?)}`, PostgreSQL `call proc(?, ?)` or `select func(?, ?)` — nothing is translated. A mismatch between the IN placeholders and the bound values is an argument error; a ? inside quotes is text and is not counted, a ? inside a comment counts (the drivers parse no comments, and neither does the `#{}` template). Any key in the options other than `registerOut` is an argument error.
+
 ### `ds` — another datasource
 
 | Method | Parameter | Returns | Description |
@@ -86,13 +158,54 @@ def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
 | `ds.getDB(id)` | datasource id | a `db` module | query another database with the same methods as `db` |
 | `ds.getDB(name)` | datasource name (unique) | a `db` module | the same, by name |
 
-### `req` — request parameters
+### `req` — the request parameters and the request itself
 
 | Method | Description |
 |---|---|
 | `req.setParam(name, value)` | add or overwrite a parameter; later `#{name}` bindings see the new value |
 | `req.getParam(name)` | read a parameter, `null` when the request did not carry it |
 | `req.hasParam(name)` | whether the request carried the parameter (a `null` value counts as carried) |
+| `req.getHeader(name)` | the first value of a request header, `null` when not carried; a header on the **denylist** (`Authorization`, `Cookie`, every `X-DATAPOLY-` internal header, and whatever `datapoly.script.req.blocked-headers` adds) answers `null` too, with one WARN line per execution in the server log |
+| `req.getHeaderValues(name)` | every value of a header in order; empty when not carried or denied |
+| `req.hasHeader(name)` | whether the header was carried; always `false` for a denied one (the denylist cannot be probed) |
+| `req.getHeaderNames()` | the names a script may read, in order; the denied ones are left out |
+| `req.getBody()` | the raw Map / List the body was parsed into by its Content-Type, before the declared parameters picked their values; `null` for a GET or an unparsable body; **on a debug run** the parameter table |
+| `req.getHttpMethod()` | the HTTP method in upper case (`GET` / `POST` …); `null` on a debug run. Spelled `getHttpMethod` because `getMethod` is a reflection entry point the sandbox refuses by name |
+| `req.getContentType()` | the request's Content-Type, `null` when not carried; `null` on a debug run |
+| `req.getClientIp()` | the client address: the gateway's `X-DATAPOLY-Client-IP` behind the gateway, else the peer address; `null` on a debug run. **Display and audit only, never access control** (a request that reaches the executor directly can carry anything) |
+| `req.getRemoteAddr()` | the peer address (the gateway itself behind the gateway); `null` on a debug run |
+
+The default denylist: `Authorization`, `Cookie`, `X-DATAPOLY-*` (trace id, client address, gateway token). `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated) adds to it; a `name` is an exact match and a `prefix*` a prefix, case-insensitively. Credentials stay between the gateway and the filters — a script never reads them.
+
+### `resp` — the script decides the response
+
+A script may shape its own response (one set of decisions per execution). Every method only **records**; the executor writes when the script is through:
+
+| Method | Description |
+|---|---|
+| `resp.exit(code, message[, data])` | ends the answer with a **business code** of the script's choosing: the body is `{code, message, data}`, the HTTP status unchanged (200 unless `resp.status` set one). **Nothing is thrown** — no ERROR stack in the server log, no failure alarm. The system's own codes are 0 (success) and the 1xxx family of `ResponseErrorCode`; a script's codes should start at **4000**. The script keeps running; a `return` right after is the usual spelling |
+| `resp.text(body[, contentType])` | a raw body in place of the serialized result (`text/plain; charset=UTF-8` by default). **Never enters the API's response cache** |
+| `resp.redirect(url[, status=302])` | a redirect in place of the serialized result; the status must be 300–308. **Not cached** either |
+| `resp.status(code)` | the HTTP status code (100–599, the last call wins). A non-2xx the script sets **is the script's own answer**: the access record keeps that status, the failure alarm stays quiet (only an exception escaping the script alarms) |
+| `resp.header(name, value)` | a response header (a second value of the same name replaces the first); the container-owned `Content-Length` / `Transfer-Encoding` / `Host` / `Connection` are refused (`false`, one WARN) |
+
+```groovy
+// a business code: insufficient balance
+def balance = db.selectValue('select balance from t_account where id = #{id}')
+if (balance < amount) {
+    resp.exit(4001, 'insufficient balance', [balance: balance, required: amount])
+    return
+}
+return [ok: true]
+
+// a raw body / a redirect / headers
+resp.header('X-Trace-Id', 'abc')
+resp.text('<xml><ok/></xml>', 'application/xml; charset=UTF-8')
+// or
+resp.redirect('/login?next=%2Fx', 307)
+```
+
+After a debug run the drawer gains a **Response** tab with what the script decided (kind, status, headers, code, the first 4 KB of a raw body). A `text` / `redirect` response runs the script again on every request (it is never cached), so do not rely on the cache to spare a side effect in such a script.
 
 ### `http` — calling external HTTP
 
@@ -190,6 +303,8 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 - **Validate button / `POST {V1}/assignment/script/validate`**: compiles without running and answers `ok` plus the diagnostics (line, column, reason, sandbox flag). The admin MCP tool `dp_api_validate_script` is the same check.
 - **A refusal reads** `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts` — the brackets hold the refused expression, the word before them the rule (type / method / property / receiver type … / annotation / import).
 - **Length limit**: a script may be at most `DATAPOLY_SCRIPT_MAX_LENGTH` UTF-8 bytes (default 65,535 — the width of the `DATAPOLY_API_CONTEXT.sql_text` MySQL `text` column, so a longer script could not be stored anyway). A longer script is refused at the compile entry (an argument error naming its size and the limit; one diagnostic in the editor's lint) and is never parsed — megabytes of text compiled on every save, debug and call is the denial of service the limit rules out. 0 = no limit.
+- **The line a run-time failure came from**: when a script throws while it runs (or a module call fails), the debug answer carries `errorLine` — the line of the first stack frame of the script's own class (a closure's frames count: the compiler makes them inner classes of the script); a failure inside a module (a SQL syntax error, say) lands on **the line that called it**. The editor marks that line as an error (the same rendering chain as the compile diagnostics, `source: runtime`, replaced by the next validation). The server log gets one WARN line `Script failed at run time (api=…, line=N): exception class`, never the script text. The online response message stays the generic one.
+- **Content search**: the interface list's search bar gains a "search script / SQL content" input and an engine select; `POST {V1}/assignment/search-content {keyword, engine?}` runs a literal `LIKE` over `DATAPOLY_API_CONTEXT.sql_text` (`%` and `_` literal; the escape is `!`, which MySQL and PostgreSQL read the same way) and lists, per API, the first matching line and its first 80 characters; a row opens the API's detail.
 - **Timeout**: `Script execute timeout after [N] seconds`; the script is interrupted.
 - **Pool full**: HTTP 429 `Script execute rejected: too many concurrent scripts` — more concurrent scripts than the pool and its queue take; retry later or size the pool.
 
@@ -203,6 +318,7 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | thread pool | processors / 2×processors / queue 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
 | script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
+| `req` denylist | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated, `name` or `prefix*`), added to the default |
 | metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`; no script text, parameter value or API name in a tag |
 
 A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.
