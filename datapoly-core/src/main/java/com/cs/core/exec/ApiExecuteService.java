@@ -82,27 +82,61 @@ public class ApiExecuteService {
     }
 
     public ResultEntity<Object> execute(ApiAssignmentEntity config, HttpServletRequest request, boolean printSqlLog) {
+        return executeWithResponse(config, request, printSqlLog).getEntity();
+    }
+
+    public ResultEntity<Object> execute(ApiAssignmentEntity config, Map<String, Object> paramValues,
+                                        boolean printSqlLog) {
+        return execute(config, paramValues, printSqlLog, null, null);
+    }
+
+    /** An execution's answer and what the script decided about the response around it. */
+    public static final class ExecutedResponse {
+        private final ResultEntity<Object> entity;
+        private final com.cs.core.exec.module.ScriptResponseOverride override;
+
+        ExecutedResponse(ResultEntity<Object> entity, com.cs.core.exec.module.ScriptResponseOverride override) {
+            this.entity = entity;
+            this.override = override;
+        }
+
+        /** The pair as a caller would hold it; the servlet's tests build one without an execution. */
+        public static ExecutedResponse of(ResultEntity<Object> entity,
+                                         com.cs.core.exec.module.ScriptResponseOverride override) {
+            return new ExecutedResponse(entity, override);
+        }
+
+        public ResultEntity<Object> getEntity() {
+            return entity;
+        }
+
+        /** Never null: an override that decided nothing when the engine is not the script engine. */
+        public com.cs.core.exec.module.ScriptResponseOverride getOverride() {
+            return override;
+        }
+    }
+
+    /**
+     * The servlet's entry: the answer plus the script's response override, for the caller to write the raw body,
+     * the redirect or the status and headers. {@link #execute} is this with the override dropped — the MCP tool
+     * and every other caller that serializes a ResultEntity.
+     */
+    public ExecutedResponse executeWithResponse(ApiAssignmentEntity config, HttpServletRequest request, boolean printSqlLog) {
         String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
         try {
             List<ItemParam> invalidArgs = new ArrayList<>();
-            // what the script's req module may show of the request: a snapshot of the method, the headers and the
-            // client address, and the body as the extractor parsed it (merged again below, from the same stream
-            // position — the view carries the map, so the body is read once)
             Map<String, Object> bodyMap = getRequestBodyMap(request);
             Map<String, Object> paramValues = mergeParameters(request, config.getParams(), invalidArgs, bodyMap);
             RequestParamLogger.set(paramValues);
             if (invalidArgs.size() > 0) {
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, convertInvalidArgs(invalidArgs));
             }
-            return execute(config, paramValues, printSqlLog, com.cs.core.exec.module.RequestView.of(request), bodyMap);
+            return executeWithResponse(config, paramValues, printSqlLog,
+                    com.cs.core.exec.module.RequestView.of(request), bodyMap);
         } catch (IOException e) {
             log.warn("Failed read input body parameters for {}, error:{}", resourceName, e.getMessage());
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, e);
         } catch (RuntimeException e) {
-            // A body that is not the JSON it claims to be is the caller's mistake: the JSON extractor wraps
-            // the parser's failure, and that bare wrapper used to escape as an anonymous 500 — recorded and
-            // alarmed as a server failure for a request the server should simply have refused. The parser's
-            // message quotes the body, so it is deliberately not logged and never reaches the answer.
             if (e.getCause() instanceof JsonProcessingException) {
                 log.warn("Malformed JSON body for {}", resourceName);
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.body.json.invalid");
@@ -111,33 +145,46 @@ public class ApiExecuteService {
         }
     }
 
-    public ResultEntity<Object> execute(ApiAssignmentEntity config, Map<String, Object> paramValues,
-                                        boolean printSqlLog) {
-        return execute(config, paramValues, printSqlLog, null, null);
+    public ExecutedResponse executeWithResponse(ApiAssignmentEntity config, Map<String, Object> paramValues,
+                                                boolean printSqlLog,
+                                                com.cs.core.exec.module.RequestView requestView, Object rawBody) {
+        if (!config.getCacheKeyType().isUseCache()) {
+            return doExecuteWithOverride(config, paramValues, printSqlLog, requestView, rawBody);
+        }
+        // the cache is asked first, so a hit runs no script at all: a cached answer is served as it was stored
+        // (the script's status and headers of that run are not stored with it, a hit carries none)
+        String key = getCacheKeyValue(config, paramValues);
+        DistributedCache cache = getDistributedCache();
+        ResultEntity cached = cache.get(key, ResultEntity.class);
+        if (null != cached) {
+            String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
+            log.info("Execute for {} find cache response by cacheKey={}", resourceName, key);
+            return new ExecutedResponse(cached, new com.cs.core.exec.module.ScriptResponseOverride());
+        }
+        ExecutedResponse answer = doExecuteWithOverride(config, paramValues, printSqlLog, requestView, rawBody);
+        // a raw body or a redirect is not a ResultEntity and never enters the response cache, whose values are;
+        // the next request for the same key runs the script again
+        if (!answer.getOverride().isRaw()) {
+            cache.put(key, answer.getEntity(), config.getCacheExpireSeconds(), TimeUnit.SECONDS);
+        }
+        return answer;
+    }
+
+    private ExecutedResponse doExecuteWithOverride(ApiAssignmentEntity config, Map<String, Object> paramValues,
+                                                  boolean printSqlLog,
+                                                  com.cs.core.exec.module.RequestView requestView, Object rawBody) {
+        return doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog, requestView, rawBody);
     }
 
     /**
      * Same, with the request context for the script's {@code req} module: the view of the request (null for none)
-     * and the body its extractor parsed. The response cache wraps the whole execution as before.
+     * and the body its extractor parsed. The response cache wraps the whole execution as before; what the script
+     * decided about the response is dropped here — {@link #executeWithResponse} is the entry that keeps it.
      */
     public ResultEntity<Object> execute(ApiAssignmentEntity config, Map<String, Object> paramValues,
                                         boolean printSqlLog, com.cs.core.exec.module.RequestView requestView,
                                         Object rawBody) {
-        if (config.getCacheKeyType().isUseCache()) {
-            String key = getCacheKeyValue(config, paramValues);
-            DistributedCache cache = getDistributedCache();
-            ResultEntity result = cache.get(key, ResultEntity.class);
-            if (null == result) {
-                result = doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog, requestView, rawBody);
-                cache.put(key, result, config.getCacheExpireSeconds(), TimeUnit.SECONDS);
-            } else {
-                String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
-                log.info("Execute for {} find cache response by cacheKey={}", resourceName, key);
-            }
-            return result;
-        } else {
-            return doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog, requestView, rawBody);
-        }
+        return executeWithResponse(config, paramValues, printSqlLog, requestView, rawBody).getEntity();
     }
 
     private DataSourceEntity getDataSourceEntity(ApiAssignmentEntity config) {
@@ -152,9 +199,9 @@ public class ApiExecuteService {
         return dsEntity;
     }
 
-    private ResultEntity doExecute(DataSourceEntity dsEntity, ApiAssignmentEntity config,
-                                   Map<String, Object> paramValues, boolean printSqlLog,
-                                   com.cs.core.exec.module.RequestView requestView, Object rawBody) {
+    private ExecutedResponse doExecute(DataSourceEntity dsEntity, ApiAssignmentEntity config,
+                                       Map<String, Object> paramValues, boolean printSqlLog,
+                                       com.cs.core.exec.module.RequestView requestView, Object rawBody) {
         File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
         HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
         // per-API opt-in (default off) + open=true public APIs forcibly forbid ${} literal substitution (S3);
@@ -168,6 +215,16 @@ public class ApiExecuteService {
         engine.setRequestContext(requestView, rawBody);
         List<Object> results = engine
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
+        com.cs.core.exec.module.ScriptResponseOverride override = engine.getResponseOverride();
+        if (null == override) {
+            override = new com.cs.core.exec.module.ScriptResponseOverride();
+        }
+        if (override.isExit()) {
+            // the script's own answer: its code, its message, its data — not an exception, so no ERROR stack and
+            // no failure alarm (the HTTP status is 200 unless the script set one)
+            return new ExecutedResponse(ResultEntity.of(override.getExitCode(), override.getExitMessage(),
+                    override.getExitData()), override);
+        }
         // The single result as it is, null included: a script whose last statement has no value really
         // answers [null], and Stream.findAny() throws a NullPointerException on a null element — which
         // used to turn an empty answer into a 500
@@ -178,7 +235,7 @@ public class ApiExecuteService {
             // row is an empty answer, not an IndexOutOfBoundsException
             answer = rows.isEmpty() ? new ArrayList<>() : rows.get(0);
         }
-        return ResultEntity.success(answer);
+        return new ExecutedResponse(ResultEntity.success(answer), override);
     }
 
     private String convertInvalidArgs(List<ItemParam> invalidArgs) {

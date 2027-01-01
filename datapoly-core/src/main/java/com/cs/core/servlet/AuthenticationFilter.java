@@ -18,6 +18,7 @@ import com.cs.common.util.*;
 import com.cs.core.auth.ClientAuthenticators;
 import com.cs.core.exec.*;
 import com.cs.core.exec.logger.RequestParamLogger;
+import com.cs.core.exec.module.ScriptResponseOverride;
 import com.cs.core.executor.UnifyAlarmOpsService;
 import com.cs.core.util.*;
 import com.cs.core.util.ServletUtils;
@@ -218,12 +219,16 @@ public class AuthenticationFilter implements Filter {
         } finally {
             final long accessTime = accessRecordEntity.getDuration();
             final int httpStatus = response.getStatus();
+            // a status the script set itself through resp.status / resp.redirect is its answer to the caller, not a
+            // failure of the API: recorded with that status, never alarmed (HttpApiServlet publishes the override)
+            final boolean scriptAnswered = request.getAttribute(ScriptResponseOverride.REQUEST_ATTRIBUTE)
+                    instanceof ScriptResponseOverride decided && (null != decided.getStatus() || decided.isRaw());
             accessRecordEntity.setDuration(System.currentTimeMillis() - accessRecordEntity.getDuration());
             // Mask sensitive values before persisting to audit (execution path unaffected)
             accessRecordEntity.setParameters(ParamMaskUtils.mask(RequestParamLogger.getAndClear()));
             accessRecordEntity.setClientKey(fit(accessRecordEntity.getClientKey(), COLUMN_CLIENT_KEY));
             accessRecordEntity.setException(fit(accessRecordEntity.getException(), COLUMN_EXCEPTION));
-            alarmExecutor.submit(() -> doRecord(apiConfigEntity, accessRecordEntity, httpStatus, accessTime));
+            alarmExecutor.submit(() -> doRecord(apiConfigEntity, accessRecordEntity, httpStatus, accessTime, scriptAnswered));
         }
     }
 
@@ -264,7 +269,8 @@ public class AuthenticationFilter implements Filter {
         }
     }
 
-    private void doRecord(ApiAssignmentEntity config, AccessRecordEntity record, int status, long timestamp) {
+    private void doRecord(ApiAssignmentEntity config, AccessRecordEntity record, int status, long timestamp,
+                          boolean scriptAnswered) {
         try {
             accessRecordMapper.insert(record);
         } catch (Exception e) {
@@ -273,6 +279,10 @@ public class AuthenticationFilter implements Filter {
                     e.getMessage(), e);
         }
         if (status == HttpServletResponse.SC_OK) {
+            return;
+        }
+        if (scriptAnswered) {
+            // the script chose this status (a redirect, a 4xx it answers on purpose): the request did not fail
             return;
         }
         if (!Boolean.TRUE.equals(config.getAlarm())) {

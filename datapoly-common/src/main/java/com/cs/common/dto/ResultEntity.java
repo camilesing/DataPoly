@@ -33,6 +33,14 @@ public class ResultEntity<T> implements Serializable {
         return new ResultEntity<>(ResponseErrorCode.SUCCESS.getCode(), SUCCESS, data);
     }
 
+    /**
+     * An answer with a code of the caller's choosing: a script's {@code resp.exit(code, message, data)}. Not a
+     * failure — no {@code ResponseErrorCode} is looked up, the message is the caller's as it is.
+     */
+    public static <T> ResultEntity<T> of(int code, String message, T data) {
+        return new ResultEntity<>(code, message, data);
+    }
+
     public static ResultEntity failed(ResponseErrorCode code) {
         return new ResultEntity(code.getCode(), code.getMessage(), null);
     }

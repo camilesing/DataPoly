@@ -5,13 +5,17 @@ package com.cs.executor.model;
 
 import com.cs.common.dto.ResultEntity;
 import com.cs.common.enums.DataTypeFormatEnum;
-import com.cs.core.exec.*;
+import com.cs.core.exec.ApiAssignmentCache;
+import com.cs.core.exec.ApiExecuteService;
+import com.cs.core.exec.module.ScriptResponseOverride;
 import com.cs.core.util.JacksonUtils;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.*;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 public class HttpApiServlet extends HttpServlet {
 
@@ -25,8 +29,23 @@ public class HttpApiServlet extends HttpServlet {
 
     private void process(HttpServletRequest request, HttpServletResponse response) throws IOException {
         ApiAssignmentEntity apiConfigEntity = ApiAssignmentCache.get();
-        ResultEntity result = apiExecuteService.execute(apiConfigEntity, request, printSqlLog);
+        ApiExecuteService.ExecutedResponse executed = apiExecuteService.executeWithResponse(apiConfigEntity, request, printSqlLog);
+        ScriptResponseOverride override = executed.getOverride();
+        // the access record reads it: a status the script set itself is its answer, not a failure to alarm about
+        request.setAttribute(ScriptResponseOverride.REQUEST_ATTRIBUTE, override);
 
+        // status and headers first: they apply to every kind of answer
+        response.setStatus(override.effectiveStatus());
+        for (Map.Entry<String, String> header : override.getHeaders().entrySet()) {
+            response.setHeader(header.getKey(), header.getValue());
+        }
+
+        if (override.isRaw()) {
+            writeRaw(override, response);
+            return;
+        }
+
+        ResultEntity result = executed.getEntity();
         // Read USE_SYSTEM_RESPONSE_FORMAT from the responseFormat config
         String useSystemResponseFormat = apiConfigEntity.getResponseFormat().get(DataTypeFormatEnum.USE_SYSTEM_RESPONSE_FORMAT);
         boolean useSystemFormat = !"false".equalsIgnoreCase(useSystemResponseFormat);
@@ -41,6 +60,25 @@ public class HttpApiServlet extends HttpServlet {
         }
 
         response.getWriter().append(json);
+    }
+
+    /**
+     * A raw body or a redirect in place of the serialized result. A redirect carries a Location header and no
+     * body; a text body goes out with the content type the script named (UTF-8 otherwise). The status of a
+     * redirect is the script's (302 by default); the one of a text is the script's or 200.
+     */
+    private void writeRaw(ScriptResponseOverride override, HttpServletResponse response) throws IOException {
+        if (ScriptResponseOverride.Kind.REDIRECT == override.getKind()) {
+            response.setHeader("Location", override.getRedirectLocation());
+            response.setContentLength(0);
+            return;
+        }
+        String body = null == override.getTextBody() ? "" : override.getTextBody();
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String contentType = override.getContentType();
+        response.setContentType(null == contentType ? "text/plain; charset=UTF-8" : contentType);
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
     }
 
     @Override
@@ -68,4 +106,3 @@ public class HttpApiServlet extends HttpServlet {
         process(req, resp);
     }
 }
-

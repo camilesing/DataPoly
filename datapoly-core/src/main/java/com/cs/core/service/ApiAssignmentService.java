@@ -335,6 +335,7 @@ public class ApiAssignmentService {
         Object answer = null;
         List<OutParam> types = null;
         String logs = null;
+        Map<String, Object> responseSummary = null;
         long startedAt = System.currentTimeMillis();
         try {
             DebugExecuteLogger.init();
@@ -349,11 +350,23 @@ public class ApiAssignmentService {
             engine.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
             List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(),
                             SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
-            answer = results.size() > 1 ? results : (1 == results.size()) ? results.get(0) : null;
-            if (ProductTypeEnum.HTTP == dataSourceEntity.getType() && answer instanceof List) {
-                answer = ((List) answer).get(0);
+            // what the script decided about the response through resp: the drawer's Response tab shows it
+            com.cs.core.exec.module.ScriptResponseOverride override = engine.getResponseOverride();
+            if (null != override && (override.isExit() || override.isRaw()
+                    || null != override.getStatus() || !override.getHeaders().isEmpty())) {
+                responseSummary = override.summary();
             }
-            types = JacksonUtils.parseFiledTypesAndFillNullAsString(results);
+            if (null != override && override.isExit()) {
+                // the executor answers the script's entity; the debug panel shows it in the same shape
+                answer = com.cs.common.dto.ResultEntity.of(override.getExitCode(), override.getExitMessage(),
+                        override.getExitData());
+            } else {
+                answer = results.size() > 1 ? results : (1 == results.size()) ? results.get(0) : null;
+                if (ProductTypeEnum.HTTP == dataSourceEntity.getType() && answer instanceof List) {
+                    answer = ((List) answer).get(0);
+                }
+            }
+            types = JacksonUtils.parseFiledTypesAndFillNullAsString(Collections.singletonList(answer));
             logs = Optional.ofNullable(DebugExecuteLogger.get())
                     .orElseGet(ArrayList::new).stream().map(DisplayRecord::getDisplayText)
                     .collect(Collectors.toList()).stream().collect(Collectors.joining("\n\n"));
@@ -361,6 +374,9 @@ public class ApiAssignmentService {
             respMap.put("answer", answer);
             respMap.put("logs", logs);
             respMap.put("types", types);
+            if (null != responseSummary) {
+                respMap.put("response", responseSummary);
+            }
             entity = ResultEntity.success(respMap);
             success = true;
         } catch (Throwable e) {

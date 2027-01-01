@@ -35,6 +35,15 @@ public interface ApiExecutorEngine {
     }
 
     /**
+     * What the script decided about the response through the {@code resp} module; null from an engine that
+     * decides nothing (SQL, GraphQL). Read after {@link #execute}.
+     */
+    default com.cs.core.exec.module.ScriptResponseOverride getResponseOverride() {
+        // not a script engine
+        return null;
+    }
+
+    /**
      * @param dollarSubstitutionAllowed whether the SQL template allows ${} literal substitution (S3 decision, computed by the caller
      *        from the API open state and the global switches); the script engine passes it through to the db module
      */

@@ -19,6 +19,13 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected com.cs.core.exec.module.RequestView requestView;
     /** The body as the extractor parsed it; for a debug run the parameter table. */
     protected Object rawBody;
+    /** What the script decided about the response through the resp module; set by the script engine after it ran. */
+    protected com.cs.core.exec.module.ScriptResponseOverride responseOverride;
+
+    @Override
+    public com.cs.core.exec.module.ScriptResponseOverride getResponseOverride() {
+        return responseOverride;
+    }
 
     public AbstractExecutorEngine(HikariDataSource dataSource, ProductTypeEnum productType) {
         this.dataSource = dataSource;

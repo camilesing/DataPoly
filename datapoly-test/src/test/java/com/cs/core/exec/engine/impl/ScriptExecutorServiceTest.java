@@ -283,6 +283,42 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("{\"ok\":2}", result.get("json"));
     }
 
+    /** A3: the resp module records into the engine's response override; exit throws nothing. */
+    @Test
+    public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(ScriptExecutorService.class);
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> errors = new ListAppender<>();
+        logger.addAppender(errors);
+        errors.start();
+        try {
+            Assert.assertEquals("after", run("resp.exit(4001, 'insufficient balance', [due: 9]); return 'after'"));
+            com.cs.core.exec.module.ScriptResponseOverride override = engine.getResponseOverride();
+            Assert.assertTrue(override.isExit());
+            Assert.assertEquals(Integer.valueOf(4001), override.getExitCode());
+            Assert.assertEquals(9, ((Map<?, ?>) override.getExitData()).get("due"));
+            Assert.assertTrue("exit is not a failure: no ERROR line", errors.list.isEmpty());
+
+            // a fresh execution gets a fresh override: the previous run's decision does not leak
+            Assert.assertEquals("ok", run("resp.header('X-A', '1'); resp.status(202); return 'ok'"));
+            override = engine.getResponseOverride();
+            Assert.assertFalse(override.isExit());
+            Assert.assertEquals(Integer.valueOf(202), override.getStatus());
+            Assert.assertEquals("1", override.getHeaders().get("X-A"));
+
+            Assert.assertEquals("raw", run("resp.text('<xml/>', 'application/xml'); return 'raw'"));
+            Assert.assertTrue(engine.getResponseOverride().isRaw());
+            Assert.assertEquals("<xml/>", engine.getResponseOverride().getTextBody());
+
+            Assert.assertEquals("bye", run("resp.redirect('/login', 301); return 'bye'"));
+            Assert.assertEquals(301, engine.getResponseOverride().effectiveStatus());
+            Assert.assertEquals("/login", engine.getResponseOverride().getRedirectLocation());
+        } finally {
+            logger.detachAppender(errors);
+            logger.setLevel(previous);
+        }
+    }
+
     /** A2: the request reaches the script's req module through the engine's request context. */
     @Test
     public void theRequestViewReachesTheReqModuleAndTheDenylistHoldsFromAScript() {

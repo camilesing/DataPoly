@@ -188,6 +188,10 @@ public class AuthenticationFilterTest {
     private volatile boolean flowAllowed = true;
     private final AtomicInteger chainCalls = new AtomicInteger();
     private volatile RuntimeException chainFailure;
+    /** What the chain (standing in for the servlet) publishes as the script's response decision. */
+    private volatile com.cs.core.exec.module.ScriptResponseOverride chainOverride;
+    /** The status the chain writes itself; 0 leaves the response's alone. */
+    private volatile int chainStatus;
 
     /** What the filter answered; status, encoding and body are read back from it. */
     private MockHttpServletResponse response;
@@ -274,6 +278,12 @@ public class AuthenticationFilterTest {
             chainCalls.incrementAndGet();
             if (chainFailure != null) {
                 throw chainFailure;
+            }
+            if (null != chainOverride) {
+                request.setAttribute(com.cs.core.exec.module.ScriptResponseOverride.REQUEST_ATTRIBUTE, chainOverride);
+            }
+            if (chainStatus > 0) {
+                ((jakarta.servlet.http.HttpServletResponse) response).setStatus(chainStatus);
             }
         };
     }
@@ -616,6 +626,48 @@ public class AuthenticationFilterTest {
         assertEquals(1, alarmService.alarms.size());
         assertEquals("GET", alarmService.alarms.get(0).get("method"));
         assertEquals("/api/ping", alarmService.alarms.get(0).get("path"));
+    }
+
+    /**
+     * A status the script set itself through resp (a redirect, a 4xx it answers on purpose) is the API's answer,
+     * not its failure: the record keeps that status, the failure alarm stays quiet. The servlet publishes the
+     * override as a request attribute; here the chain stands in for it.
+     */
+    @Test
+    public void aStatusTheScriptSetItselfIsRecordedButNotAlarmed() throws Exception {
+        onlineRecorder.stub("selectOne", entity(true, false, true));
+        chainOverride = new com.cs.core.exec.module.ScriptResponseOverride();
+        chainOverride.redirect("/elsewhere", 302);
+        chainStatus = 302;
+        try {
+            filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
+            assertEquals(302, response.getStatus());
+            // the audit write runs on its own thread and the alarm (if any) is raised right after the insert:
+            // once the record is in, an empty alarm list is final
+            accessRecorder.awaitInserts(1, 5000);
+            assertTrue("a script's own status is not a failure: " + alarmService.alarms, alarmService.alarms.isEmpty());
+        } finally {
+            chainOverride = null;
+            chainStatus = 0;
+        }
+    }
+
+    /** The same status without the override — an error the chain wrote itself — is a failure and alarms. */
+    @Test
+    public void aStatusNoScriptClaimedIsStillAlarmed() throws Exception {
+        onlineRecorder.stub("selectOne", entity(true, false, true));
+        chainStatus = 302;
+        try {
+            filter.doFilter(request("/api/ping", "GET", new HashMap<String, String>()), response, chain());
+            assertEquals(302, response.getStatus());
+            long deadline = System.currentTimeMillis() + 5000;
+            while (alarmService.alarms.isEmpty() && System.currentTimeMillis() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(20);
+            }
+            assertEquals(1, alarmService.alarms.size());
+        } finally {
+            chainStatus = 0;
+        }
     }
 
     @Test

@@ -45,7 +45,8 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             DsVarModule.class,
             ReqVarModule.class,
             CacheVarModule.class,
-            JsonVarModule.class);
+            JsonVarModule.class,
+            RespVarModule.class);
 
     static {
         syntax.add(
@@ -198,6 +199,9 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                 : new ReqVarModule(params, requestView, true, rawBody));
         moduleList.add(new DsVarModule(params, strategy, printSqlLog, dollarSubstitutionAllowed));
         moduleList.add(new DbVarModule(dataSource, productType, params, strategy, printSqlLog, dollarSubstitutionAllowed));
+        // what the script decides about the response: one per execution, read by the executor after the run
+        responseOverride = new ScriptResponseOverride();
+        moduleList.add(new RespVarModule(responseOverride));
         return moduleList;
     }
 

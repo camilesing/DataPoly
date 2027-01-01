@@ -823,6 +823,33 @@
                   {{debugConsoleLog}}<br />
                 </div>
               </el-tab-pane>
+              <!-- The script's response decision through resp: shown only when the run made one (SCRIPT engine) -->
+              <el-tab-pane v-if="debugHttpResponse"
+                           :label="$t('common2.executeResponse')">
+                <div class="debug-response-summary">
+                  <div><span class="debug-response-label">{{ $t('common2.responseKind') }}</span>{{ debugHttpResponse.kind }}</div>
+                  <div><span class="debug-response-label">{{ $t('common2.responseStatus') }}</span>{{ debugHttpResponse.status }}</div>
+                  <div v-if="debugHttpResponse.headers && Object.keys(debugHttpResponse.headers).length">
+                    <span class="debug-response-label">{{ $t('common2.responseHeaders') }}</span>
+                    <span v-for="(value, name) in debugHttpResponse.headers"
+                          :key="name" class="debug-response-header">{{ name }}: {{ value }}</span>
+                  </div>
+                  <div v-if="debugHttpResponse.code !== undefined">
+                    <span class="debug-response-label">{{ $t('common2.responseCode') }}</span>{{ debugHttpResponse.code }}
+                    <span v-if="debugHttpResponse.message"> — {{ debugHttpResponse.message }}</span>
+                  </div>
+                  <div v-if="debugHttpResponse.location">
+                    <span class="debug-response-label">Location</span>{{ debugHttpResponse.location }}
+                  </div>
+                  <div v-if="debugHttpResponse.contentType">
+                    <span class="debug-response-label">Content-Type</span>{{ debugHttpResponse.contentType }}
+                  </div>
+                  <pre v-if="debugHttpResponse.body !== undefined && debugHttpResponse.body !== null"
+                       class="debug-response-body">{{ debugHttpResponse.body }}</pre>
+                  <div v-if="debugHttpResponse.truncated"
+                       class="debug-response-truncated">{{ $t('common2.responseTruncated') }}</div>
+                </div>
+              </el-tab-pane>
             </el-tabs>
           </el-col>
         </el-row>
@@ -950,6 +977,9 @@ export default {
       debugParams: [],
       debugResponse: {},
       debugConsoleLog: "",
+      // what the script decided about the response through resp (status / headers / kind / body head);
+      // null until a SCRIPT debug run that touched resp answered
+      debugHttpResponse: null,
       outputParams: [],
       responseNamingStrategy: [],
       responseTypeFormat: [],
@@ -2057,6 +2087,7 @@ export default {
     handleDebug: function () {
       this.debugResponse = {}
       this.debugConsoleLog = ""
+      this.debugHttpResponse = null
       var sqls = []
       var contentTip = this.$t('common2.checkSqlContent');
       if (this.createParam.engine === 'SQL') {
@@ -2181,6 +2212,8 @@ export default {
           if (0 === res.data.code) {
             this.debugResponse = res.data.data.answer;
             this.debugConsoleLog = res.data.data.logs;
+            // the resp module's decision (A3): only a SCRIPT run that touched resp carries it
+            this.debugHttpResponse = res.data.data.response || null;
             let arr = res.data.data.types;
             if (Array.isArray(arr) && arr.length === 0) {
               this.$alert(this.$t('common2.resultSetEmpty'), this.$t('common.warning'),
@@ -2519,6 +2552,44 @@ export default {
   background-color: var(--dp-primary);
   border-color: var(--dp-border-strong);
 }
+.debug-response-summary {
+  font-family: var(--dp-font-code, monospace);
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--dp-text-primary);
+  word-break: break-all;
+}
+
+.debug-response-label {
+  display: inline-block;
+  min-width: 90px;
+  color: var(--dp-text-secondary);
+}
+
+.debug-response-header {
+  display: inline-block;
+  margin-right: 12px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--dp-bg-inset);
+}
+
+.debug-response-body {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--dp-bg-inset);
+  border-radius: 4px;
+}
+
+.debug-response-truncated {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dp-text-secondary);
+}
+
 .debug-console-log-text {
   white-space: pre-line;
 }

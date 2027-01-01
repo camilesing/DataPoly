@@ -128,6 +128,85 @@ public class HttpApiServletTest {
         assertTrue("body must carry the data as it was serialized, was: " + body, body.endsWith("\"data\":\"数据\"}"));
     }
 
+    // ----------------------------------------------------------- the script's response override (resp module)
+
+    private static ApiExecuteService.ExecutedResponse executed(ResultEntity<Object> entity,
+                                                               com.cs.core.exec.module.ScriptResponseOverride override) {
+        return ApiExecuteService.ExecutedResponse.of(entity, override);
+    }
+
+    @Test
+    public void anExitAnswersTheScriptsEntityWithItsCodeAndStatus() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        override.status(200);
+        override.exit(4001, "insufficient balance", java.util.Collections.singletonMap("due", 9));
+        apiExecuteService.executed = executed(ResultEntity.of(4001, "insufficient balance",
+                java.util.Collections.singletonMap("due", 9)), override);
+        HttpServletRequest post = request("POST");
+        new HttpApiServlet(apiExecuteService, false).service(post, response);
+
+        assertEquals(200, response.getStatus());
+        String body = ServletTestSupport.body(response);
+        assertTrue(body, body.contains("\"code\":4001") && body.contains("insufficient balance") && body.contains("\"due\":9"));
+        // the filter behind reads the decision off the request
+        assertSame(override, post.getAttribute(com.cs.core.exec.module.ScriptResponseOverride.REQUEST_ATTRIBUTE));
+    }
+
+    @Test
+    public void aStatusAndHeadersApplyOnTopOfTheSerializedResult() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        override.status(202);
+        override.header("X-Trace-Id", "abc");
+        override.header("Content-Length", "999");
+        apiExecuteService.executed = executed(ResultEntity.success("d"), override);
+        new HttpApiServlet(apiExecuteService, false).service(request("GET"), response);
+
+        assertEquals(202, response.getStatus());
+        assertEquals("abc", response.getHeader("X-Trace-Id"));
+        assertNull("the container owns Content-Length", response.getHeader("Content-Length"));
+        assertTrue(ServletTestSupport.body(response).contains("\"d\""));
+    }
+
+    @Test
+    public void aTextBodyIsWrittenRawWithItsContentTypeInsteadOfTheResultEntity() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        override.text("<xml><a>1</a></xml>", "application/xml; charset=UTF-8");
+        override.header("Cache-Control", "no-store");
+        apiExecuteService.executed = executed(ResultEntity.success("never written"), override);
+        new HttpApiServlet(apiExecuteService, false).service(request("GET"), response);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("application/xml; charset=UTF-8", response.getContentType());
+        assertEquals("no-store", response.getHeader("Cache-Control"));
+        assertEquals("<xml><a>1</a></xml>", ServletTestSupport.body(response));
+        assertFalse(ServletTestSupport.body(response).contains("code"));
+    }
+
+    @Test
+    public void aRedirectAnswersALocationAndNoBody() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        override.redirect("/login?next=%2Fx", 307);
+        apiExecuteService.executed = executed(ResultEntity.success("never written"), override);
+        new HttpApiServlet(apiExecuteService, false).service(request("GET"), response);
+
+        assertEquals(307, response.getStatus());
+        assertEquals("/login?next=%2Fx", response.getHeader("Location"));
+        assertEquals("", ServletTestSupport.body(response));
+    }
+
+    /** Nothing decided: the servlet behaves as before and still publishes the (empty) override. */
+    @Test
+    public void anEngineThatDecidedNothingAnswersAsBefore() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        apiExecuteService.executed = executed(ResultEntity.success("plain"), override);
+        HttpServletRequest get = request("GET");
+        new HttpApiServlet(apiExecuteService, false).service(get, response);
+
+        assertEquals(200, response.getStatus());
+        assertTrue(ServletTestSupport.body(response).contains("\"plain\""));
+        assertSame(override, get.getAttribute(com.cs.core.exec.module.ScriptResponseOverride.REQUEST_ATTRIBUTE));
+    }
+
     /** A {@code method} request for /api/demo from the executor's own address. */
     private HttpServletRequest request(String method) {
         MockHttpServletRequest request = ServletTestSupport.request(method, "/api/demo");
@@ -137,6 +216,8 @@ public class HttpApiServletTest {
 
     private static class FakeApiExecuteService extends ApiExecuteService {
         ResultEntity<Object> result = ResultEntity.success("default");
+        /** What the (stubbed) engine decided about the response; null = nothing, the plain entity is answered. */
+        ApiExecuteService.ExecutedResponse executed;
         final List<Object[]> calls = new ArrayList<>();
         volatile String lastMethod;
 
@@ -146,6 +227,14 @@ public class HttpApiServletTest {
             calls.add(new Object[]{config, request, printSqlLog});
             lastMethod = request.getMethod();
             return result;
+        }
+
+        @Override
+        public ExecutedResponse executeWithResponse(ApiAssignmentEntity config, jakarta.servlet.http.HttpServletRequest request,
+                                                    boolean printSqlLog) {
+            calls.add(new Object[]{config, request, printSqlLog});
+            lastMethod = request.getMethod();
+            return null == executed ? executed(result, new com.cs.core.exec.module.ScriptResponseOverride()) : executed;
         }
     }
 }
