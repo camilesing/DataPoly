@@ -158,7 +158,8 @@ public class ScriptExecutorServiceTest {
                         // a secret outside the allowlisted prefix: the env module must never fall back to it
                         "datapoly.script.env.greeting", "hello")) {{ put("spring.redis.password", "s3cret"); }}),
                 dataSourceDao, driverLoadService, metadataCache,
-                new com.cs.core.exec.module.LogVarModule());
+                new com.cs.core.exec.module.LogVarModule(),
+                new com.cs.core.exec.module.JsonVarModule());
     }
 
     // ------------------------------------------------------------------ tests
@@ -263,6 +264,21 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("the binding did not change the request parameter", 1L, result.get("min"));
         Assert.assertEquals(1L, params.get("min"));
         Assert.assertEquals(5, count());
+    }
+
+    /** The json module from a sandboxed script: its answer is plain JDK containers, the text it writes is compact. */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void jsonModuleParsesAndSerializesFromAScript() {
+        Map<String, Object> result = (Map<String, Object>) run(""
+                + "def payload = json.parse('{\"price\": 1.25, \"tags\": [\"a\", \"b\"]}'); "
+                + "return [price: payload.price, decimal: payload.price instanceof BigDecimal, plain: payload instanceof HashMap, "
+                + "tags: payload.tags.size(), json: json.stringify([ok: payload.tags.size()])]");
+        Assert.assertEquals(new java.math.BigDecimal("1.25"), result.get("price"));
+        Assert.assertEquals(Boolean.TRUE, result.get("decimal"));
+        Assert.assertEquals(Boolean.TRUE, result.get("plain"));
+        Assert.assertEquals(2, result.get("tags"));
+        Assert.assertEquals("{\"ok\":2}", result.get("json"));
     }
 
     @Test

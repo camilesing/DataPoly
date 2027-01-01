@@ -43,7 +43,8 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             TxVarModule.class,
             DsVarModule.class,
             ReqVarModule.class,
-            CacheVarModule.class);
+            CacheVarModule.class,
+            JsonVarModule.class);
 
     static {
         syntax.add(

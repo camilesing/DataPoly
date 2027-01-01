@@ -122,6 +122,20 @@ return res.body
 
 Receive the answer as `def` and read `res.body`: `ResponseEntity` itself is not on the allowlist, so `ResponseEntity res = …` is refused.
 
+### `json` — JSON
+
+| Method | Description |
+|---|---|
+| `json.parse(text)` | parse JSON text into **plain JDK containers** (`HashMap` / `ArrayList` at every level, never `groovy.json.internal.LazyMap`); a decimal stays a `BigDecimal`, an integer is an `Integer` or `Long` by size (one past the Long range overflows instead of widening — pass very large numbers as strings); `null` text answers `null`, text that is not JSON is an argument error |
+| `json.stringify(obj)` | serialize a Map / List / string / number / boolean / `null` to **compact** JSON text |
+
+The `groovy.json` package itself is not on the allowlist (a script writing `new JsonSlurper()` is refused): JSON goes through this module and nothing else.
+
+```groovy
+def payload = json.parse('{"price": 1.25, "tags": ["a", "b"]}')
+return json.stringify([price: payload.price, count: payload.tags.size()])
+```
+
 ### `env` — configuration
 
 | Method | Description |

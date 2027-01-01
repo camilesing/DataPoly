@@ -122,6 +122,20 @@ return res.body
 
 响应请用 `def` 接收再取 `res.body`：`ResponseEntity` 本身不在白名单里，写成 `ResponseEntity res = …` 会被拒绝。
 
+### `json`——JSON
+
+| 方法 | 说明 |
+|---|---|
+| `json.parse(text)` | 解析 JSON 文本，返回**纯 JDK 容器**（每层都是 `HashMap` / `ArrayList`，不是 `groovy.json.internal.LazyMap`）；小数保留 `BigDecimal`，整数按大小是 `Integer` / `Long`（超出 Long 范围不会升为 `BigInteger`，会溢出——超大数字请用字符串传）；`null` 文本返回 `null`，不是 JSON 的文本报参数错误 |
+| `json.stringify(obj)` | 把 Map / List / 字符串 / 数字 / 布尔 / `null` 序列化为**紧凑**的 JSON 文本 |
+
+`groovy.json` 包本身不在白名单里（脚本写 `new JsonSlurper()` 会被拒绝），JSON 只经这个模块读写。
+
+```groovy
+def payload = json.parse('{"price": 1.25, "tags": ["a", "b"]}')
+return json.stringify([price: payload.price, count: payload.tags.size()])
+```
+
 ### `env`——配置
 
 | 方法 | 说明 |

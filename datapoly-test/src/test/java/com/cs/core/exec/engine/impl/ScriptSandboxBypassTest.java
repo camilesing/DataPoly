@@ -128,6 +128,12 @@ public class ScriptSandboxBypassTest {
             {"java.nio.file.Paths import", "import java.nio.file.Paths; return Paths.get('/etc/passwd')"},
             {"groovy.util.Eval import", "import groovy.util.Eval; return Eval.me('1+1')"},
             {"javax.script import", "import javax.script.ScriptEngineManager; return new ScriptEngineManager()"},
+            // ---- groovy.json stays off the allowlist: scripts parse JSON through the json module only (JsonVarModule) ----
+            {"groovy.json.JsonSlurper", "return new groovy.json.JsonSlurper().parseText('{\"a\":1}')"},
+            {"groovy.json.JsonSlurper parse(File)", "return new groovy.json.JsonSlurper().parse(new java.io.File('/etc/passwd'))"},
+            {"groovy.json.JsonSlurper via import", "import groovy.json.JsonSlurper; return new JsonSlurper().parseText('1')"},
+            {"groovy.json.JsonOutput", "return groovy.json.JsonOutput.toJson([a: 1])"},
+            {"groovy.json.JsonOutput via import", "import groovy.json.JsonOutput; return JsonOutput.toJson([a: 1])"},
             {"static import java.lang.System.exit", "import static java.lang.System.exit; return exit(0)"},
             // ---- declared types: a type the allowlist does not name is refused wherever it is written ----
             {"declared variable type", "java.io.File f = null; return f"},
@@ -257,6 +263,7 @@ public class ScriptSandboxBypassTest {
               + "http.connect('http://localhost:1').timeout(100, 200).basicAuth('u', 'p').execute()\n"
               + "req.setParam('derived', 'yes'); log.print('hello'); cache.put('k', 'v', 1L); ds.getDB(1L).selectCount('select 1')\n"
               + "db.selectAll('select 1', [a: 1]); db.batchUpdate('insert into t values(#{a})', [[1], [2]]); def tx2 = db.beginTx([isolation: 'SERIALIZABLE']); tx2.rollback()\n"
+              + "json.parse('{\"a\": 1}'); json.stringify([a: 1])\n"
               + "return db.selectOne('select 1')"));
     }
 
