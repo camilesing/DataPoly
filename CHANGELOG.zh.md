@@ -7,11 +7,23 @@
 
 - 已知限制与运维约定见 `AGENTS.md`。
 
-## [未发布]
+## [1.11.1] - 2027-01-01
+
+### 新增
+
+- 接口级「允许 ${} 替换」开关（「接口配置」页签，默认关闭）：关闭时保存、发布、部署、回滚一律拒绝接口 SQL/GraphQL 中的 `${}`，`open=true` 的公开接口无论开关如何都禁止；`#{}` 参数化不受影响。开关落在新列 `DATAPOLY_API_ASSIGNMENT.dollar_allowed`（Liquibase `V1_12_0`，仅加列，存量行为关闭）。
+- 接口列表新增可清除的三态「允许 ${} 替换」筛选（全部 / 是 / 否，清除后所有接口可见）。
 
 ### 变更
 
+升级须知：
+
+- SQL 模板含 `${}` 的存量接口默认处于关闭状态：下一次保存、发布、部署或回滚之前，先在其「接口配置」页签开启「允许 ${} 替换」，否则该操作被拒绝。
 - 许可证由 BSD 3-Clause 改为 MIT + No Capture License 1.1（MITNC-1.1）：source-available 许可（非 OSI 开源），对除许可证文本所定义的 Excluded Party 之外的所有人（含商用）授予 MIT 风格的权利。源文件许可头改为 `SPDX-License-Identifier: LicenseRef-MITNC-1.1` / `Rights-Reserved` 两行；vendored 第三方代码保留原声明，已发布的历史版本仍以 BSD 3-Clause 提供。
+
+### 修复
+
+- Groovy 脚本沙箱改为显式白名单而非黑名单：Hutool、`ProcessGroovyMethods`、`GroovySystem`、指向白名单之外类型的 cast/`as` 以及 `@ASTTest` 编译期闭包在编译期即被拒绝，依赖它们的脚本不再能编译；白名单内的面（`java.lang`、`java.util`、`java.math`、`java.text`、`java.time`、`groovy.lang`、`groovy.transform`）照常编译运行。
 
 ## [1.11.0] - 2026-12-20
 

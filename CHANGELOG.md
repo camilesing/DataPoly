@@ -8,11 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Known limitations and operational conventions are documented in
   `AGENTS.md`.
 
-## [Unreleased]
+## [1.11.1] - 2027-01-01
+
+### Added
+
+- Per-API "Allow ${} substitution" switch in the Interface Config tab, off by default: while it is off, save, publish, deploy and revert refuse `${}` in an API's SQL or GraphQL, and an `open=true` public API forbids it regardless; `#{}` parameterization is unaffected. The switch is the new `DATAPOLY_API_ASSIGNMENT.dollar_allowed` column (Liquibase `V1_12_0`, additive; existing rows are off).
+- The interface list gains a clearable tri-state "Allow ${} substitution" filter (all / yes / no; clearing it shows every API).
 
 ### Changed
 
+Upgrade notes:
+
+- An existing API whose SQL template contains `${}` starts with the switch off: turn on "Allow ${} substitution" in its Interface Config tab before its next save, publish, deploy or revert, otherwise that call is refused.
 - The license changes from BSD 3-Clause to the MIT + No Capture License 1.1 (MITNC-1.1): a source-available license (not OSI Open Source) that grants MIT-style rights — including commercial use — to everyone except the Excluded Parties the license text defines. Per-file headers now carry the two-line `SPDX-License-Identifier: LicenseRef-MITNC-1.1` / `Rights-Reserved` pair; vendored third-party code keeps its own notices, and earlier releases remain available under BSD 3-Clause.
+
+### Fixed
+
+- The Groovy script sandbox is an explicit allowlist, not a denylist: Hutool, `ProcessGroovyMethods`, `GroovySystem`, casts/`as` to a class outside the allowlist and `@ASTTest` compile-time closures are refused at compile time, so a script that relied on them no longer compiles; the allowed surface (`java.lang`, `java.util`, `java.math`, `java.text`, `java.time`, `groovy.lang`, `groovy.transform`) still compiles and runs.
 
 ## [1.11.0] - 2026-12-20
 
