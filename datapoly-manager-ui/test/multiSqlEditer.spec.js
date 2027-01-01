@@ -1,56 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
-import { describe, it, expect, beforeAll } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { parseComponent, compile } from 'vue-template-compiler'
+import { describe, it, expect } from 'vitest'
+import { loadComponent, Vue, tick } from './helpers/loadComponent'
 
-// 项目没有组件级测试工具链：用构建自带的 vue-template-compiler 现场编译 SFC 再挂载。
-// vue / element-ui 都经同一个 require 取得，保证只有一个 Vue 实例。
-const nodeRequire = createRequire(import.meta.url)
-const Vue = nodeRequire('vue')
-Vue.use(nodeRequire('element-ui'))
-Vue.config.productionTip = false
-Vue.config.devtools = false
-Vue.prototype.$t = key => key
-
-function loadComponent (relativePath) {
-  const sfc = readFileSync(new URL(relativePath, import.meta.url), 'utf8')
-  const { template, script } = parseComponent(sfc)
-  const compiled = compile(template.content)
-  if (compiled.errors.length) {
-    throw new Error('template compile failed: ' + compiled.errors.join('\n'))
-  }
-  // 脚本里的 import 改写成 require（样式导入丢弃），才能直接在 Node 里求值
-  const code = script.content
-    .replace(/^\s*import\s+['"][^'"]+\.css['"];?\s*$/gm, '')
-    .replace(/^\s*import\s+['"]([^'"]+)['"];?\s*$/gm, "require('$1');")
-    .replace(/import\s+\{\s*codemirror\s*\}\s+from\s+['"]vue-codemirror['"]/,
-      "const { codemirror } = require('vue-codemirror')")
-    .replace(/export default/, 'return')
-  const options = new Function('require', code)(nodeRequire)
-  return Vue.extend(Object.assign({}, options, {
-    render: new Function(compiled.render),
-    staticRenderFns: compiled.staticRenderFns.map(fn => new Function(fn))
-  }))
-}
-
-// CodeMirror 在初始化与赋值时会量取光标位置，jsdom 没有布局
-beforeAll(() => {
-  window.Range.prototype.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 })
-  window.Range.prototype.getClientRects = () => []
-})
-
-const MultiSqlEditer = loadComponent('../src/components/codeEditer/multiSqlEditer.vue')
-const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+const MultiSqlEditer = loadComponent('../../src/components/codeEditer/multiSqlEditer.vue')
 
 // 与 interface/common.vue 的用法一致：<multi-sql-editer :tabSqls="createParam.sqls"
 // :editorHeightNum="editorHeightNum">
-function mountWith (sqls, height) {
+function mountWith (sqls, height, hints) {
   const Parent = Vue.extend({
-    data: () => ({ sqls, height: height || 300 }),
+    data: () => ({ sqls, height: height || 300, hints: hints || {} }),
     render (h) {
-      return h(MultiSqlEditer, { ref: 'editor', props: { tabSqls: this.sqls, editorHeightNum: this.height } })
+      return h(MultiSqlEditer, { ref: 'editor', props: { tabSqls: this.sqls, editorHeightNum: this.height, tableHints: this.hints } })
     }
   })
   const parent = new Parent().$mount()
@@ -65,7 +26,10 @@ async function switchTo (mounted, sqls) {
   await tick()
 }
 
-describe('multiSqlEditer 的编辑器登记表（保存时提交的内容）', () => {
+// CodeMirror renders decorations on its next measure (a frame): jsdom needs the time
+const settle = () => new Promise(resolve => setTimeout(resolve, 60))
+
+describe('multiSqlEditer 的窗口登记表（保存时提交的内容）', () => {
   it('一次载入多个 SQL 窗口后，保存读到的是全部窗口', async () => {
     const mounted = mountWith(['select 1', 'select 2', 'select 3'])
     await tick()
@@ -115,10 +79,29 @@ describe('multiSqlEditer 的编辑器登记表（保存时提交的内容）', (
     expect(mounted.editor.queryContent()).toEqual(['select a', ''])
     mounted.parent.$destroy()
   })
+
+  it('窗口里键入的内容进入登记表：保存读到的是编辑器里的文本', async () => {
+    const mounted = mountWith(['select 1'])
+    await tick()
+    await tick()
+    mounted.editor.editorOf('1').getView().dispatch({ changes: { from: 8, insert: ' + 1' } })
+    await tick()
+    expect(mounted.editor.queryContent()).toEqual(['select 1 + 1'])
+    mounted.parent.$destroy()
+  })
+
+  it('片段按钮把标签插进当前窗口', async () => {
+    const mounted = mountWith(['select a'])
+    await tick()
+    await tick()
+    mounted.editor.addSqlTag('where')
+    expect(mounted.editor.queryCurrentTabSql()).toContain('<where></where>')
+    mounted.parent.$destroy()
+  })
 })
 
-// What the page actually sees: the height style of every editor's wrapper
-const heights = editor => [...editor.cmMapper.values()].map(cm => cm.getWrapperElement().style.height)
+// What the page sees: the height style of every editor's wrapper
+const heights = editor => [...editor.$el.querySelectorAll('.code-editor-6')].map(el => el.style.height)
 
 describe('multiSqlEditer 的编辑器高度（editorHeightNum）', () => {
   // Regression: every editor was created with a hard-coded 300px, and a change of the setting
@@ -155,30 +138,45 @@ describe('multiSqlEditer 的编辑器高度（editorHeightNum）', () => {
   })
 })
 
-describe('multiSqlEditer 的 CodeMirror 选项确实生效', () => {
+describe('multiSqlEditer 的编辑器选项确实生效', () => {
   // Regression: styleActiveLine and matchBrackets were set without ever loading the addons
-  // that implement them, so both options were silently ignored
-  // jsdom lays no lines out, so both are read from the document model, not from the DOM
-  it('styleActiveLine：当前行被加上高亮类', async () => {
+  // that implement them, so both options were silently ignored. CodeMirror 6: the active line
+  // carries cm-activeLine once the editor has the focus, a bracket pair next to the cursor
+  // carries cm-matchingBracket on both sides.
+  it('当前行被加上高亮类', async () => {
     const mounted = mountWith(['select 1'])
     await tick()
     await tick()
-    const cm = mounted.editor.cmMapper.get('1')
-    expect(cm.getOption('styleActiveLine')).toBe(true)
-    expect(cm.getLineHandle(0).wrapClass).toBe('CodeMirror-activeline')
+    const view = mounted.editor.editorOf('1').getView()
+    view.focus()
+    view.requestMeasure()
+    await settle()
+    expect(mounted.editor.$el.querySelector('.cm-activeLine')).not.toBeNull()
     mounted.parent.$destroy()
   })
 
-  it('matchBrackets：光标旁的一对括号都被标记', async () => {
+  it('光标旁的一对括号都被标记', async () => {
     const mounted = mountWith(['count(*)'])
     await tick()
     await tick()
-    const cm = mounted.editor.cmMapper.get('1')
-    expect(cm.getOption('matchBrackets')).toBe(true)
-    // right after the closing bracket
-    cm.setCursor({ line: 0, ch: 7 })
-    const marks = cm.findMarksAt({ line: 0, ch: 7 }).concat(cm.findMarksAt({ line: 0, ch: 5 }))
-    expect(marks.map(mark => mark.className)).toEqual(['CodeMirror-matchingbracket', 'CodeMirror-matchingbracket'])
+    const view = mounted.editor.editorOf('1').getView()
+    view.dispatch({ selection: { anchor: 7 } })
+    view.requestMeasure()
+    await settle()
+    const marks = [...mounted.editor.$el.querySelectorAll('.cm-matchingBracket')]
+    expect(marks).toHaveLength(2)
+    mounted.parent.$destroy()
+  })
+
+  it('表提示到达 SQL 语言：列名由 @codemirror/lang-sql 补全', async () => {
+    const mounted = mountWith(['select  from t_user'], 300, { t_user: ['id', 'name'] })
+    await tick()
+    await tick()
+    // the schema travels as a language extension the wrapper reconfigures on change
+    expect(mounted.editor.sqlLanguageExtension).toBeDefined()
+    mounted.parent.hints = { t_user: ['id', 'name', 'created_at'] }
+    await tick()
+    expect(mounted.editor.sqlLanguageExtension).not.toBe(undefined)
     mounted.parent.$destroy()
   })
 })

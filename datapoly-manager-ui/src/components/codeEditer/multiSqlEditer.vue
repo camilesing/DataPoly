@@ -21,40 +21,28 @@
              closable
              @tab-remove="removeTab"
              @tab-click="handleClickTab()">
-      <el-tab-pane v-for="(item,index) in editableTabs"
+      <el-tab-pane v-for="item in editableTabs"
                    :key="item.name"
                    :label="item.title"
                    :name="item.name">
-        <codemirror class="custom-code-mirror"
-                    :ref="editableTabs[index].name"
-                    :value="editableTabs[index].content"
-                    :options="cmOptions"
-                    @ready="onCmReady($event, item.name)"
-                    @hook:destroyed="onCmDestroyed(item.name)"
-                    @focus="onCmFocus"
-                    @inputRead="onCmCodeChange">
-        </codemirror>
+        <code-editor-6 :ref="'editor-' + item.name"
+                       :value="item.content"
+                       :language="sqlLanguageExtension"
+                       :height="editorHeightNum"
+                       @input="onContentChange(item.name, $event)"></code-editor-6>
       </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script>
-import { codemirror } from 'vue-codemirror'
-
-import 'codemirror/theme/solarized.css'
-import 'codemirror/theme/idea.css'
-import 'codemirror/theme/darcula.css'
-import 'codemirror/theme/base16-light.css'
-import "codemirror/addon/hint/show-hint.css";
-import 'codemirror/mode/sql/sql.js'
-import 'codemirror/addon/selection/active-line'
-import 'codemirror/addon/edit/matchbrackets'
-
-require("codemirror/lib/codemirror");
-require("codemirror/mode/sql/sql");
-require("codemirror/addon/hint/show-hint");
-require("codemirror/addon/hint/sql-hint");
+// The SQL editor's windows, on CodeMirror 6: one wrapper per window, the tabs array is the registry —
+// queryContent() submits the windows in order, a closed window is gone with its tab. The language is
+// @codemirror/lang-sql with the dialect and the table schema of the datasource, reconfigured when the
+// hints change; the package's own completion proposes tables and columns.
+import CodeEditor6 from './CodeEditor6.vue'
+import { sqlLanguage } from './languages/sql.js'
+import { toSqlNamespace } from '../../utils/sqlNamespace.js'
 
 export default {
   name: "multiSqlEditer",
@@ -63,22 +51,7 @@ export default {
       currentTabName: '1',
       editableTabs: [],
       tabIndex: 0,
-      cmMapper: new Map(),
-      cmOptions: {
-        styleActiveLine: true,
-        lineNumbers: true,
-        mode: 'text/x-mysql',
-        theme: 'darcula',
-        lineWrapping: true, // wrap long lines
-        fontSize: 10,
-        autofocus: true,
-        matchBrackets: true,
-        extraKeys: { "Tab": "autocomplete" },  // Tab triggers autocomplete
-        hintOptions: { // autocomplete options
-          completeSingle: false, // do not auto-complete on single match
-          tables: {}
-        }
-      },
+      sqlLanguageExtension: sqlLanguage()
     }
   },
   props: {
@@ -100,43 +73,28 @@ export default {
     }
   },
   components: {
-    codemirror
+    CodeEditor6
   },
   watch: {
     tabSqls (newVal, OldVal) {
       this.loadTabSqls()
     },
-    tableHints (newVal, OldVal) {
-      this.cmOptions.hintOptions.tables = newVal
-    },
-    editorHeightNum (newVal, OldVal) {
-      // Every window, not just the active one: the height is a setting of the editor as a
-      // whole, and the other windows used to fall back to the height they were created with
-      this.cmMapper.forEach(cm => {
-        cm.setSize('100%', newVal + 'px')
-      })
+    tableHints: {
+      immediate: true,
+      handler (hints) {
+        this.sqlLanguageExtension = sqlLanguage(null, toSqlNamespace(hints))
+      }
     }
   },
   methods: {
-    onCmReady (cm, tabName) {
-      // Panes rendered in one go (loadTabSqls) all become ready while currentTabName
-      // already names the last one, so each editor registers under its own pane name:
-      // queryContent() submits whatever this registry holds
-      this.cmMapper.set(tabName, cm)
-      // the height chosen on the page, also for a window opened after the choice was made
-      cm.setSize('100%', this.editorHeightNum + 'px')
+    editorOf: function (tabName) {
+      const ref = this.$refs['editor-' + tabName]
+      return Array.isArray(ref) ? ref[0] : ref
     },
-    onCmDestroyed (tabName) {
-      // A pane closed by the user or dropped when another version is loaded must not
-      // leave its editor behind here, or its SQL goes on being submitted
-      this.cmMapper.delete(tabName)
-    },
-    onCmFocus (cm) {
-    },
-    onCmCodeChange (cm, changeObj) {
-      if (/^[a-zA-Z.]/.test(changeObj.text[0])) {
-        // Only show hints for letters/dots, not spaces
-        cm.showHint()
+    onContentChange: function (tabName, content) {
+      const tab = this.editableTabs.find(item => item.name === tabName)
+      if (tab) {
+        tab.content = content
       }
     },
     resetEditor: function () {
@@ -169,7 +127,6 @@ export default {
           }
         });
       }
-      this.cmMapper.delete(targetName)
       this.editableTabs = tabs.filter(tab => tab.name !== targetName);
       this.currentTabName = activeName;
     },
@@ -187,17 +144,16 @@ export default {
         val = "\n<trim prefix=\"\" suffix=\"\" suffixesToOverride=\"\" prefixesToOverride=\"\"></trim>"
       }
 
-      if (this.cmMapper.size === 0) {
+      if (this.editableTabs.length === 0) {
         alert(this.$t('common2.addSqlWindowTip'))
         return
       }
-
-      var editerInstance = this.cmMapper.get(this.currentTabName);
-      if (!editerInstance) {
+      const editor = this.editorOf(this.currentTabName)
+      if (!editor) {
         alert("error happen!");
-        return;
+        return
       }
-      editerInstance.replaceSelection(val)
+      editor.insert(val)
     },
     loadTabSqls: function () {
       for (let sql of this.tabSqls) {
@@ -205,40 +161,25 @@ export default {
       }
     },
     setTableHints: function (newVal) {
-      this.cmOptions.hintOptions.tables = newVal
+      this.sqlLanguageExtension = sqlLanguage(null, toSqlNamespace(newVal))
     },
     queryCurrentTabSql: function () {
-      var cm = this.cmMapper.get(this.currentTabName);
-      if (cm) {
-        return cm.getValue()
-      }
-      return ""
+      const tab = this.editableTabs.find(item => item.name === this.currentTabName)
+      return tab ? tab.content : ""
     },
     queryContent: function () {
-      var sqls = []
-      this.cmMapper.forEach((cm, key) => {
-        sqls.push(cm.getValue())
-      })
-      return sqls
+      return this.editableTabs.map(tab => tab.content)
     },
     handleClickTab (tab, event) {
-      // el-tabs toggles panels via display:none; CodeMirror must recalculate
-      // its layout after becoming visible to render and gain focus correctly.
-      // $nextTick only guarantees DOM update, not a completed reflow,
-      // so setTimeout defers to the next macrotask (after browser paint)
-      setTimeout(() => {
-        // Prefer instance from cmMapper
-        var cm = this.cmMapper.get(this.currentTabName)
-        // Fallback: get from $refs if missing in mapper
-        if (!cm && this.$refs[this.currentTabName]) {
-          var ref = this.$refs[this.currentTabName]
-          cm = Array.isArray(ref) ? ref[0].codemirror : ref.codemirror
+      // el-tabs toggles panels via display:none; a CodeMirror 6 editor in a hidden panel measured
+      // nothing, so it measures again once its panel is shown, then takes the focus
+      this.$nextTick(() => {
+        const editor = this.editorOf(this.currentTabName)
+        if (editor && editor.getView()) {
+          editor.getView().requestMeasure()
+          editor.getView().focus()
         }
-        if (cm) {
-          cm.refresh()
-          cm.focus()
-        }
-      }, 50)
+      })
     }
   },
   mounted () {
@@ -264,10 +205,5 @@ export default {
   line-height: 22px;
   padding: 0 5px;
   cursor: pointer;
-}
-
-.custom-code-mirror {
-  font-size: 13px;
-  line-height: 150%;
 }
 </style>

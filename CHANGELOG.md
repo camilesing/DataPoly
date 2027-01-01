@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The three editors — SQL windows, the Groovy script, the GraphQL SDL — run on CodeMirror 6 through one Vue 2 wrapper; CodeMirror 5, vue-codemirror, Ace (brace, vue2-ace-editor) leave the bundle. The SQL editor keeps its windows, its height setting and table/column completion (now `@codemirror/lang-sql`: MySQL dialect by default, the schema from the datasource); the GraphQL editor keeps its highlighting including the `"""` blocks of `@sql`; the Groovy editor proposes a module's methods after `db.` (the Ace completer split the prefix without the dot). Tab accepts an open completion and indents otherwise — it used to open the completion list and take the keyboard focus with it.
+
 Upgrade notes:
 
 - SCRIPT-engine APIs are compiled, under the sandbox, when saved, updated, imported or published, and a script that does not compile or that the sandbox refuses is rejected with its line, column and reason; until now such a script was only refused at its first debug or online call. Because an update replaces the whole row, an API whose stored script no longer compiles (one that relies on a construct the sandbox allowlist has since stopped admitting, for example) cannot be renamed or otherwise edited until its script is fixed.

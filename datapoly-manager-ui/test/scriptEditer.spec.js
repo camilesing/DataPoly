@@ -1,83 +1,86 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { loadViewOptions } from './helpers/sfcScript'
+import { buildGroovyCompletionSource, dottedPrefixBefore } from '../src/utils/scriptCompletion'
 
-const view = loadViewOptions('../../src/components/codeEditer/scriptEditer.vue')
-
-// brace is loaded through the global `ace`: a stand-in records what the editor registers
-let langTools
-let nativeAce
-beforeEach(() => {
-  langTools = { addCompleter: vi.fn() }
-  nativeAce = globalThis.ace
-  globalThis.ace = { define: vi.fn(), acequire: vi.fn(() => langTools) }
-})
-afterEach(() => {
-  globalThis.ace = nativeAce
+const view = loadViewOptions('../../src/components/codeEditer/scriptEditer.vue', {
+  '../../utils/scriptCompletion.js': { buildGroovyCompletionSource }
 })
 
+// the editor of a context, as the page drives it: setTableHints feeds the catalog the source reads
 function editor () {
-  const ctx = Object.assign({}, view.data(), view.methods)
-  view.methods.editorInit.call(ctx, { setValue: vi.fn() })
-  return ctx
+  return Object.assign({}, view.data(), view.methods)
 }
 
-describe('scriptEditer: the completion source', () => {
-  // Regression: every mount and every setTableHints call pushed another completer into ace’s
-  // list (which has no removal API), each closed over the hints of its own day
-  it('registers one completer when the editor is created; setTableHints only replaces the data', () => {
+/** A completion context stand-in: the document and the cursor, matchBefore/pos as the source uses them. */
+function contextAt (text, pos) {
+  const doc = { sliceString: (from, to) => text.slice(from, to) }
+  return { state: { doc }, pos: pos === undefined ? text.length : pos }
+}
+
+describe('scriptEditer: the completion source over the /completions catalog', () => {
+  const catalog = [
+    { meta: 'Query all data list', caption: 'db.selectAll(String sqlOrXml)', value: 'db.selectAll( )', score: 1 },
+    { meta: 'Query single result', caption: 'db.selectOne(String sqlOrXml)', value: 'db.selectOne( )', score: 1 },
+    { meta: 'Put value', caption: 'cache.put(String key, String value, long ttl)', value: 'cache.put( )', score: 1 },
+    { meta: 'foreach', caption: 'foreach', value: 'for(item in collection){\n\t\n}', score: 1 }
+  ]
+
+  // Regression: the Ace completer split the prefix without the dot, so after "db." it proposed nothing
+  it('after a module dot proposes that module only', () => {
+    const source = buildGroovyCompletionSource(() => catalog)
+    const result = source(contextAt('return db.'))
+    expect(result.from).toBe(7)
+    expect(result.options.map(option => option.apply)).toEqual(['db.selectAll( )', 'db.selectOne( )'])
+    expect(result.options[0]).toMatchObject({ type: 'method', detail: 'Query all data list' })
+  })
+
+  it('narrows a member prefix by a fuzzy match on the rest, prefix matches first', () => {
+    const source = buildGroovyCompletionSource(() => catalog)
+    const result = source(contextAt('db.sel'))
+    expect(result.from).toBe(0)
+    expect(result.options.map(option => option.apply)).toEqual(['db.selectAll( )', 'db.selectOne( )'])
+    const one = source(contextAt('return db.selectO'))
+    expect(one.options.map(option => option.apply)).toEqual(['db.selectOne( )'])
+    // a subsequence still matches: slctAll for slct
+    const fuzzy = source(contextAt('db.slctAll'))
+    expect(fuzzy.options.map(option => option.apply)).toEqual(['db.selectAll( )'])
+  })
+
+  it('proposes module methods and snippets alike without a dot, and nothing for an empty prefix', () => {
+    const source = buildGroovyCompletionSource(() => catalog)
+    const result = source(contextAt('fore'))
+    expect(result.options.map(option => option.apply)).toEqual(['for(item in collection){\n\t\n}'])
+    expect(result.options[0].type).toBe('keyword')
+    expect(source(contextAt('return '))).toBeNull()
+    expect(source(contextAt(''))).toBeNull()
+  })
+
+  it('reads the catalog the page set, at call time', () => {
     const ctx = editor()
-    expect(langTools.addCompleter).toHaveBeenCalledTimes(1)
-    const completer = langTools.addCompleter.mock.calls[0][0]
-
-    for (let round = 0; round < 3; round++) {
-      view.methods.setTableHints.call(ctx, [{ name: 'hint-' + round }])
-    }
-    expect(langTools.addCompleter).toHaveBeenCalledTimes(1)
-
-    // the one completer answers with whatever the latest hints are
-    const answer = vi.fn()
-    completer.getCompletions(ctx.editor, null, null, 'h', answer)
-    expect(answer).toHaveBeenCalledWith(null, [{ name: 'hint-2' }])
-    // nothing to propose before the user typed anything
-    completer.getCompletions(ctx.editor, null, null, '', answer)
-    expect(answer).toHaveBeenLastCalledWith(null, [])
+    const source = buildGroovyCompletionSource(() => ctx.keywordHints)
+    expect(source(contextAt('db.'))).toBeNull()
+    view.methods.setTableHints.call(ctx, catalog)
+    expect(source(contextAt('db.')).options).toHaveLength(2)
+    // the page's list is copied: a later mutation of it does not reach the editor
+    catalog.push({ meta: 'x', caption: 'db.extra( )', value: 'db.extra( )' })
+    expect(source(contextAt('db.')).options).toHaveLength(2)
+    catalog.pop()
   })
 
-  // Regression: ace keeps every completer for the life of the page, so after the SCRIPT page had
-  // been entered N times N completers answered each request — every hint came in N copies
-  it('answers only its own editor: a request of another editor instance gets an empty list', () => {
-    const first = editor()
-    const second = editor()
-    expect(langTools.addCompleter).toHaveBeenCalledTimes(2)
-    const ofFirst = langTools.addCompleter.mock.calls[0][0]
-    const ofSecond = langTools.addCompleter.mock.calls[1][0]
-    view.methods.setTableHints.call(first, [{ name: 'of-first' }])
-    view.methods.setTableHints.call(second, [{ name: 'of-second' }])
-
-    const answer = vi.fn()
-    // the first completer sees the request made in the second editor: nothing to propose
-    ofFirst.getCompletions(second.editor, null, null, 'o', answer)
-    expect(answer).toHaveBeenLastCalledWith(null, [])
-    // the second editor is answered once, by the completer of its own instance
-    ofSecond.getCompletions(second.editor, null, null, 'o', answer)
-    expect(answer).toHaveBeenLastCalledWith(null, [{ name: 'of-second' }])
-
-    // and the first editor keeps its own completer, with its own hints
-    ofFirst.getCompletions(first.editor, null, null, 'o', answer)
-    expect(answer).toHaveBeenLastCalledWith(null, [{ name: 'of-first' }])
+  it('splits a dotted prefix and nothing else', () => {
+    expect(dottedPrefixBefore('return db.sel')).toBe('db.sel')
+    expect(dottedPrefixBefore('db.')).toBe('db.')
+    expect(dottedPrefixBefore('return rows')).toBe('rows')
+    expect(dottedPrefixBefore('return ')).toBe('')
   })
 
-  it('does not print the script to the console when it is reset', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    try {
-      const ctx = editor()
-      view.methods.resetEditor.call(ctx, 'println 1')
-      expect(ctx.editor.setValue).toHaveBeenCalledWith('println 1')
-      expect(log).not.toHaveBeenCalled()
-    } finally {
-      log.mockRestore()
-    }
+  it('resetEditor hands the script to the page unchanged and queryContent reads it back', () => {
+    const ctx = editor()
+    view.methods.resetEditor.call(ctx, 'println 1')
+    expect(ctx.value).toBe('println 1')
+    expect(view.methods.queryContent.call(ctx)).toEqual(['println 1'])
+    expect(view.data.call({ keywordHints: [] }).completionSource).toBeTypeOf('function')
   })
 })

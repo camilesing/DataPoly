@@ -65,14 +65,14 @@ describe('small source-level contracts', () => {
     expect(source('../src/components/codeEditer/scriptEditer.vue')).not.toMatch(/console\.log\(/)
   })
 
-  it('the SQL editor sets no option whose addon is not loaded', () => {
-    const editors = ['multiSqlEditer.vue', 'graphqlEditer.vue']
-      .map(name => source('../src/components/codeEditer/' + name))
-    editors.forEach(text => {
-      expect(text).toMatch(/import 'codemirror\/addon\/selection\/active-line'/)
-      expect(text).toMatch(/import 'codemirror\/addon\/edit\/matchbrackets'/)
-      // lint belongs to an addon that was never loaded
-      expect(text).not.toMatch(/\blint:/)
+  // CodeMirror 6: the three editors sit on the one wrapper, which carries the setup (active line,
+  // bracket matching, history, search, fold); no editor talks to CodeMirror 5 or sizes itself
+  it('the three editors are on the CodeMirror 6 wrapper and nothing else', () => {
+    ;['multiSqlEditer.vue', 'graphqlEditer.vue', 'scriptEditer.vue'].forEach(name => {
+      const text = source('../src/components/codeEditer/' + name)
+      expect(text).toMatch(/import CodeEditor6 from '.\/CodeEditor6.vue'/)
+      expect(text).not.toMatch(/codemirror\/addon|codemirror\/lib|vue-codemirror|vue2-ace-editor|setSize\(/)
     })
+    expect(source('../src/main.js')).not.toMatch(/vue-codemirror|codemirror\/lib\/codemirror.css/)
   })
 })

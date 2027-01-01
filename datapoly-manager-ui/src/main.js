@@ -23,11 +23,8 @@ import './styles/variables.css'
 import './styles/element-dark.css'
 import './styles/base.css'
 import * as echarts from 'echarts'
-import VueCodeMirror from 'vue-codemirror'
-import 'codemirror/lib/codemirror.css'
 import JsonViewer from 'vue-json-viewer'
 
-Vue.use(VueCodeMirror)
 Vue.use(ElementUI)
 Vue.use(JsonViewer)
 
