@@ -4,7 +4,7 @@
 
 Maven 多模块，MITNC-1.1。本机与 CI 统一 JDK 25。测试全部集中在 datapoly-test（JUnit 4，勿引 junit-jupiter），其余模块不含 src/test；CI 经 `mvn test -pl datapoly-test -am` 运行，`MetaStore*Test`（Testcontainers 起 MySQL/PG）随之运行——**种子数据必须能在全新库上自洽消费**。测试代码本身受 `TestSuiteContractTest` 的 AIR 契约约束：不打印、不 `@Ignore`、不固定顺序、不 ≥1s 固定 sleep，JVM 级状态配 `Restore*` 规则。
 - lombok 1.18.48、groovy 4.0.33（org.apache.groovy）为钉版勿回退；注解处理器依赖必须走 `annotationProcessorPaths`。
-- 三服务经 Eureka 互联：manager（8090，Liquibase 唯一迁移执行方）、executor（8092）、gateway（8091 唯一对外入口）。actuator 只暴露 health,info,metrics 且只在**管理端口**（manager 18090 / gateway 18091 / executor 18092，env `DATAPOLY_MANAGEMENT_PORT`）；服务端口无 `/actuator/**`。管理端口无鉴权、仅内网：不发布、不经网关/ingress、不进 `EXPOSE`。
+- 三服务经 Eureka 互联：manager（8090，Liquibase 唯一迁移执行方）、executor（8092）、gateway（8091 唯一对外入口）。actuator 只暴露 health,info,metrics 且只在**管理端口**（env `DATAPOLY_MANAGEMENT_PORT`，端口见 build-deploy.md）；服务端口无 `/actuator/**`。管理端口无鉴权、仅内网：不发布、不经网关/ingress、不进 `EXPOSE`。
 - 前端 datapoly-manager-ui 非 Maven：manager resources 下的 `index.html` 与 `static/` 是构建产物**不入库**，由 `build-ui.sh` 生成；`build.sh`/`docker-maven-build.sh` 已前置 `build-extension.sh` 与该步骤，纯 `mvn package` 的 jar 不含 UI。`build-ui.sh debug` 只限本机联调、勿随发行版发布。
 - 许可头：新改文件只写 MITNC-1.1 两行许可头，勿写个人 Copyright 头；vendored 文件（如 io.modelcontextprotocol.*）保留原版权声明。
 
@@ -27,7 +27,7 @@ Boot 3.5.x/Cloud 2025.0.x（jakarta）；执行引擎三选一 SQL/SCRIPT/GRAPHQ
 
 ## 二、脚本沙箱
 
-Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本跑独立有界线程池，超时默认 60s 即取消，并发过多返回 429。
+Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler、产物只经 ScriptClassCache；独立有界线程池，超时取消、池满 429。
 
 ## 三、凭据外部化
 
@@ -46,7 +46,7 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 
 ## 五、其他约束
 
-- 新增 JDBC 代码资源必须 try-with-resources；firewall 规则行被删时网关按"全拒绝"处理（fail-closed，属预期）。
+- 新增 JDBC 代码资源必须 try-with-resources；firewall 规则行被删时网关按"全拒绝"处理（fail-closed）。
 - PostgreSQL 的 `update_time` 由触发器 `datapoly_touch_update_time` 刷新；新表带 `update_time` 就挂同一个触发器。Liquibase：引用自增主键不要写死 id，写 `INSERT ... SELECT id FROM … WHERE name = …`；已执行过的 changeSet 不能改；PL/pgSQL 迁移标 `splitStatements: false`。
 - `ApiAssignmentEntity` / `DataTaskDefEntity` 的更新是**整行替换**（可空列为 `updateStrategy = ALWAYS`，请求里为 null 即清空）：调 `updateById` 必须回传完整行。
 - 模板表达式（`${}`/OGNL）里属性**只能按字面量名读取**（`x.name`、`x['name']`、`x[0]`），`x[someVar]`、`x['a'+'bs']` 这类非常量属性名在保存时即拒绝，误伤 `map[key]` 属已知取舍；字面量里的 `</` 要写成 `&lt;/`。
