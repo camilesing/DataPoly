@@ -189,6 +189,7 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 - **Saving validates**: save, update, import and publish compile the script under the sandbox; one that does not compile or that the sandbox refuses is rejected as an invalid argument with **line, column and reason**. An update replaces the whole row, so an API whose stored script no longer compiles has to be fixed in the script before anything else about it can be edited.
 - **Validate button / `POST {V1}/assignment/script/validate`**: compiles without running and answers `ok` plus the diagnostics (line, column, reason, sandbox flag). The admin MCP tool `dp_api_validate_script` is the same check.
 - **A refusal reads** `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts` — the brackets hold the refused expression, the word before them the rule (type / method / property / receiver type … / annotation / import).
+- **Length limit**: a script may be at most `DATAPOLY_SCRIPT_MAX_LENGTH` UTF-8 bytes (default 65,535 — the width of the `DATAPOLY_API_CONTEXT.sql_text` MySQL `text` column, so a longer script could not be stored anyway). A longer script is refused at the compile entry (an argument error naming its size and the limit; one diagnostic in the editor's lint) and is never parsed — megabytes of text compiled on every save, debug and call is the denial of service the limit rules out. 0 = no limit.
 - **Timeout**: `Script execute timeout after [N] seconds`; the script is interrupted.
 - **Pool full**: HTTP 429 `Script execute rejected: too many concurrent scripts` — more concurrent scripts than the pool and its queue take; retry later or size the pool.
 
@@ -201,6 +202,7 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | per-API timeout | empty = global | "Script timeout (s)" in the Interface Config tab, 1–86400 |
 | thread pool | processors / 2×processors / queue 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
+| script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
 | metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`; no script text, parameter value or API name in a tag |
 
 A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.

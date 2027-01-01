@@ -1368,6 +1368,19 @@ public class ApiAssignmentServiceTest {
         ScriptValidateResponse accepted = harness.service.validateScript("return db.selectOne('select 1')");
         Assert.assertTrue(accepted.isOk());
         Assert.assertTrue(accepted.getDiagnostics().isEmpty());
+
+        // a script over the length limit (F2) is refused the same way: one diagnostic naming the size and the limit,
+        // before the parser — the text would compile
+        StringBuilder tooLong = new StringBuilder("return '");
+        for (int i = 0; i < 65536 - "return ''".length(); i++) {
+            tooLong.append('a');
+        }
+        ScriptValidateResponse oversized = harness.service.validateScript(tooLong.append("'").toString());
+        Assert.assertFalse(oversized.isOk());
+        Assert.assertEquals(1, oversized.getDiagnostics().size());
+        Assert.assertEquals(0, oversized.getDiagnostics().get(0).getLine());
+        Assert.assertTrue(oversized.getDiagnostics().get(0).getMessage(),
+                oversized.getDiagnostics().get(0).getMessage().contains("65536"));
     }
 
     /** A version is never cut from a script that does not compile: publish refuses it before any write. */

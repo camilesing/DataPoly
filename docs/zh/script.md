@@ -189,6 +189,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 - **保存即校验**：保存、更新、导入、发布都会在沙箱下编译脚本；编译不过或被沙箱拒绝，操作被拒绝（参数错误），消息带**行、列与原因**。更新是整行替换，所以存量脚本已不能编译的接口，必须先修好脚本才能做别的修改。
 - **校验按钮 / `POST {V1}/assignment/script/validate`**：只编译不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）。管理 MCP 的 `dp_api_validate_script` 相同。
 - **拒绝的文本**形如 `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts`，方括号里是被拒绝的表达式，前面的词是拒绝的类别（type / method / property / receiver type … / annotation / import）。
+- **长度上限**：脚本以 UTF-8 字节计不得超过 `DATAPOLY_SCRIPT_MAX_LENGTH`（缺省 65,535，即 `DATAPOLY_API_CONTEXT.sql_text` 这一 MySQL `text` 列的宽度——再长也存不进去）。超限的脚本在编译入口就拒绝（参数错误，消息带字节数与上限），编辑器 lint 显示为一条诊断；超过上限的文本连解析都不会解析，以免每次保存、调试、调用都在编译上被拖垮。0 = 不限。
 - **超时**：`Script execute timeout after [N] seconds`，脚本被中断。
 - **池满**：HTTP 429 `Script execute rejected: too many concurrent scripts`——并发脚本超过线程池与队列，稍后重试或调池参数。
 
@@ -201,6 +202,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 按接口超时 | 空=全局 | 「接口配置」页签「脚本超时(秒)」，1~86400 |
 | 线程池 | CPU 数 / 2×CPU / 队列 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | 编译缓存 | 256 条 | `DATAPOLY_SCRIPT_CACHE_SIZE`，0 = 每次执行都重新编译 |
+| 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名 |
 
 脚本按文本只编译一次：之后的执行直接用缓存的编译产物，改了脚本文本就是另一个条目，回滚到旧版本无需任何失效处理。脚本在独立线程池里执行，超时取消、事务清理都在线程池线程上完成；trace id 随请求带进日志。

@@ -14,6 +14,7 @@
 - SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，1~86400；留空用全局 `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`）：新列 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列；存量行沿用全局），随保存、详情、导入导出、管理 MCP 工具与调试一起传递。
 - `POST {V1}/assignment/script/validate` 与管理 MCP 工具 `dp_api_validate_script` 在沙箱下编译脚本但不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）——与编辑器 lint、保存路径共用同一检查。
 - 脚本引擎经 Micrometer 上报指标（executor 管理端口 `/actuator/metrics`）：`datapoly.script.compile{result=hit|miss|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名。池拒绝与超时各一条 WARN；运行时编译失败一条 WARN，只带接口与行号（不带文本）；沙箱关闭时 executor 启动与首次执行各告警一次。
+- 超过 `DATAPOLY_SCRIPT_MAX_LENGTH` UTF-8 字节（缺省 65,535，即 `DATAPOLY_API_CONTEXT.sql_text` 这一 MySQL `text` 列的宽度——再长也存不进去；0 关闭上限）的脚本在编译入口、解析之前就被拒绝：保存、更新、导入、发布与编辑器校验返回带字节数与上限的参数错误，executor 同样拒绝——否则一个兆字节级的脚本就是一次编译期拒绝服务。
 - 脚本只编译一次，之后从有界缓存取编译产物（`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭）；脚本线程池可配（`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`，缺省 CPU 数 / 2×CPU / 256）。
 
 - Groovy 编辑器边写边校验：停顿 500 ms 后（点「校验」或 Cmd/Ctrl-S 则立即）经 `POST {V1}/assignment/script/validate` 在沙箱下编译脚本，结果画成 lint 诊断——沙箱拒绝是在出错表达式上的警告并附兼容写法（`.class` 改 instanceof、http 响应用 `def` 接、Map 的键用 `map['class']`），语法错误是 error。
