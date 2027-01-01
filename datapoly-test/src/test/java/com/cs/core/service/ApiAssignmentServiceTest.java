@@ -62,6 +62,7 @@ import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import com.cs.common.util.BundleMessages;
 import com.cs.common.util.I18nUtils;
 
 import java.io.File;
@@ -689,6 +690,64 @@ public class ApiAssignmentServiceTest {
                 harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
+    /////////////////////////////////////////////////////////////////////////////////////
+    // SCRIPT engine: the script is compiled, under the sandbox, at save / update / publish time
+    /////////////////////////////////////////////////////////////////////////////////////
+
+    /** A script that does not compile is refused at save, with the parser's position and reason in the message. */
+    @Test
+    public void createAssignmentRejectsAScriptThatDoesNotCompile() {
+        Harness harness = new Harness();
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        request.setContextList(Collections.singletonList("def a = 1\nreturn a b"));
+        try {
+            BundleMessages.in(Locale.US, () -> harness.service.createAssignment(request));
+            Assert.fail("a script that does not compile must be rejected at save");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue("the message carries the line and the reason: " + e.getMessage(),
+                    e.getMessage().startsWith("Invalid script: line 2, column "));
+        }
+        Assert.assertTrue("a rejected request must not be inserted", harness.assignment.inserted.isEmpty());
+    }
+
+    /** A script the sandbox refuses is refused at save as well, in every bundle: not at its first online call. */
+    @Test
+    public void createAssignmentRejectsAScriptTheSandboxRefuses() {
+        Harness harness = new Harness();
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        request.setContextList(Collections.singletonList("def a = 1\nreturn System.exit(0)"));
+        try {
+            BundleMessages.in(Locale.US, () -> harness.service.createAssignment(request));
+            Assert.fail("a script the sandbox refuses must be rejected at save");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue("the message carries line, column and reason: " + e.getMessage(),
+                    e.getMessage().startsWith("Invalid script: line 2, column 8: Script sandbox rejected "));
+        }
+        try {
+            BundleMessages.in(Locale.SIMPLIFIED_CHINESE, () -> harness.service.createAssignment(request));
+            Assert.fail("a script the sandbox refuses must be rejected at save");
+        } catch (CommonException e) {
+            Assert.assertTrue("the Chinese bundle reads the same: " + e.getMessage(),
+                    e.getMessage().startsWith("脚本无效：第 2 行第 8 列：Script sandbox rejected "));
+        }
+        Assert.assertTrue(harness.assignment.inserted.isEmpty());
+    }
+
+    @Test
+    public void createAssignmentStoresACompilingScriptVerbatim() {
+        Harness harness = new Harness();
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        String script = "def rows = db.selectAll('select 1')\nreturn rows";
+        request.setContextList(Collections.singletonList(script));
+
+        harness.service.createAssignment(request);
+
+        assertEquals(1, harness.assignment.inserted.size());
+        assertEquals(script, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
+    }
+
     @Test
     public void createAssignmentRejectsDollarSubstitutionByDefault() {
         Harness harness = new Harness();
@@ -789,6 +848,29 @@ public class ApiAssignmentServiceTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
         Assert.assertTrue(harness.assignment.updated.isEmpty());
+    }
+
+    /**
+     * The update is a whole-row replacement: a script that no longer compiles cannot be saved over, so an API
+     * with a broken script has to be fixed in the script before anything else about it can be edited.
+     */
+    @Test
+    public void updateAssignmentRejectsAScriptThatDoesNotCompile() {
+        Harness harness = new Harness();
+        harness.assignment.byId = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        request.setContextList(Collections.singletonList("return 'x'.class"));
+        try {
+            harness.service.updateAssignment(request);
+            Assert.fail("a script the sandbox refuses must be rejected at update");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertTrue(harness.assignment.updated.isEmpty());
+
+        request.setContextList(Collections.singletonList("return 1"));
+        harness.service.updateAssignment(request);
+        assertEquals(1, harness.assignment.updated.size());
     }
 
     @Test
@@ -1200,6 +1282,29 @@ public class ApiAssignmentServiceTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
         assertEquals(0, harness.versionCommit.created.size());
+    }
+
+    /** A version is never cut from a script that does not compile: publish refuses it before any write. */
+    @Test
+    public void publishRejectsAScriptThatDoesNotCompile() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity entity = assignmentEntityWithFullState();
+        entity.setEngine(ExecuteEngineEnum.SCRIPT);
+        entity.setContextList(new ArrayList<>(Collections.singletonList(new ApiContextEntity("def a = 1\nreturn a b"))));
+        harness.assignment.byId = entity;
+        AssignmentPublishRequest request = new AssignmentPublishRequest();
+        request.setId(1L);
+        try {
+            harness.service.publish(request);
+            Assert.fail("a script that does not compile must be rejected at publish");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        assertEquals(0, harness.versionCommit.created.size());
+
+        entity.setContextList(new ArrayList<>(Collections.singletonList(new ApiContextEntity("return 1"))));
+        harness.service.publish(request);
+        assertEquals(1, harness.versionCommit.created.size());
     }
 
     @Test

@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Known limitations and operational conventions are documented in
   `AGENTS.md`.
 
+## [Unreleased]
+
+### Changed
+
+Upgrade notes:
+
+- SCRIPT-engine APIs are compiled, under the sandbox, when saved, updated, imported or published, and a script that does not compile or that the sandbox refuses is rejected with its line, column and reason; until now such a script was only refused at its first debug or online call. Because an update replaces the whole row, an API whose stored script no longer compiles (one that relies on a construct the sandbox allowlist has since stopped admitting, for example) cannot be renamed or otherwise edited until its script is fixed.
+
 ## [1.11.1] - 2027-01-01
 
 ### Added

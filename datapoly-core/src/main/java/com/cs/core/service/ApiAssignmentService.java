@@ -16,6 +16,7 @@ import com.cs.core.driver.DriverLoadService;
 import com.cs.core.dto.*;
 import com.cs.core.exec.annotation.Comment;
 import com.cs.core.exec.engine.ApiExecutorEngineFactory;
+import com.cs.core.exec.engine.impl.ScriptCompiler;
 import com.cs.core.exec.engine.impl.ScriptExecutorService;
 import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.extension.*;
@@ -430,6 +431,7 @@ public class ApiAssignmentService {
 
         validateDollarSubstitution("create", request.getName(), request.getOpen(), request.getEngine(),
                 request.getDollarAllowed(), request.getContextList());
+        validateScripts("create", request.getName(), request.getEngine(), request.getContextList());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -534,6 +536,7 @@ public class ApiAssignmentService {
         validateFormatMap(request.getFormatMap());
         validateDollarSubstitution("update", request.getName(), request.getOpen(), request.getEngine(),
                 request.getDollarAllowed(), request.getContextList());
+        validateScripts("update", request.getName(), request.getEngine(), request.getContextList());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -632,6 +635,37 @@ public class ApiAssignmentService {
         }
     }
 
+    /**
+     * SCRIPT engine contract at save and publish time: every script compiles under the sandbox, or the action is
+     * refused with the position and the reason of the first error. Until now a syntax error and a sandbox refusal
+     * alike surfaced only at the first debug or online call. Import goes through {@link #createAssignment}. An
+     * update replaces the whole row, so an API whose stored script no longer compiles has to be fixed in the script
+     * before anything else about it can be edited (CHANGELOG, upgrade note).
+     */
+    private static void validateScripts(String action, String apiName, ExecuteEngineEnum engine,
+                                        List<String> contextList) {
+        if (ExecuteEngineEnum.SCRIPT != engine || CollectionUtils.isEmpty(contextList)) {
+            return;
+        }
+        for (String script : contextList) {
+            List<ScriptDiagnostic> diagnostics = ScriptCompiler.check(script);
+            if (diagnostics.isEmpty()) {
+                continue;
+            }
+            ScriptDiagnostic first = diagnostics.get(0);
+            // the reason is left out of the log on purpose: it quotes the refused expression, i.e. script text
+            log.warn("API [{}] on {}: script does not compile at line {}, column {}{}", apiName, action,
+                    position(first.getLine()), position(first.getColumn()),
+                    first.isSandbox() ? " (sandbox refusal)" : "");
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.script.invalid",
+                    position(first.getLine()), position(first.getColumn()), first.getMessage());
+        }
+    }
+
+    private static String position(int value) {
+        return value > 0 ? String.valueOf(value) : "?";
+    }
+
     private static List<String> sqlTexts(List<ApiContextEntity> contextList) {
         if (CollectionUtils.isEmpty(contextList)) {
             return Collections.emptyList();
@@ -697,6 +731,8 @@ public class ApiAssignmentService {
         }
         validateDollarSubstitution("publish", assignmentEntity.getName(), assignmentEntity.getOpen(),
                 assignmentEntity.getEngine(), assignmentEntity.getDollarAllowed(),
+                sqlTexts(assignmentEntity.getContextList()));
+        validateScripts("publish", assignmentEntity.getName(), assignmentEntity.getEngine(),
                 sqlTexts(assignmentEntity.getContextList()));
         String content = JsonUtils.toJsonString(assignmentEntity);
         versionCommitDao.createVersion(assignmentEntity.getId(), description, content);
