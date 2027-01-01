@@ -98,6 +98,23 @@ describe('multiSqlEditer 的窗口登记表（保存时提交的内容）', () =
     expect(mounted.editor.queryCurrentTabSql()).toContain('<where></where>')
     mounted.parent.$destroy()
   })
+
+  it('标签行归在「SQL 片段」一组：五个 MyBatis 标签各是一个按钮，点哪个插哪个', async () => {
+    const mounted = mountWith(['select a'])
+    await tick()
+    await tick()
+    const row = mounted.editor.$el.querySelector('.quick-script-tag')
+    expect(row.querySelector('.snippet-group-label').textContent.trim()).toBe('common2.snippetSql')
+    const buttons = [...row.querySelectorAll('.mybatis-named-tag')]
+    expect(buttons.map(button => button.textContent.trim())).toEqual(['foreach', 'if', 'choose', 'where', 'trim'])
+    buttons[0].click()
+    await tick()
+    expect(mounted.editor.queryCurrentTabSql()).toContain('<foreach open="("')
+    mounted.editor.addSqlTag('nope')
+    await tick()
+    expect(mounted.editor.queryCurrentTabSql()).not.toContain('nope')
+    mounted.parent.$destroy()
+  })
 })
 
 // What the page sees: the height style of every editor's wrapper

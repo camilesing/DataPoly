@@ -6,14 +6,11 @@
                @click="addTab()"
                style='left:10px;top:5px;'>{{ $t('common2.addSqlWindow') }}</el-button>
     <div class="quick-script-tag">
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('foreach')">foreach</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('if')">if</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('where')">where</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('trim')">trim</div>
+      <span class="snippet-group-label">{{ $t('common2.snippetSql') }}</span>
+      <div v-for="snippet in sqlSnippets"
+           :key="snippet.name"
+           class="mybatis-named-tag"
+           @click="addSqlTag(snippet.name)">{{ snippet.name }}</div>
     </div>
     <el-tabs v-model="currentTabName"
              tab-position="top"
@@ -41,6 +38,7 @@
 // @codemirror/lang-sql with the dialect and the table schema of the datasource, reconfigured when the
 // hints change; the package's own completion proposes tables and columns.
 import CodeEditor6 from './CodeEditor6.vue'
+import { SQL_SNIPPETS, snippetByName } from '../../utils/editorSnippets.js'
 import { sqlLanguage } from './languages/sql.js'
 import { toSqlNamespace } from '../../utils/sqlNamespace.js'
 
@@ -51,7 +49,9 @@ export default {
       currentTabName: '1',
       editableTabs: [],
       tabIndex: 0,
-      sqlLanguageExtension: sqlLanguage()
+      sqlLanguageExtension: sqlLanguage(),
+      // the MyBatis tags the row offers ("SQL snippets"): the text goes into the current window
+      sqlSnippets: SQL_SNIPPETS
     }
   },
   props: {
@@ -131,18 +131,11 @@ export default {
       this.currentTabName = activeName;
     },
     addSqlTag: function (tag) {
-      let val = ''
-      if (tag == 'foreach') {
-        val = "\n<foreach open=\"(\" close=\")\" collection=\"\" separator=\",\" item=\"item\" index=\"index\">#{item}</foreach>"
-      } else if (tag == 'if') {
-        val = "\n<if test=\"\" ></if>"
-      } else if (tag == 'choose') {
-        val = "\n<choose><when test=\"\"></when></choose>"
-      } else if (tag == 'where') {
-        val = "\n<where></where>"
-      } else if (tag == 'trim') {
-        val = "\n<trim prefix=\"\" suffix=\"\" suffixesToOverride=\"\" prefixesToOverride=\"\"></trim>"
+      const snippet = snippetByName(this.sqlSnippets, tag)
+      if (!snippet) {
+        return
       }
+      const val = snippet.text
 
       if (this.editableTabs.length === 0) {
         alert(this.$t('common2.addSqlWindowTip'))
@@ -195,6 +188,13 @@ export default {
 .quick-script-tag {
   display: flex;
   float: right;
+}
+
+.quick-script-tag .snippet-group-label {
+  color: var(--dp-text-secondary, #94a3b8);
+  font-size: 12px;
+  line-height: 22px;
+  margin: 2px 6px 0 2px;
 }
 
 .quick-script-tag .mybatis-named-tag {

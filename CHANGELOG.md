@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The three editors — SQL windows, the Groovy script, the GraphQL SDL — run on CodeMirror 6 through one Vue 2 wrapper; CodeMirror 5, vue-codemirror, Ace (brace, vue2-ace-editor) leave the bundle. The SQL editor keeps its windows, its height setting and table/column completion (now `@codemirror/lang-sql`: MySQL dialect by default, the schema from the datasource); the GraphQL editor keeps its highlighting including the `"""` blocks of `@sql`; the Groovy editor proposes a module's methods after `db.` (the Ace completer split the prefix without the dot). Tab accepts an open completion and indents otherwise — it used to open the completion list and take the keyboard focus with it.
 
+- The editors' tag rows are grouped: the MyBatis tags (foreach / if / choose / where / trim) sit under a "SQL snippets" label — in the SQL windows and in the Groovy editor, where they go into the `db.*` SQL strings — and the Groovy editor gains a "Groovy snippets" row (the transaction template, an http call with its timeouts, `log`/`json` usage, a paged query) that inserts at the cursor.
+
 Upgrade notes:
 
 - `GET {V1}/assignment/completions` used to answer the flat list as a JSON array; it now answers an object (`{ items, modules, snippets }`). An extension that read the array reads `items`.

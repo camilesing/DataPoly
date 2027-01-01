@@ -1,14 +1,16 @@
 <template>
   <div class="custom-code-script">
     <div class="quick-script-tag">
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('foreach')">foreach</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('if')">if</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('where')">where</div>
-      <div class="mybatis-named-tag"
-           @click="addSqlTag('trim')">trim</div>
+      <span class="snippet-group-label">{{ $t('common2.snippetSql') }}</span>
+      <div v-for="snippet in sqlSnippets"
+           :key="snippet.name"
+           class="mybatis-named-tag"
+           @click="addSqlTag(snippet.name)">{{ snippet.name }}</div>
+      <span class="snippet-group-label">{{ $t('common2.snippetGroovy') }}</span>
+      <div v-for="snippet in groovySnippets"
+           :key="snippet.name"
+           class="mybatis-named-tag"
+           @click="insertSnippet(snippet.name)">{{ $t(snippet.label) }}</div>
       <div class="mybatis-named-tag validate-tag"
            @click="validateNow()">{{ $t('common2.validateScript') }}</div>
       <span v-if="lintStatusText"
@@ -28,6 +30,7 @@
 // unchanged: content / editorHeightNum in, resetEditor / setTableHints / queryContent out.
 import { keymap } from '@codemirror/view'
 import CodeEditor6 from './CodeEditor6.vue'
+import { GROOVY_SNIPPETS, SQL_SNIPPETS, snippetByName } from '../../utils/editorSnippets.js'
 import { buildGroovyCompletionSource } from '../../utils/scriptCompletion.js'
 import { buildScriptLinter, validateNow as forceValidation } from '../../utils/scriptLint.js'
 
@@ -39,6 +42,9 @@ export default {
   data () {
     return {
       value: '',
+      // the tag row's two groups: the MyBatis tags for the db.* SQL strings, the Groovy templates
+      sqlSnippets: SQL_SNIPPETS,
+      groovySnippets: GROOVY_SNIPPETS,
       // the /completions catalog ({ items, modules, snippets }, or the plain list from an older answer);
       // the source reads it at call time, so setTableHints only replaces the data
       keywordHints: [],
@@ -80,20 +86,19 @@ export default {
     validateNow: function () {
       forceValidation(this.$refs.editor && this.$refs.editor.getView())
     },
+    /** A MyBatis tag (the SQL group): its text goes in at the cursor — it is for the db.* SQL strings. */
     addSqlTag: function (tag) {
-      let val = ''
-      if (tag == 'foreach') {
-        val = "\n<foreach open=\"(\" close=\")\" collection=\"\" separator=\",\" item=\"item\" index=\"index\">#{item}</foreach>"
-      } else if (tag == 'if') {
-        val = "\n<if test=\"\" ></if>"
-      } else if (tag == 'choose') {
-        val = "\n<choose><when test=\"\"></when></choose>"
-      } else if (tag == 'where') {
-        val = "\n<where></where>"
-      } else if (tag == 'trim') {
-        val = "\n<trim prefix=\"\" suffix=\"\" suffixesToOverride=\"\" prefixesToOverride=\"\"></trim>"
+      this.insertInto('sqlSnippets', tag)
+    },
+    /** A Groovy template (the transaction, an http call, log/json, a paged query). */
+    insertSnippet: function (name) {
+      this.insertInto('groovySnippets', name)
+    },
+    insertInto: function (list, name) {
+      const snippet = snippetByName(this[list], name)
+      if (snippet) {
+        this.$refs.editor.insert(snippet.text)
       }
-      this.$refs.editor.insert(val)
     },
     setTableHints: function (catalog) {
       this.completionCatalog = catalog && !Array.isArray(catalog) ? catalog : { items: catalog || [] }
@@ -129,6 +134,13 @@ export default {
 
 .validate-tag {
   background-color: #2d8cf0 !important;
+}
+
+.quick-script-tag .snippet-group-label {
+  color: var(--dp-text-secondary, #94a3b8);
+  font-size: 12px;
+  line-height: 22px;
+  margin: 2px 6px 0 2px;
 }
 
 .lint-status {

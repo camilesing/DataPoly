@@ -27,6 +27,8 @@
 
 - 三个编辑器——SQL 多窗口、Groovy 脚本、GraphQL SDL——统一迁到 CodeMirror 6，经同一个 Vue 2 薄封装；CodeMirror 5、vue-codemirror、Ace（brace、vue2-ace-editor）退出产物。SQL 编辑器保留多窗口、高度设置与表/列补全（改由 `@codemirror/lang-sql` 提供：缺省 MySQL 方言，schema 来自数据源）；GraphQL 编辑器保留含 `@sql` 块字符串（`"""`）的高亮；Groovy 编辑器在 `db.` 之后只提示该模块的方法（Ace 的补全器切前缀时不带点，之前什么都不出）。Tab 在补全打开时接受、否则缩进——此前 Tab 会打开补全列表并吞掉键盘焦点。
 
+- 编辑器的标签行分组：MyBatis 标签（foreach / if / choose / where / trim）归在「SQL 片段」一组——SQL 多窗口与 Groovy 编辑器都有（脚本里用于 `db.*` 的 SQL 字符串）；Groovy 编辑器新增「Groovy 片段」一组（事务模板、带超时的 http 调用、`log`/`json` 用法、分页查询），点即在光标处插入。
+
 升级须知：
 
 - `GET {V1}/assignment/completions` 此前返回扁平列表的 JSON 数组，现返回对象（`{ items, modules, snippets }`）；按数组读取的扩展 UI 改读 `items`。

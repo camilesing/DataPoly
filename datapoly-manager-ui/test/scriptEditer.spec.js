@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { loadViewOptions } from './helpers/sfcScript'
 import { keymap } from '@codemirror/view'
 import { buildGroovyCompletionSource } from '../src/utils/scriptCompletion'
 import * as scriptLint from '../src/utils/scriptLint'
+import * as editorSnippets from '../src/utils/editorSnippets'
 
 const view = loadViewOptions('../../src/components/codeEditer/scriptEditer.vue', {
   '../../utils/scriptCompletion.js': { buildGroovyCompletionSource },
   '../../utils/scriptLint.js': scriptLint,
+  '../../utils/editorSnippets.js': editorSnippets,
   '@codemirror/view': { keymap }
 })
 
@@ -51,6 +53,22 @@ describe('scriptEditer on the wrapper', () => {
     expect(ctx.lintStatusText()).toBe('')
     view.created.call(ctx)
     expect(ctx.editorExtensions).toHaveLength(3)
+  })
+
+  // The tag row has two groups: the MyBatis tags for the db.* SQL strings, the Groovy templates; a button
+  // inserts its snippet's text at the cursor, a name that is not there inserts nothing
+  it('the tag row inserts a SQL tag or a Groovy template at the cursor', () => {
+    const ctx = editor()
+    const insert = vi.fn()
+    ctx.$refs = { editor: { insert } }
+    expect(ctx.sqlSnippets.map(snippet => snippet.name)).toEqual(['foreach', 'if', 'choose', 'where', 'trim'])
+    expect(ctx.groovySnippets.map(snippet => snippet.name)).toEqual(['tx', 'http', 'logJson', 'page'])
+    view.methods.addSqlTag.call(ctx, 'where')
+    expect(insert).toHaveBeenLastCalledWith('\n<where></where>')
+    view.methods.insertSnippet.call(ctx, 'tx')
+    expect(insert).toHaveBeenLastCalledWith(editorSnippets.snippetByName(editorSnippets.GROOVY_SNIPPETS, 'tx').text)
+    view.methods.insertSnippet.call(ctx, 'nope')
+    expect(insert).toHaveBeenCalledTimes(2)
   })
 
   it('resetEditor hands the script to the page unchanged and queryContent reads it back', () => {
