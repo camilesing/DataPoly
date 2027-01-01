@@ -201,5 +201,6 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | per-API timeout | empty = global | "Script timeout (s)" in the Interface Config tab, 1–86400 |
 | thread pool | processors / 2×processors / queue 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
+| metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`; no script text, parameter value or API name in a tag |
 
 A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.

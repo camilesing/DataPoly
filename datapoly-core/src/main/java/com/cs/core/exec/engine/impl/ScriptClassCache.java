@@ -70,10 +70,19 @@ final class ScriptClassCache {
     /** The compiled class of the script: from the cache, or compiled now under the sandbox and kept. */
     Class<?> compile(String script) throws CompilationFailedException {
         if (null == classes) {
-            return ScriptCompiler.compile(script);
+            return compileCounted(script);
         }
         try {
-            return classes.get(key(script), () -> ScriptCompiler.compile(script));
+            // the loader runs on a miss only; a caller that waited for another's load is served, so counts as a hit
+            boolean[] loaded = new boolean[1];
+            Class<?> clazz = classes.get(key(script), () -> {
+                loaded[0] = true;
+                return compileCounted(script);
+            });
+            if (!loaded[0]) {
+                ScriptMetrics.cacheHit();
+            }
+            return clazz;
         } catch (ExecutionException | UncheckedExecutionException e) {
             // Guava wraps a checked failure of the loader in the first and an unchecked one (every Groovy compile
             // failure is a RuntimeException) in the second: the failure is unwrapped either way
@@ -94,6 +103,17 @@ final class ScriptClassCache {
     /** Entries held right now; 0 while disabled. */
     long size() {
         return null == classes ? 0L : classes.size();
+    }
+
+    private static Class<?> compileCounted(String script) throws CompilationFailedException {
+        try {
+            Class<?> clazz = ScriptCompiler.compile(script);
+            ScriptMetrics.compiled();
+            return clazz;
+        } catch (CompilationFailedException failure) {
+            ScriptMetrics.compileRefused();
+            throw failure;
+        }
     }
 
     private static String key(String script) {

@@ -9,6 +9,7 @@ import com.cs.common.enums.*;
 import com.cs.common.exception.*;
 import com.cs.common.service.DisplayRecord;
 import com.cs.common.service.VarModuleInterface;
+import com.cs.core.dto.ScriptDiagnostic;
 import com.cs.core.dto.ScriptEditorCompletion;
 import com.cs.core.exec.annotation.Module;
 import com.cs.core.exec.engine.AbstractExecutorEngine;
@@ -95,6 +96,23 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         .caption("break")
                         .value("break;")
                         .build());
+    }
+
+    /** Flipped by the one warning an executor logs the first time a script runs with the sandbox off. */
+    private static volatile boolean sandboxOffWarned;
+
+    static void warnWhenTheSandboxIsOff() {
+        if (!ScriptSandboxConfiguration.isSandboxEnabled() && !sandboxOffWarned) {
+            synchronized (ScriptExecutorService.class) {
+                if (sandboxOffWarned) {
+                    return;
+                }
+                sandboxOffWarned = true;
+            }
+            log.warn("Script sandbox is disabled ({}=false): scripts run without the compile-time allowlist —"
+                    + " the escape hatch for a broken script, never a production setting",
+                    ScriptSandboxConfiguration.SANDBOX_ENABLED_KEY);
+        }
     }
 
     public static String getModuleVarName(Class clazz) {
@@ -184,6 +202,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
     public List<Object> execute(List<ApiContextEntity> scripts, Map<String, Object> params, NamingStrategyEnum strategy,
                                 boolean dollarSubstitutionAllowed) {
         List<VarModuleInterface> varModuleList = getAllVarModules(params, strategy, dollarSubstitutionAllowed);
+        warnWhenTheSandboxIsOff();
         // the API's own timeout when it set one, the global datapoly.executor.script.timeout-seconds otherwise
         long timeoutSeconds = null != scriptTimeoutSeconds && scriptTimeoutSeconds > 0
                 ? scriptTimeoutSeconds : ScriptSandboxConfiguration.getScriptTimeoutSeconds();
@@ -208,6 +227,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             // the trace id lives in the MDC of the request thread; handed over the same way, so the
             // script's own log/db lines (ExecuteSQL above all) are filed under the request they belong to
             final String traceId = MDC.get(Constants.TRACE_ID_MDC_KEY);
+            io.micrometer.core.instrument.Timer.Sample execution = ScriptMetrics.startExecute();
             try {
                 future = scriptExecutor().submit(() -> {
                     try {
@@ -232,17 +252,33 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                     }
                 });
                 results.add(future.get(timeoutSeconds, TimeUnit.SECONDS));
+                ScriptMetrics.executed(execution);
             } catch (RejectedExecutionException e) {
+                ScriptMetrics.rejected();
+                // one line per refusal: the pool is full, the caller got 429 (the trace id is in the log pattern)
+                log.warn("Script execution rejected: the script pool and its queue are full (api={})", scriptApiRef);
                 throw new CommonException(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS,
                         "Script execute rejected: too many concurrent scripts");
             } catch (TimeoutException e) {
+                ScriptMetrics.timedOut();
+                log.warn("Script execution timed out after {} seconds (api={})", timeoutSeconds, scriptApiRef);
                 if (null != future) {
                     future.cancel(true);
                 }
                 throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR,
                         String.format("Script execute timeout after [%d] seconds", timeoutSeconds));
             } catch (ExecutionException e) {
+                // the script ran and failed: its duration counts like a success's
+                ScriptMetrics.executed(execution);
                 Throwable cause = (null != e.getCause()) ? e.getCause() : e;
+                if (cause instanceof CompilationFailedException) {
+                    // a script that does not compile reached execution: the save path validates, so this is a
+                    // stored text the sandbox has since stopped admitting. The line only — the message quotes
+                    // the script
+                    log.warn("Script compile failed at run time (api={}, line={})", scriptApiRef,
+                            ScriptCompiler.diagnostics((CompilationFailedException) cause).stream()
+                                    .mapToInt(ScriptDiagnostic::getLine).max().orElse(0));
+                }
                 if (cause instanceof CompilationFailedException || cause instanceof RuntimeException) {
                     throw (RuntimeException) cause;
                 }

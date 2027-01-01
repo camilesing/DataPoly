@@ -43,7 +43,8 @@ import java.util.*;
  */
 public final class ScriptSandboxConfiguration {
 
-    private static final String KEY_SANDBOX_ENABLED = "datapoly.executor.script.sandbox-enabled";
+    /** The switch of the compile-time allowlist; public for the startup notice of the executor. */
+    public static final String SANDBOX_ENABLED_KEY = "datapoly.executor.script.sandbox-enabled";
     private static final String KEY_TIMEOUT_SECONDS = "datapoly.executor.script.timeout-seconds";
     private static final boolean DEFAULT_SANDBOX_ENABLED = true;
     private static final long DEFAULT_TIMEOUT_SECONDS = 60L;
@@ -397,11 +398,20 @@ public final class ScriptSandboxConfiguration {
             synchronized (ScriptSandboxConfiguration.class) {
                 if (null == sandboxEnabled) {
                     sandboxEnabled = Boolean.parseBoolean(
-                            getProperty(KEY_SANDBOX_ENABLED, String.valueOf(DEFAULT_SANDBOX_ENABLED)));
+                            getProperty(SANDBOX_ENABLED_KEY, String.valueOf(DEFAULT_SANDBOX_ENABLED)));
                 }
             }
         }
         return sandboxEnabled;
+    }
+
+    /**
+     * The switch read from the given environment — for the startup notice a service logs before any script runs
+     * ({@code ScriptSandboxNotice} of the executor), which must not depend on the context being reachable
+     * through SpringUtil yet. The same key and default as {@link #isSandboxEnabled()}.
+     */
+    public static boolean isSandboxEnabled(Environment environment) {
+        return environment.getProperty(SANDBOX_ENABLED_KEY, Boolean.class, DEFAULT_SANDBOX_ENABLED);
     }
 
     public static long getScriptTimeoutSeconds() {

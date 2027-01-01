@@ -39,8 +39,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.cs.testing.ReflectionTestSupport.setField;
@@ -438,6 +440,98 @@ public class ScriptExecutorServiceTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
             Assert.assertTrue("message must mention the timeout: " + e.getMessage(),
                     e.getMessage().contains("timeout"));
+        }
+    }
+
+    /** Micrometer: the execution timer, the timeout and the pool rejection counters, through the real paths. */
+    @Test
+    public void theMetricsCountAnExecutionATimeoutAndAPoolRejection() throws Exception {
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        setStatic(ScriptMetrics.class, "registry", registry);
+        ThreadPoolExecutor previousPool = ScriptExecutorService.scriptExecutor();
+        try {
+            // a text no other test compiled: the shared cache has never seen it
+            Assert.assertEquals("metrics-probe", run("return 'metrics-probe'"));
+            Assert.assertEquals(1D, registry.timer("datapoly.script.execute").count(), 0D);
+            Assert.assertEquals(1D, registry.counter("datapoly.script.compile", "result", "miss").count(), 0D);
+            Assert.assertEquals("metrics-probe", run("return 'metrics-probe'"));
+            Assert.assertEquals(1D, registry.counter("datapoly.script.compile", "result", "hit").count(), 0D);
+            Assert.assertEquals(2D, registry.timer("datapoly.script.execute").count(), 0D);
+
+            try (AutoCloseable ignored = setStatic(ScriptSandboxConfiguration.class, "timeoutSeconds", 1L)) {
+                try {
+                    run("while (true) { }");
+                    Assert.fail("infinite loop must hit the timeout");
+                } catch (CommonException expected) {
+                    // the 429/timeout family of answers
+                }
+            }
+            Assert.assertEquals(1D, registry.counter("datapoly.script.timeout").count(), 0D);
+            // a timeout is not an execution in the timer: it never completed
+            Assert.assertEquals(2D, registry.timer("datapoly.script.execute").count(), 0D);
+
+            // a pool of one thread and one queued task: the third concurrent script is refused
+            ThreadPoolExecutor tiny = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+            setStatic(ScriptExecutorService.class, "scriptExecutor", tiny);
+            try (AutoCloseable ignored = setStatic(ScriptSandboxConfiguration.class, "timeoutSeconds", 1L)) {
+                List<Thread> callers = new ArrayList<>();
+                for (int i = 0; i < 2; i++) {
+                    Thread caller = new Thread(() -> {
+                        try {
+                            engine.execute(Collections.singletonList(script("while (true) { }")), Collections.emptyMap(),
+                                    NamingStrategyEnum.CAMEL_CASE, true);
+                        } catch (RuntimeException expected) {
+                            // cut by the timeout
+                        }
+                    });
+                    callers.add(caller);
+                    caller.start();
+                }
+                // both callers hold the pool's one thread and its one queue slot
+                long deadline = System.currentTimeMillis() + 5000;
+                while (tiny.getActiveCount() + tiny.getQueue().size() < 2 && System.currentTimeMillis() < deadline) {
+                    Thread.yield();
+                }
+                Assert.assertEquals(2, tiny.getActiveCount() + tiny.getQueue().size());
+                try {
+                    engine.execute(Collections.singletonList(script("return 'never'")), Collections.emptyMap(),
+                            NamingStrategyEnum.CAMEL_CASE, true);
+                    Assert.fail("a full pool must refuse the third script");
+                } catch (CommonException e) {
+                    Assert.assertEquals(ResponseErrorCode.ERROR_TOO_MANY_REQUESTS, e.getCode());
+                }
+                Assert.assertEquals(1D, registry.counter("datapoly.script.rejected").count(), 0D);
+                for (Thread caller : callers) {
+                    caller.join(10000);
+                }
+            }
+        } finally {
+            setStatic(ScriptExecutorService.class, "scriptExecutor", previousPool);
+            setStatic(ScriptMetrics.class, "registry", null);
+            registry.close();
+        }
+    }
+
+    /** With the sandbox off the executor warns once, on the first execution, and never again. */
+    @Test
+    public void withTheSandboxOffTheFirstExecutionWarnsOnce() throws Exception {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(ScriptExecutorService.class);
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines = new ch.qos.logback.core.read.ListAppender<>();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN);
+        logger.addAppender(lines);
+        lines.start();
+        try (AutoCloseable restored = setStatic(ScriptSandboxConfiguration.class, "sandboxEnabled", false);
+             AutoCloseable unwarned = setStatic(ScriptExecutorService.class, "sandboxOffWarned", false)) {
+            Assert.assertEquals("unsandboxed", run("return 'unsandboxed'"));
+            Assert.assertEquals("unsandboxed", run("return 'unsandboxed'"));
+            Assert.assertEquals("one warning, not one per execution", 1, lines.list.size());
+            Assert.assertTrue(lines.list.get(0).getFormattedMessage(),
+                    lines.list.get(0).getFormattedMessage().contains("sandbox is disabled"));
+        } finally {
+            logger.detachAppender(lines);
+            logger.setLevel(previous);
         }
     }
 
