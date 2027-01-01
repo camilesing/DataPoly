@@ -67,6 +67,17 @@ describe('small source-level contracts', () => {
 
   // CodeMirror 6: the three editors sit on the one wrapper, which carries the setup (active line,
   // bracket matching, history, search, fold); no editor talks to CodeMirror 5 or sizes itself
+  // 字体随设置: the editors' font is the theme's code-font token, not a number of their own — a deployment
+  // or an extension UI changes it in one place
+  it('the editors take their font size from the theme token, and the zoom layout is the wrapper\'s compartment', () => {
+    const theme = source('../src/components/codeEditer/languages/theme.js')
+    expect(theme).toMatch(/fontSize: 'var\(--dp-font-code, 13px\)'/)
+    expect(source('../src/styles/variables.css')).toMatch(/--dp-font-code: 13px;/)
+    const wrapper = source('../src/components/codeEditer/CodeEditor6.vue')
+    expect(wrapper).toMatch(/zoomCompartment\.reconfigure\(this\.zoomExtensions\(next\)\)/)
+    expect(wrapper).toMatch(/key: 'Escape', run: \(\) => \{ this\.\$emit\('zoom-off'\); return true \}/)
+  })
+
   it('the three editors are on the CodeMirror 6 wrapper and nothing else', () => {
     ;['multiSqlEditer.vue', 'graphqlEditer.vue', 'scriptEditer.vue'].forEach(name => {
       const text = source('../src/components/codeEditer/' + name)

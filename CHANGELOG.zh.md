@@ -29,6 +29,8 @@
 
 - 编辑器的标签行分组：MyBatis 标签（foreach / if / choose / where / trim）归在「SQL 片段」一组——SQL 多窗口与 Groovy 编辑器都有（脚本里用于 `db.*` 的 SQL 字符串）；Groovy 编辑器新增「Groovy 片段」一组（事务模板、带超时的 http 调用、`log`/`json` 用法、分页查询），点即在光标处插入。
 
+- 每个编辑器都有「放大」按钮：编辑器覆盖视口大部分、字号放大四分之一（CodeMirror 封装里的 Compartment 切换，文档与扩展都保留），「还原」浮在放大编辑器之上，Esc 也可交还；编辑器字号改为主题新增的 `--dp-font-code` 变量（13px），不再各写死一个数；长 Groovy / GraphQL 脚本按缩进折叠——补上流式语言缺失的折叠服务（折叠槽本来就在）。
+
 升级须知：
 
 - `GET {V1}/assignment/completions` 此前返回扁平列表的 JSON 数组，现返回对象（`{ items, modules, snippets }`）；按数组读取的扩展 UI 改读 `items`。

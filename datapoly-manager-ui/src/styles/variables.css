@@ -15,6 +15,9 @@
   --dp-bg-hover: rgba(59, 130, 246, 0.08);
   --dp-bg-active: rgba(59, 130, 246, 0.16);
 
+  /* typography */
+  --dp-font-code: 13px;               /* the code editors (SQL windows, Groovy, GraphQL) */
+
   /* text */
   --dp-text-primary: #e2e8f0;
   --dp-text-secondary: #94a3b8;

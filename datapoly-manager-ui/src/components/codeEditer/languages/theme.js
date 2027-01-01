@@ -5,12 +5,14 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
 // The darcula look the CodeMirror 5 editors had, as a CodeMirror 6 theme: the form's 13px and
-// 150% line height, so the editor sits in the page like before.
+// 150% line height, so the editor sits in the page like before. The font size is the theme's code-font
+// token (src/styles/variables.css), so the editors follow whatever the deployment or an extension UI sets
+// there instead of a number of their own.
 const darculaColors = EditorView.theme({
   '&': {
     backgroundColor: '#2b2b2b',
     color: '#a9b7c6',
-    fontSize: '13px',
+    fontSize: 'var(--dp-font-code, 13px)',
     lineHeight: '150%'
   },
   '.cm-content': {
@@ -45,3 +47,18 @@ const darculaTokens = HighlightStyle.define([
 ])
 
 export const darcula = [darculaColors, syntaxHighlighting(darculaTokens)]
+
+// The zoomed editor (放大): it leaves its place in the page and covers most of the viewport, with the font a
+// quarter larger. The wrapper swaps this in through a Compartment; Escape is the way back.
+export const zoomLayout = EditorView.theme({
+  '&': {
+    position: 'fixed',
+    top: '3vh',
+    left: '3vw',
+    width: '94vw',
+    height: '94vh',
+    zIndex: '3000',
+    fontSize: 'calc(var(--dp-font-code, 13px) * 1.25)',
+    boxShadow: '0 12px 48px rgba(0, 0, 0, 0.6)'
+  }
+}, { dark: true })

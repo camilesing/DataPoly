@@ -11,6 +11,10 @@
            :key="snippet.name"
            class="mybatis-named-tag"
            @click="insertSnippet(snippet.name)">{{ $t(snippet.label) }}</div>
+      <div class="mybatis-named-tag zoom-tag"
+           :class="{ 'zoom-tag-on': zoomed }"
+           :title="$t('common2.editorZoomTip')"
+           @click="zoomed = !zoomed">{{ $t(zoomed ? 'common2.editorZoomRestore' : 'common2.editorZoom') }}</div>
       <div class="mybatis-named-tag validate-tag"
            @click="validateNow()">{{ $t('common2.validateScript') }}</div>
       <span v-if="lintStatusText"
@@ -21,7 +25,9 @@
                    v-model="value"
                    language="groovy"
                    :height="editorHeightNum"
-                   :extensions="editorExtensions"></code-editor-6>
+                   :extensions="editorExtensions"
+                   :zoomed="zoomed"
+                   @zoom-off="zoomed = false"></code-editor-6>
   </div>
 </template>
 
@@ -45,6 +51,8 @@ export default {
       // the tag row's two groups: the MyBatis tags for the db.* SQL strings, the Groovy templates
       sqlSnippets: SQL_SNIPPETS,
       groovySnippets: GROOVY_SNIPPETS,
+      // the zoomed layout (放大): the editor covers most of the viewport
+      zoomed: false,
       // the /completions catalog ({ items, modules, snippets }, or the plain list from an older answer);
       // the source reads it at call time, so setTableHints only replaces the data
       keywordHints: [],
@@ -165,5 +173,13 @@ export default {
   line-height: 22px;
   padding: 0 5px;
   cursor: pointer;
+}
+
+/* the restore button stays reachable above the zoomed editor, wherever the page is scrolled */
+.quick-script-tag .zoom-tag-on {
+  position: fixed;
+  top: 1vh;
+  right: 2vw;
+  z-index: 3001;
 }
 </style>

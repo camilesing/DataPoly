@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+// jsdom replaces the global URL with its own class, which node:fs refuses
+import { URL as NodeURL } from 'node:url'
 import { loadViewOptions } from './helpers/sfcScript'
 import { keymap } from '@codemirror/view'
 import { buildGroovyCompletionSource } from '../src/utils/scriptCompletion'
@@ -69,6 +72,15 @@ describe('scriptEditer on the wrapper', () => {
     expect(insert).toHaveBeenLastCalledWith(editorSnippets.snippetByName(editorSnippets.GROOVY_SNIPPETS, 'tx').text)
     view.methods.insertSnippet.call(ctx, 'nope')
     expect(insert).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts unzoomed and hands the zoom to the wrapper, which gives it back on Escape', () => {
+    const ctx = editor()
+    expect(ctx.zoomed).toBe(false)
+    const source = readFileSync(new NodeURL('../src/components/codeEditer/scriptEditer.vue', import.meta.url), 'utf8')
+    expect(source).toMatch(/:zoomed="zoomed"/)
+    expect(source).toMatch(/@zoom-off="zoomed = false"/)
+    expect(source).toMatch(/\$t\(zoomed \? 'common2.editorZoomRestore' : 'common2.editorZoom'\)/)
   })
 
   it('resetEditor hands the script to the page unchanged and queryContent reads it back', () => {

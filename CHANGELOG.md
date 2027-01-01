@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The editors' tag rows are grouped: the MyBatis tags (foreach / if / choose / where / trim) sit under a "SQL snippets" label — in the SQL windows and in the Groovy editor, where they go into the `db.*` SQL strings — and the Groovy editor gains a "Groovy snippets" row (the transaction template, an http call with its timeouts, `log`/`json` usage, a paged query) that inserts at the cursor.
 
+- Every editor has a Zoom button: the editor covers most of the viewport with a quarter larger font (a Compartment of the CodeMirror wrapper, so the document and the extensions stay), Restore floats above it and Escape gives it back; the editors' font size is the theme's new `--dp-font-code` token (13px) instead of a number of their own; a long Groovy or GraphQL script folds by indentation through a fold service the stream languages lacked (the fold gutter was already there).
+
 Upgrade notes:
 
 - `GET {V1}/assignment/completions` used to answer the flat list as a JSON array; it now answers an object (`{ items, modules, snippets }`). An extension that read the array reads `items`.

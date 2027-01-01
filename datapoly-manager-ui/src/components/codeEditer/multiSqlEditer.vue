@@ -11,6 +11,10 @@
            :key="snippet.name"
            class="mybatis-named-tag"
            @click="addSqlTag(snippet.name)">{{ snippet.name }}</div>
+      <div class="mybatis-named-tag zoom-tag"
+           :class="{ 'zoom-tag-on': zoomed }"
+           :title="$t('common2.editorZoomTip')"
+           @click="zoomed = !zoomed">{{ $t(zoomed ? 'common2.editorZoomRestore' : 'common2.editorZoom') }}</div>
     </div>
     <el-tabs v-model="currentTabName"
              tab-position="top"
@@ -26,7 +30,9 @@
                        :value="item.content"
                        :language="sqlLanguageExtension"
                        :height="editorHeightNum"
-                       @input="onContentChange(item.name, $event)"></code-editor-6>
+                       :zoomed="zoomed"
+                       @input="onContentChange(item.name, $event)"
+                       @zoom-off="zoomed = false"></code-editor-6>
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -51,7 +57,9 @@ export default {
       tabIndex: 0,
       sqlLanguageExtension: sqlLanguage(),
       // the MyBatis tags the row offers ("SQL snippets"): the text goes into the current window
-      sqlSnippets: SQL_SNIPPETS
+      sqlSnippets: SQL_SNIPPETS,
+      // the zoomed layout (放大) of the editors: the visible window covers most of the viewport
+      zoomed: false
     }
   },
   props: {
@@ -205,5 +213,13 @@ export default {
   line-height: 22px;
   padding: 0 5px;
   cursor: pointer;
+}
+
+/* the restore button stays reachable above the zoomed editor, wherever the page is scrolled */
+.quick-script-tag .zoom-tag-on {
+  position: fixed;
+  top: 1vh;
+  right: 2vw;
+  z-index: 3001;
 }
 </style>

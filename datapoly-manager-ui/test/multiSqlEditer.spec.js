@@ -99,13 +99,33 @@ describe('multiSqlEditer 的窗口登记表（保存时提交的内容）', () =
     mounted.parent.$destroy()
   })
 
+  it('「放大」把编辑器切到放大布局，还原按钮浮在放大编辑器之上，Esc 由编辑器自己交还', async () => {
+    const mounted = mountWith(['select a', 'select b'])
+    await tick()
+    await tick()
+    const button = mounted.editor.$el.querySelector('.quick-script-tag .zoom-tag')
+    expect(button.textContent.trim()).toBe('common2.editorZoom')
+    button.click()
+    await tick()
+    expect(mounted.editor.zoomed).toBe(true)
+    expect(mounted.editor.$el.querySelectorAll('.code-editor-6-zoomed').length).toBe(2)
+    expect(button.textContent.trim()).toBe('common2.editorZoomRestore')
+    expect(button.classList.contains('zoom-tag-on')).toBe(true)
+    // the wrapper's Escape: the editor hands the zoom back
+    mounted.editor.editorOf('2').$emit('zoom-off')
+    await tick()
+    expect(mounted.editor.zoomed).toBe(false)
+    expect(mounted.editor.$el.querySelector('.code-editor-6-zoomed')).toBeNull()
+    mounted.parent.$destroy()
+  })
+
   it('标签行归在「SQL 片段」一组：五个 MyBatis 标签各是一个按钮，点哪个插哪个', async () => {
     const mounted = mountWith(['select a'])
     await tick()
     await tick()
     const row = mounted.editor.$el.querySelector('.quick-script-tag')
     expect(row.querySelector('.snippet-group-label').textContent.trim()).toBe('common2.snippetSql')
-    const buttons = [...row.querySelectorAll('.mybatis-named-tag')]
+    const buttons = [...row.querySelectorAll('.mybatis-named-tag:not(.zoom-tag)')]
     expect(buttons.map(button => button.textContent.trim())).toEqual(['foreach', 'if', 'choose', 'where', 'trim'])
     buttons[0].click()
     await tick()

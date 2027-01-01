@@ -3,10 +3,12 @@
 import { groovyLanguage } from './groovy.js'
 import { sqlLanguage } from './sql.js'
 import { graphqlSdlLanguage } from './graphqlSdl.js'
+import { indentationFolding } from './fold.js'
 
 /**
  * The language extension of an editor: a name the wrapper takes (sql, graphql, groovy by default), or an
- * extension built already — a SQL editor with its dialect and schema hands over sqlLanguage(...).
+ * extension built already — a SQL editor with its dialect and schema hands over sqlLanguage(...). The two
+ * stream languages come with indentation folding (a Lezer grammar such as lang-sql brings its own fold ranges).
  */
 export function languageExtension (language) {
   if (typeof language !== 'string') {
@@ -16,9 +18,9 @@ export function languageExtension (language) {
     return sqlLanguage()
   }
   if (language === 'graphql') {
-    return graphqlSdlLanguage()
+    return [graphqlSdlLanguage(), indentationFolding]
   }
-  return groovyLanguage()
+  return [groovyLanguage(), indentationFolding]
 }
 
 export { groovyLanguage, sqlLanguage, graphqlSdlLanguage }

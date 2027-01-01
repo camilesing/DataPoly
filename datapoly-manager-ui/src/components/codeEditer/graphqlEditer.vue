@@ -9,11 +9,17 @@
            @click="addSqlTag('if')">if</div>
       <div class="mybatis-named-tag"
            @click="addSqlTag('foreach')">foreach</div>
+      <div class="mybatis-named-tag zoom-tag"
+           :class="{ 'zoom-tag-on': zoomed }"
+           :title="$t('common2.editorZoomTip')"
+           @click="zoomed = !zoomed">{{ $t(zoomed ? 'common2.editorZoomRestore' : 'common2.editorZoom') }}</div>
     </div>
     <code-editor-6 ref="editor"
                    v-model="value"
                    language="graphql"
-                   :height="editorHeightNum"></code-editor-6>
+                   :height="editorHeightNum"
+                   :zoomed="zoomed"
+                   @zoom-off="zoomed = false"></code-editor-6>
   </div>
 </template>
 
@@ -29,7 +35,9 @@ export default {
   },
   data () {
     return {
-      value: ''
+      value: '',
+      // the zoomed layout (放大): the editor covers most of the viewport
+      zoomed: false
     }
   },
   props: {
@@ -98,5 +106,13 @@ export default {
   line-height: 22px;
   padding: 0 5px;
   cursor: pointer;
+}
+
+/* the restore button stays reachable above the zoomed editor, wherever the page is scrolled */
+.quick-script-tag .zoom-tag-on {
+  position: fixed;
+  top: 1vh;
+  right: 2vw;
+  z-index: 3001;
 }
 </style>

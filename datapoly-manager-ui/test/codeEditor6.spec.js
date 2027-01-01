@@ -1,25 +1,38 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 import { describe, it, expect, vi } from 'vitest'
+import { createRequire } from 'node:module'
 import { loadComponent, Vue, tick } from './helpers/loadComponent'
+
+// the same CommonJS build the component loads: a facet read through another instance sees nothing
+const { foldable } = createRequire(import.meta.url)('@codemirror/language')
 
 const CodeEditor6 = loadComponent('../../src/components/codeEditer/CodeEditor6.vue')
 
 // the page's use: v-model on the wrapper, a height, and the editor's own extensions
 function mountWith (props) {
   const onInput = vi.fn()
+  const onZoomOff = vi.fn()
   const Parent = Vue.extend({
-    data: () => ({ text: props.value || '', height: props.height || 300, language: props.language || 'groovy' }),
+    data: () => ({
+      text: props.value || '',
+      height: props.height || 300,
+      language: props.language || 'groovy',
+      zoomed: !!props.zoomed
+    }),
     render (h) {
       return h(CodeEditor6, {
         ref: 'editor',
-        props: { value: this.text, height: this.height, language: this.language },
-        on: { input: next => { onInput(next); this.text = next } }
+        props: { value: this.text, height: this.height, language: this.language, zoomed: this.zoomed },
+        on: {
+          input: next => { onInput(next); this.text = next },
+          'zoom-off': () => { onZoomOff(); this.zoomed = false }
+        }
       })
     }
   })
   const parent = new Parent().$mount()
-  return { parent, editor: parent.$refs.editor, onInput }
+  return { parent, editor: parent.$refs.editor, onInput, onZoomOff }
 }
 
 const docOf = editor => editor.getView().state.doc.toString()
@@ -92,6 +105,41 @@ describe('CodeEditor6: the Vue 2 wrapper around CodeMirror 6', () => {
     mounted.parent.language = 'groovy'
     await tick()
     expect(docOf(mounted.editor)).toBe('select 1')
+    mounted.parent.$destroy()
+  })
+
+  // 放大: the zoom layout goes in and out through a Compartment — the editor, its document and its
+  // extensions stay; Escape is the way back, and only while zoomed
+  it('the zoomed layout is switched by the zoomed prop, and Escape gives the zoom back to the page', async () => {
+    const mounted = mountWith({ value: 'return 1', zoomed: true })
+    expect(mounted.editor.$el.classList.contains('code-editor-6-zoomed')).toBe(true)
+    mounted.editor.getView().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(mounted.onZoomOff).toHaveBeenCalledTimes(1)
+    // the page answers zoom-off by clearing the prop: same editor, same document, no zoom class
+    mounted.parent.zoomed = false
+    await tick()
+    expect(mounted.editor.$el.classList.contains('code-editor-6-zoomed')).toBe(false)
+    expect(docOf(mounted.editor)).toBe('return 1')
+    mounted.editor.getView().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(mounted.onZoomOff).toHaveBeenCalledTimes(1)
+    // and back on: the compartment is reconfigured, the view is the same object
+    const view = mounted.editor.getView()
+    mounted.parent.zoomed = true
+    await tick()
+    expect(mounted.editor.getView()).toBe(view)
+    expect(mounted.editor.$el.classList.contains('code-editor-6-zoomed')).toBe(true)
+    mounted.parent.$destroy()
+  })
+
+  // 长脚本折叠: basicSetup installs the fold gutter; a Groovy block folds by indentation through the
+  // fold service the stream language carries
+  it('an indented Groovy block is foldable, a flat script is not', () => {
+    const mounted = mountWith({ value: "def load = {\n    def row = db.selectOne('select 1')\n\n    return row\n}\nreturn load()" })
+    const state = mounted.editor.getView().state
+    const range = foldable(state, 0, 12)
+    // from the end of the opening line through the blank line and the indented line before the closing brace
+    expect(range).toEqual({ from: 12, to: state.doc.line(4).to })
+    expect(foldable(state, state.doc.line(6).from, state.doc.line(6).to)).toBeNull()
     mounted.parent.$destroy()
   })
 

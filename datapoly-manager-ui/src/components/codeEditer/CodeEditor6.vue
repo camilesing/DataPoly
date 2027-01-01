@@ -1,6 +1,7 @@
 <template>
   <div ref="host"
        class="code-editor-6"
+       :class="{ 'code-editor-6-zoomed': zoomed }"
        :style="{ height: height + 'px' }"></div>
 </template>
 
@@ -14,7 +15,7 @@ import { basicSetup } from 'codemirror'
 import { acceptCompletion } from '@codemirror/autocomplete'
 import { indentWithTab } from '@codemirror/commands'
 import { languageExtension } from './languages/index.js'
-import { darcula } from './languages/theme.js'
+import { darcula, zoomLayout } from './languages/theme.js'
 
 export default {
   name: 'CodeEditor6',
@@ -36,6 +37,11 @@ export default {
     extensions: {
       type: Array,
       default: () => []
+    },
+    // the zoomed layout (放大): the editor covers most of the viewport with a larger font; Escape emits zoom-off
+    zoomed: {
+      type: Boolean,
+      default: false
     }
   },
   data () {
@@ -66,11 +72,19 @@ export default {
       if (this.view) {
         this.view.requestMeasure()
       }
+    },
+    zoomed (next) {
+      // a Compartment: the zoom layout and its Escape key go in and out without rebuilding the editor
+      if (this.view) {
+        this.view.dispatch({ effects: this.zoomCompartment.reconfigure(this.zoomExtensions(next)) })
+        this.$nextTick(() => this.view && this.view.requestMeasure())
+      }
     }
   },
   mounted () {
     this.languageCompartment = new Compartment()
     this.extensionCompartment = new Compartment()
+    this.zoomCompartment = new Compartment()
     const state = EditorState.create({
       doc: this.value,
       extensions: [
@@ -86,6 +100,7 @@ export default {
         darcula,
         this.languageCompartment.of(languageExtension(this.language)),
         this.extensionCompartment.of(this.extensions),
+        this.zoomCompartment.of(this.zoomExtensions(this.zoomed)),
         EditorView.updateListener.of(update => {
           if (update.docChanged && !this.applying) {
             this.$emit('input', update.state.doc.toString())
@@ -102,6 +117,12 @@ export default {
     }
   },
   methods: {
+    /** What the zoomed state adds: the fixed layout and Escape as the way back (nothing when not zoomed). */
+    zoomExtensions (zoomed) {
+      return zoomed
+        ? [zoomLayout, keymap.of([{ key: 'Escape', run: () => { this.$emit('zoom-off'); return true } }])]
+        : []
+    },
     /** The EditorView, for what only CodeMirror can do (a measure, a dispatch). */
     getView () {
       return this.view
@@ -140,5 +161,12 @@ export default {
   width: 100%;
   overflow: auto;
   border: 1px solid #3c3f41;
+}
+
+/* while zoomed the editor is fixed over the viewport: its place in the page stays as a dashed outline */
+.code-editor-6-zoomed {
+  border-style: dashed;
+  border-color: #555555;
+  background: rgba(60, 63, 65, 0.15);
 }
 </style>
