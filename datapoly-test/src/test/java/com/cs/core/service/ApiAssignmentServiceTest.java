@@ -18,6 +18,8 @@ import com.cs.core.driver.DriverLoadService;
 import com.cs.core.dto.ApiAssignmentBaseResponse;
 import com.cs.core.dto.ApiAssignmentDetailResponse;
 import com.cs.core.dto.ApiAssignmentSaveRequest;
+import com.cs.core.dto.ApiContentSearchRequest;
+import com.cs.core.dto.ApiContentSearchResponse;
 import com.cs.core.dto.ApiDebugExecuteRequest;
 import com.cs.core.dto.ApiOnlineSearchRequest;
 import com.cs.core.dto.AssignmentPublishRequest;
@@ -373,6 +375,150 @@ public class ApiAssignmentServiceTest {
         Assert.assertTrue(disabled, disabled.contains("and a.dollar_allowed = ?"));
     }
 
+    /////////////////////////////////////////////////////////////////////////////////////
+    // searchContent (A6)
+    /////////////////////////////////////////////////////////////////////////////////////
+
+    /** A6: the content search over the context table — the hit's line and snippet, the online flag, the engine filter. */
+    @Test
+    public void searchContentAnswersEachMatchingContextWithItsFirstLineAndSnippet() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity orderApi = ApiAssignments.stored(11L);
+        orderApi.setName("order-detail");
+        orderApi.setPath("/order/detail");
+        orderApi.setEngine(ExecuteEngineEnum.SCRIPT);
+        ApiAssignmentEntity sqlApi = ApiAssignments.stored(12L);
+        sqlApi.setName("raw-sql");
+        sqlApi.setPath("raw/sql");
+        sqlApi.setEngine(ExecuteEngineEnum.SQL);
+        harness.assignment.byIds = Arrays.asList(orderApi, sqlApi);
+        harness.online.filterOnlineList = Collections.singletonList(new ApiIdVersion(11L, 77L, 3));
+        harness.context.hits = Arrays.asList(
+                new ApiContextEntity("def n = 1\n// the balance check\ndef balance = db.selectInt('select 1')\nreturn balance"),
+                new ApiContextEntity("select * from t where balance > 0"));
+        harness.context.hits.get(0).setApiId(11L);
+        harness.context.hits.get(1).setApiId(12L);
+
+        ApiContentSearchRequest request = new ApiContentSearchRequest();
+        request.setKeyword("balance");
+        List<ApiContentSearchResponse> hits = harness.service.searchContent(request);
+
+        Assert.assertEquals("%balance%", harness.context.lastPattern);
+        Assert.assertNull("no engine named: none sent", harness.context.lastEngine);
+        Assert.assertEquals(2, hits.size());
+        Assert.assertEquals(Long.valueOf(11L), hits.get(0).getApiId());
+        Assert.assertEquals("order-detail", hits.get(0).getName());
+        Assert.assertEquals("the line is 1-based and counts the comment line", 2, hits.get(0).getLine());
+        Assert.assertEquals("the line trimmed", "// the balance check", hits.get(0).getSnippet());
+        Assert.assertEquals(ExecuteEngineEnum.SCRIPT, hits.get(0).getEngine());
+        Assert.assertEquals(Boolean.TRUE, hits.get(0).getOnline());
+        Assert.assertEquals(Long.valueOf(77L), hits.get(0).getCommitId());
+        Assert.assertEquals("raw-sql", hits.get(1).getName());
+        Assert.assertEquals(1, hits.get(1).getLine());
+        Assert.assertEquals(Boolean.FALSE, hits.get(1).getOnline());
+
+        // the engine filter reaches the mapper; an API with no matching context is absent
+        request.setEngine(ExecuteEngineEnum.SQL);
+        harness.context.hits = Collections.singletonList(harness.context.hits.get(1));
+        hits = harness.service.searchContent(request);
+        Assert.assertEquals("SQL", harness.context.lastEngine);
+        Assert.assertEquals(1, hits.size());
+        Assert.assertEquals("raw-sql", hits.get(0).getName());
+
+        // a context whose assignment is gone is not a hit
+        harness.context.hits = Collections.singletonList(new ApiContextEntity("balance"));
+        harness.context.hits.get(0).setApiId(99L);
+        Assert.assertTrue(harness.service.searchContent(request).isEmpty());
+
+        // nothing matches: empty, and no lookup ran
+        harness.context.hits = Collections.emptyList();
+        Assert.assertTrue(harness.service.searchContent(request).isEmpty());
+    }
+
+    @Test
+    public void searchContentRefusesABlankOrOversizedKeyword() {
+        Harness harness = new Harness();
+        ApiContentSearchRequest request = new ApiContentSearchRequest();
+        request.setKeyword("   ");
+        try {
+            harness.service.searchContent(request);
+            Assert.fail("a blank keyword must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        StringBuilder longKeyword = new StringBuilder();
+        for (int i = 0; i < ApiContentSearchRequest.MAX_KEYWORD_LENGTH + 1; i++) {
+            longKeyword.append('x');
+        }
+        request.setKeyword(longKeyword.toString());
+        try {
+            harness.service.searchContent(request);
+            Assert.fail("an oversized keyword must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertNull("no query ran", harness.context.lastPattern);
+        // the keyword is trimmed before it is searched
+        request.setKeyword("  balance  ");
+        harness.service.searchContent(request);
+        Assert.assertEquals("%balance%", harness.context.lastPattern);
+    }
+
+    /** The LIKE pattern takes the keyword's wildcards literally, with the escape both databases read the same way. */
+    @Test
+    public void likePatternEscapesTheWildcardsAndTheEscapeItself() {
+        Assert.assertEquals(Character.valueOf('!'), Character.valueOf(ApiAssignmentService.LIKE_ESCAPE));
+        Assert.assertEquals("%!%%", ApiAssignmentService.likePattern("%"));
+        Assert.assertEquals("%!_%", ApiAssignmentService.likePattern("_"));
+        Assert.assertEquals("%!!%", ApiAssignmentService.likePattern("!"));
+        Assert.assertEquals("%100!%%", ApiAssignmentService.likePattern("100%"));
+        Assert.assertEquals("%a!_b!%c!!%", ApiAssignmentService.likePattern("a_b%c!"));
+        Assert.assertEquals("%balance%", ApiAssignmentService.likePattern("balance"));
+    }
+
+    /** The mapper statement: the LIKE with its ESCAPE, the engine filter only when one is given. */
+    @Test
+    public void contentSearchRendersTheEscapeAndTheOptionalEngineFilter() throws Exception {
+        String script = com.cs.persistence.mapper.ApiContextMapper.class
+                .getMethod("searchByContent", String.class, String.class)
+                .getAnnotation(org.apache.ibatis.annotations.Select.class).value()[0];
+        org.apache.ibatis.scripting.xmltags.XMLLanguageDriver driver =
+                new org.apache.ibatis.scripting.xmltags.XMLLanguageDriver();
+        org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
+        Map<String, Object> params = new HashMap<>();
+        params.put("pattern", "%x%");
+        params.put("engine", null);
+        String every = driver.createSqlSource(configuration, script, Map.class).getBoundSql(params).getSql()
+                .toLowerCase().replaceAll("\\s+", " ");
+        Assert.assertTrue(every, every.contains("like ? escape '!'"));
+        Assert.assertFalse(every, every.contains("a.engine"));
+        params.put("engine", "SCRIPT");
+        String scripts = driver.createSqlSource(configuration, script, Map.class).getBoundSql(params).getSql()
+                .toLowerCase().replaceAll("\\s+", " ");
+        Assert.assertTrue(scripts, scripts.contains("and a.engine = ?"));
+        Assert.assertTrue("the join keeps a context without its assignment out", scripts.contains("join datapoly_api_assignment a on a.id = c.api_id"));
+    }
+
+    @Test
+    public void snippetCutsTheFirstMatchingLineToEightyCharactersAndFallsBackToTheFirstNonEmptyLine() {
+        int[] line = {0};
+        StringBuilder text = new StringBuilder("\n");
+        for (int i = 0; i < 100; i++) {
+            text.append('x');
+        }
+        text.append(" needle\r\nlast");
+        String snippet = ApiAssignmentService.snippet(text.toString(), "needle", line);
+        Assert.assertEquals(2, line[0]);
+        Assert.assertEquals(80, snippet.length());
+        Assert.assertTrue(snippet, snippet.startsWith("xxxx"));
+        // a collation match the text does not contain: the first non-empty line stands in, and the line is real
+        line[0] = 0;
+        Assert.assertEquals("head", ApiAssignmentService.snippet("\n  head  \nbody", "NEEDLE", line));
+        Assert.assertEquals(2, line[0]);
+        // an empty text
+        Assert.assertEquals("", ApiAssignmentService.snippet("", "x", line));
+        Assert.assertEquals(0, line[0]);
+    }
     /////////////////////////////////////////////////////////////////////////////////////
     // createAssignment
     /////////////////////////////////////////////////////////////////////////////////////
@@ -2984,6 +3130,8 @@ public class ApiAssignmentServiceTest {
         /** The path the last uniqueness lookup was asked for. */
         String lastUkPath;
         List<ApiAssignmentEntity> searchResult = Collections.emptyList();
+        /** What getByIds answers, whatever the ids. */
+        List<ApiAssignmentEntity> byIds = Collections.emptyList();
         final List<ApiAssignmentEntity> inserted = new ArrayList<>();
         final List<ApiAssignmentEntity> updated = new ArrayList<>();
         final List<Long> deleted = new ArrayList<>();
@@ -3037,6 +3185,31 @@ public class ApiAssignmentServiceTest {
         public List<ApiAssignmentEntity> searchAll(Long groupId, Long moduleId, Boolean open, Boolean dollarAllowed,
                                                    String searchText, Boolean online) {
             return searchResult;
+        }
+
+        @Override
+        public List<ApiAssignmentEntity> getByIds(List<Long> ids) {
+            List<ApiAssignmentEntity> found = new ArrayList<>();
+            for (ApiAssignmentEntity entity : byIds) {
+                if (ids.contains(entity.getId())) {
+                    found.add(entity);
+                }
+            }
+            return found;
+        }
+    }
+
+    /** The context table as the content search sees it: what the mapper answered, and what it was asked. */
+    private static final class FakeContextDao extends com.cs.persistence.dao.ApiContextDao {
+        List<ApiContextEntity> hits = Collections.emptyList();
+        String lastPattern;
+        String lastEngine;
+
+        @Override
+        public List<ApiContextEntity> searchByContent(String pattern, String engine) {
+            lastPattern = pattern;
+            lastEngine = engine;
+            return hits;
         }
     }
 
@@ -3180,6 +3353,7 @@ public class ApiAssignmentServiceTest {
 
     private static final class Harness {
         final FakeAssignmentDao assignment = new FakeAssignmentDao();
+        final FakeContextDao context = new FakeContextDao();
         final FakeOnlineDao online = new FakeOnlineDao();
         final FakeVersionCommitDao versionCommit = new FakeVersionCommitDao();
         final FakeDataSourceDao dataSource = new FakeDataSourceDao();
@@ -3191,6 +3365,7 @@ public class ApiAssignmentServiceTest {
         Harness() {
             service = new ApiAssignmentService();
             DataTaskTestSupport.setField(service, "apiAssignmentDao", assignment);
+            DataTaskTestSupport.setField(service, "apiContextDao", context);
             DataTaskTestSupport.setField(service, "apiOnlineDao", online);
             DataTaskTestSupport.setField(service, "versionCommitDao", versionCommit);
             DataTaskTestSupport.setField(service, "dataSourceDao", dataSource);

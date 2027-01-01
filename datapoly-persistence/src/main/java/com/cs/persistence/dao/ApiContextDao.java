@@ -37,4 +37,9 @@ public class ApiContextDao {
         apiContextMapper.delete(queryWrapper);
     }
 
+    /** Every context whose text matches the LIKE pattern (escaped and wrapped by the caller), by engine when given. */
+    public List<ApiContextEntity> searchByContent(String pattern, String engine) {
+        return apiContextMapper.searchByContent(pattern, engine);
+    }
+
 }

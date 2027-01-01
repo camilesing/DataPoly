@@ -60,6 +60,8 @@ public class ApiAssignmentService {
     @Resource
     private ApiAssignmentDao apiAssignmentDao;
     @Resource
+    private com.cs.persistence.dao.ApiContextDao apiContextDao;
+    @Resource
     private ApiOnlineDao apiOnlineDao;
     @Resource
     private VersionCommitDao versionCommitDao;
@@ -903,6 +905,99 @@ public class ApiAssignmentService {
             pageResult.setData(responseList);
         }
         return pageResult;
+    }
+
+    /** The LIKE escape character of ApiContextMapper.searchByContent; the pattern built here names nothing else. */
+    static final char LIKE_ESCAPE = '!';
+
+    /**
+     * The keyword's LIKE pattern: % on both sides, and the keyword's own %, _ and the escape character taken
+     * literally — a search for "100%" finds the text 100%, not every text starting with 100. The escape is
+     * ! (see the mapper), not the backslash MySQL and PostgreSQL read differently.
+     */
+    static String likePattern(String keyword) {
+        StringBuilder pattern = new StringBuilder(keyword.length() + 8);
+        for (int i = 0; i < keyword.length(); i++) {
+            char c = keyword.charAt(i);
+            if (c == '%' || c == '_' || c == LIKE_ESCAPE) {
+                pattern.append(LIKE_ESCAPE);
+            }
+            pattern.append(c);
+        }
+        return "%" + pattern + "%";
+    }
+
+    /**
+     * Content search: every SCRIPT / SQL / GraphQL text (DATAPOLY_API_CONTEXT.sql_text) that contains the
+     * keyword literally, by engine when one is given. The database does the matching with LIKE; the matching
+     * line and its snippet are cut here — the first line holding the keyword, its first 80 characters. A text
+     * is one hit whatever the number of its matches; an API appears once per matching context.
+     */
+    public List<ApiContentSearchResponse> searchContent(ApiContentSearchRequest request) {
+        String keyword = null == request.getKeyword() ? "" : request.getKeyword().trim();
+        if (keyword.isEmpty() || keyword.length() > ApiContentSearchRequest.MAX_KEYWORD_LENGTH) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.content.search.keyword");
+        }
+        String engine = null == request.getEngine() ? null : request.getEngine().name();
+        List<ApiContextEntity> contexts = apiContextDao.searchByContent(likePattern(keyword), engine);
+        if (contexts.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<Long> apiIds = contexts.stream().map(ApiContextEntity::getApiId).distinct().collect(Collectors.toList());
+        Map<Long, ApiAssignmentEntity> assignments = apiAssignmentDao.getByIds(apiIds).stream()
+                .collect(Collectors.toMap(ApiAssignmentEntity::getId, Function.identity(), (a, b) -> a));
+        Map<Long, ApiIdVersion> online = apiOnlineDao.filterOnline(apiIds).stream()
+                .collect(Collectors.toMap(ApiIdVersion::getApiId, Function.identity(), (a, b) -> a));
+        List<ApiContentSearchResponse> hits = new ArrayList<>();
+        for (ApiContextEntity context : contexts) {
+            ApiAssignmentEntity assignment = assignments.get(context.getApiId());
+            if (null == assignment) {
+                // a context without its assignment: a row on its way out, not a hit
+                continue;
+            }
+            int[] lineOf = {0};
+            String snippet = snippet(context.getSqlText(), keyword, lineOf);
+            ApiIdVersion version = online.get(assignment.getId());
+            hits.add(ApiContentSearchResponse.builder()
+                    .apiId(assignment.getId())
+                    .name(assignment.getName())
+                    .path(ApiPathUtils.getFullPath(assignment.getPath()))
+                    .engine(assignment.getEngine())
+                    .online(null != version)
+                    .commitId(null == version ? null : version.getCommitId())
+                    .line(lineOf[0])
+                    .snippet(snippet)
+                    .build());
+        }
+        return hits;
+    }
+
+    /**
+     * The first line holding the keyword (its number lands in {@code lineOf}, 1-based; the first non-empty line
+     * stands in when the database's LIKE matched where {@code String.contains} does not — a case-insensitive
+     * collation, say) and its first 80 characters.
+     */
+    static String snippet(String text, String keyword, int[] lineOf) {
+        lineOf[0] = 0;
+        String[] lines = null == text ? new String[0] : text.split("\\r?\\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].contains(keyword)) {
+                return cut(lines[i], i + 1, lineOf);
+            }
+        }
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].trim().isEmpty()) {
+                return cut(lines[i], i + 1, lineOf);
+            }
+        }
+        return "";
+    }
+
+    private static String cut(String line, int number, int[] lineOf) {
+        lineOf[0] = number;
+        String trimmed = line.trim();
+        return trimmed.length() > ApiContentSearchRequest.SNIPPET_LENGTH
+                ? trimmed.substring(0, ApiContentSearchRequest.SNIPPET_LENGTH) : trimmed;
     }
 
     public PageResult<ApiAssignmentBaseResponse> search(ApiOnlineSearchRequest request) {

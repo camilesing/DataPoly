@@ -144,6 +144,13 @@ public class ApiAssignmentController {
         return apiAssignmentService.listAll(request);
     }
 
+    @Operation(summary = "脚本/SQL 内容检索")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.R)
+    @PostMapping(value = "/search-content", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity searchContent(@Valid @RequestBody com.cs.core.dto.ApiContentSearchRequest request) {
+        return ResultEntity.success(apiAssignmentService.searchContent(request));
+    }
+
     @Operation(summary = "上线接口搜索")
     @RequirePermission(module = PermissionModule.API, action = PermissionAction.R)
     @PostMapping(value = "/search", produces = MediaType.APPLICATION_JSON_VALUE)

@@ -67,6 +67,27 @@
                     @change="searchByKeyword">
           </el-input>
           <el-button type="primary"
+          <!-- Content search (A6): the keyword is looked for in the script / SQL / GraphQL texts of every
+               API; the hits are listed in a panel above the table, next to the name/path filter -->
+          <el-input :placeholder="$t('interface.searchByContent')"
+                    size="mini"
+                    v-model="contentKeyword"
+                    :clearable=true
+                    :maxlength="200"
+                    style="width:15%"
+                    @change="searchByKeyword">
+          </el-input>
+          <el-select v-model="contentEngine"
+                     size="mini"
+                     clearable
+                     :placeholder="$t('interface.searchByContentEngine')"
+                     style="width:10%"
+                     @change="searchByKeyword">
+            <el-option :key="'cs-script'" :label="'SCRIPT'" :value="'SCRIPT'"></el-option>
+            <el-option :key="'cs-sql'" :label="'SQL'" :value="'SQL'"></el-option>
+            <el-option :key="'cs-graphql'" :label="'GraphQL'" :value="'GRAPHQL'"></el-option>
+          </el-select>
+          <el-button type="primary"
                      size="mini"
                      icon="el-icon-search"
                      @click="handleSearch">{{ $t('common.search') }}</el-button>
@@ -117,6 +138,32 @@
                      @click="handleCreate">{{ $t('interface.newInterface') }}</el-button>
         </div>
       </div>
+
+      <!-- The content hits: one row per matching script/SQL text, the first matching line and its head.
+           Clicking a row opens the API's detail. Empty until a content keyword was searched. -->
+      <el-card v-if="contentHits && contentHits.length"
+               class="content-hits"
+               shadow="never"
+               :body-style="{ padding: '8px 12px' }">
+        <div slot="header"
+             class="content-hits-header">
+          <span>{{ $t('interface.contentHits', { n: contentHits.length }) }}</span>
+          <el-button type="text"
+                     size="mini"
+                     @click="clearContentSearch">{{ $t('common.reset') }}</el-button>
+        </div>
+        <div v-for="hit in contentHits"
+             :key="hit.apiId + ':' + hit.line"
+             class="content-hit-row"
+             @click="openContentHit(hit)">
+          <span class="content-hit-name">{{ hit.name }}</span>
+          <span class="content-hit-path">{{ hit.path }}</span>
+          <el-tag size="mini"
+                  :type="hit.engine === 'SCRIPT' ? 'primary' : 'info'">{{ hit.engine }}</el-tag>
+          <span class="content-hit-line">{{ $t('interface.contentHitLine', { n: hit.line }) }}</span>
+          <code class="content-hit-snippet">{{ hit.snippet }}</code>
+        </div>
+      </el-card>
 
       <el-table :header-cell-style="{background:'var(--dp-bg-inset)',color:'var(--dp-text-secondary)',whiteSpace:'nowrap'}"
                 :data="tableData"
@@ -418,6 +465,11 @@ export default {
       pageSize: 10,
       totalCount: 2,
       keyword: null,
+      // content search (A6): the keyword looked for in the API texts, an optional engine, the hits
+      contentKeyword: null,
+      contentEngine: null,
+      contentHits: [],
+      contentHitsRequest: 0,
       groupId: null,
       moduleId: null,
       statusFilter: 'ALL',
@@ -463,6 +515,8 @@ export default {
     handleClose (done) {
     },
     loadData: function () {
+      // the content hits follow every list reload: the search bar's keyword and the engine
+      this.loadContentHits();
       const requestId = ++this.loadRequestId;
       this.$http({
         method: "POST",
@@ -555,6 +609,41 @@ export default {
     searchByKeyword: function () {
       this.currentPage = 1;
       this.loadData();
+    },
+    /**
+     * The content hits of the search bar's keyword, next to the list the name/path filter narrows. The
+     * request is sequenced like the list's: a slow answer to an earlier keyword must not overwrite a newer one.
+     * No keyword: the panel goes away and nothing is asked.
+     */
+    loadContentHits: function () {
+      const keyword = (this.contentKeyword || '').trim()
+      if (!keyword) {
+        this.contentHits = []
+        return Promise.resolve()
+      }
+      const requestId = ++this.contentHitsRequest
+      return this.$http({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        url: '/datapoly/manager/api/v1/assignment/search-content',
+        data: JSON.stringify({ keyword: keyword, engine: this.contentEngine || null })
+      }).then(res => {
+        if (requestId !== this.contentHitsRequest) {
+          return
+        }
+        this.contentHits = 0 === res.data.code && Array.isArray(res.data.data) ? res.data.data : []
+      }).catch(() => {
+        if (requestId === this.contentHitsRequest) {
+          this.contentHits = []
+        }
+      })
+    },
+    clearContentSearch: function () {
+      this.contentKeyword = null
+      this.contentHits = []
+    },
+    openContentHit: function (hit) {
+      this.$router.push({ path: '/interface/detail', query: { id: hit.apiId } })
     },
     hanldeSwitchApiDoc: function () {
       // v-model has already moved the switch to the new value: the one it had before is what a
@@ -1130,6 +1219,57 @@ export default {
   margin-right: 0;
   margin-bottom: 0;
   width: 50%;
+}
+
+
+/* The content hits panel above the list: one compact row per hit, clickable as a whole */
+.content-hits {
+  margin: 0 0 10px;
+  border-color: var(--dp-border, #3c3f41);
+}
+
+.content-hits-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--dp-text-secondary);
+}
+
+.content-hit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.content-hit-row:hover {
+  background: var(--dp-bg-inset);
+}
+
+.content-hit-name {
+  color: var(--dp-text-primary);
+  font-weight: 500;
+}
+
+.content-hit-path,
+.content-hit-line {
+  color: var(--dp-text-secondary);
+  white-space: nowrap;
+}
+
+.content-hit-snippet {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dp-font-code, monospace);
+  color: var(--dp-text-primary);
 }
 
 .el-input.is-disabled .el-input__inner {
