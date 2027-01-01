@@ -119,6 +119,7 @@ public class McpAdminToolsTest {
         ApiAssignmentSaveRequest updated;
         Long deletedId;
         String parsedSql;
+        String validatedScript;
         AssignmentPublishRequest published;
         Long deployedId;
         Long deployedCommitId;
@@ -172,6 +173,15 @@ public class McpAdminToolsTest {
         public List<SqlParamParseResponse> parseSqlParams(String sqlOrXml) {
             this.parsedSql = sqlOrXml;
             return Collections.singletonList(new SqlParamParseResponse("userId", false, null));
+        }
+
+        @Override
+        public com.cs.core.dto.ScriptValidateResponse validateScript(String script) {
+            this.validatedScript = script;
+            return com.cs.core.dto.ScriptValidateResponse.builder().ok(false)
+                    .diagnostics(Collections.singletonList(com.cs.core.dto.ScriptDiagnostic.builder()
+                            .line(2).column(8).message("Script sandbox rejected").sandbox(true).build()))
+                    .build();
         }
 
         @Override
@@ -747,6 +757,23 @@ public class McpAdminToolsTest {
         assertFalse(result.getIsError());
         assertEquals(Long.valueOf(5), assignmentService.updateGroupGroupId);
         assertEquals(Arrays.asList(1L, 2L, 3L), assignmentService.updateGroupIds);
+    }
+
+    /** The script check is read-only and never runs the script: the tool hands the text over and answers the verdict. */
+    @Test
+    public void validateScriptToolAnswersTheVerdictWithItsDiagnostics() {
+        FakeApiAssignmentService assignmentService = new FakeApiAssignmentService();
+        McpAdminTools tools = newTools(new FakeApiModuleService(), new FakeApiGroupService(), assignmentService,
+                new FakeDataSourceService(), new FakeAppClientService(), new FakeMcpManageService());
+
+        CallToolResult verdict = callTool(tools, "dp_api_validate_script",
+                Collections.singletonMap("script", "def a = 1\nreturn System.exit(0)"));
+
+        assertFalse(textOf(verdict), verdict.getIsError());
+        assertEquals("def a = 1\nreturn System.exit(0)", assignmentService.validatedScript);
+        assertTrue(textOf(verdict), textOf(verdict).contains("\"ok\":false"));
+        assertTrue(textOf(verdict), textOf(verdict).contains("\"line\":2"));
+        assertTrue(textOf(verdict), textOf(verdict).contains("\"sandbox\":true"));
     }
 
     @Test

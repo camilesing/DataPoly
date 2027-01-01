@@ -91,6 +91,13 @@ public class ApiAssignmentController {
         return ResultEntity.success(apiAssignmentService.parseSqlParams(sql));
     }
 
+    @Operation(summary = "校验脚本(编译与沙箱检查,不执行)")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
+    @PostMapping(value = "/script/validate", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity validateScript(@RequestParam("script") String script) {
+        return ResultEntity.success(apiAssignmentService.validateScript(script));
+    }
+
     @Operation(summary = "调试API配置")
     @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
     @PostMapping(value = "/debug", produces = MediaType.APPLICATION_JSON_VALUE)

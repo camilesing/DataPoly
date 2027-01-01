@@ -339,6 +339,11 @@ SSE clients use `http://<manager>:8090/mcp/admin/sse?token=<manage-token-plainte
 Typical agent workflow: `dp_datasource_types` → `dp_datasource_create/test` →
 `dp_api_parse_sql` → `dp_api_create` → `dp_api_publish` → `dp_api_deploy` (once online,
 `dp_mcp_tool_create` registers the API on the data MCP server for LLM consumption).
+SCRIPT-engine APIs are compiled under the sandbox when created, updated, imported or published:
+`dp_api_create` / `dp_api_update` / `dp_api_publish` answer an invalid-argument error carrying the
+line, column and reason of the first error. `dp_api_validate_script`, like
+`POST {V1}/assignment/script/validate`, runs that check without saving: it answers `ok` and the
+diagnostics, and never runs the script.
 
 Security notes:
 - A manage token is administrator-equivalent: it can read and write every entity and

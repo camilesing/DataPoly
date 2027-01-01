@@ -24,6 +24,8 @@ import com.cs.core.dto.AssignmentPublishRequest;
 import com.cs.core.dto.AssignmentSearchRequest;
 import com.cs.core.dto.DataTypeFormatMapValue;
 import com.cs.core.dto.EntitySearchRequest;
+import com.cs.core.dto.ScriptDiagnostic;
+import com.cs.core.dto.ScriptValidateResponse;
 import com.cs.core.dto.SqlParamParseResponse;
 import com.cs.core.dto.VersionCommitResponse;
 import com.cs.core.dto.VersionDetailResponse;
@@ -1282,6 +1284,25 @@ public class ApiAssignmentServiceTest {
             Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
         }
         assertEquals(0, harness.versionCommit.created.size());
+    }
+
+    /** The editor's check is the save path's check: the same diagnostics, as an answer instead of a refusal. */
+    @Test
+    public void validateScriptReportsWhatTheSavePathRefuses() {
+        Harness harness = new Harness();
+
+        ScriptValidateResponse refused = harness.service.validateScript("def a = 1\nreturn System.exit(0)");
+        Assert.assertFalse(refused.isOk());
+        Assert.assertEquals(1, refused.getDiagnostics().size());
+        ScriptDiagnostic diagnostic = refused.getDiagnostics().get(0);
+        Assert.assertEquals(2, diagnostic.getLine());
+        Assert.assertEquals(8, diagnostic.getColumn());
+        Assert.assertTrue(diagnostic.isSandbox());
+        Assert.assertTrue(diagnostic.getMessage(), diagnostic.getMessage().startsWith("Script sandbox rejected "));
+
+        ScriptValidateResponse accepted = harness.service.validateScript("return db.selectOne('select 1')");
+        Assert.assertTrue(accepted.isOk());
+        Assert.assertTrue(accepted.getDiagnostics().isEmpty());
     }
 
     /** A version is never cut from a script that does not compile: publish refuses it before any write. */

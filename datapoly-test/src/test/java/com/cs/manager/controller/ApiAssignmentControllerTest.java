@@ -130,6 +130,18 @@ public class ApiAssignmentControllerTest {
     }
 
     @Test
+    public void validateScriptDelegates() {
+        ScriptValidateResponse verdict = ScriptValidateResponse.builder().ok(false)
+                .diagnostics(Collections.singletonList(ScriptDiagnostic.builder().line(1).column(8)
+                        .message("Script sandbox rejected").sandbox(true).build()))
+                .build();
+        assignmentService.validateResult = verdict;
+        ResultEntity result = controller.validateScript("return System.exit(0)");
+        assertEquals("return System.exit(0)", assignmentService.validatedScript);
+        assertSame(verdict, result.getData());
+    }
+
+    @Test
     public void debugDelegatesToService() throws IOException {
         ApiDebugExecuteRequest request = new ApiDebugExecuteRequest();
         HttpServletResponse response = response();
@@ -250,6 +262,8 @@ public class ApiAssignmentControllerTest {
         PageResult<ApiAssignmentBaseResponse> searchResultPage;
 
         String parsedSql;
+        String validatedScript;
+        ScriptValidateResponse validateResult;
         ApiDebugExecuteRequest debugRequest;
         HttpServletResponse debugResponse;
         ApiAssignmentSaveRequest createRequest;
@@ -274,6 +288,12 @@ public class ApiAssignmentControllerTest {
         public List<SqlParamParseResponse> parseSqlParams(String sqlOrXml) {
             parsedSql = sqlOrXml;
             return parseResult;
+        }
+
+        @Override
+        public ScriptValidateResponse validateScript(String script) {
+            validatedScript = script;
+            return validateResult;
         }
 
         @Override

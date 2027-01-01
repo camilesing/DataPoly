@@ -674,6 +674,15 @@ public class ApiAssignmentService {
                 .filter(Objects::nonNull).collect(Collectors.toList());
     }
 
+    /**
+     * Compiles a script without running it, for the editor and the admin MCP tool: the check the save and publish
+     * paths apply ({@link #validateScripts}), answered as diagnostics instead of a refusal.
+     */
+    public ScriptValidateResponse validateScript(String script) {
+        List<ScriptDiagnostic> diagnostics = ScriptCompiler.check(script);
+        return ScriptValidateResponse.builder().ok(diagnostics.isEmpty()).diagnostics(diagnostics).build();
+    }
+
     public ApiAssignmentDetailResponse detailAssignment(Long id) {
         ApiAssignmentEntity assignmentEntity = apiAssignmentDao.getById(id, true);
         if (null == assignmentEntity) {

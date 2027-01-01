@@ -296,6 +296,10 @@ SSE 客户端使用 `http://<manager>:8090/mcp/admin/sse?token=<manage令牌明�
 典型 Agent 工作流：`dp_datasource_types` → `dp_datasource_create/test` → `dp_api_parse_sql` →
 `dp_api_create` → `dp_api_publish` → `dp_api_deploy`（上线后可用 `dp_mcp_tool_create` 把 API
 注册进数据 MCP 服务供大模型调用）。
+SCRIPT 引擎的接口在创建、更新、导入、发布时即编译脚本并过沙箱检查：`dp_api_create` /
+`dp_api_update` / `dp_api_publish` 会以参数错误返回第一条错误的行号、列号与原因。
+`dp_api_validate_script` 与 `POST {V1}/assignment/script/validate` 相同，只做这一检查、不保存，
+返回 `ok` 与诊断列表，且不执行脚本。
 
 安全须知：
 - manage 令牌等同管理员：可读写全部实体、读取 appSecret 与 MCP 令牌明文，请像保管管理员密码一样保管。
