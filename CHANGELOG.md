@@ -16,12 +16,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `POST {V1}/assignment/script/validate` and the admin MCP tool `dp_api_validate_script` compile a script under the sandbox without running it and answer `ok` plus the diagnostics (line, column, reason, sandbox flag) — the check the editor's lint and the save path share.
 - Scripts are compiled once and served from a bounded cache (`DATAPOLY_SCRIPT_CACHE_SIZE`, 256 entries, 0 disables); the script thread pool is configurable (`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`, defaulting to the processor count, twice that and 256).
 
+- The Groovy editor validates while you type: 500 ms after a pause (and at once on the Validate button or Cmd/Ctrl-S) the script is compiled under the sandbox through `POST {V1}/assignment/script/validate` and the answer is drawn as lint diagnostics — a sandbox refusal is a warning at the refused expression with the allowed spelling (instanceof instead of `.class`, `def` for an http answer, `map['class']` for a map key), a syntax error an error.
+- `GET {V1}/assignment/completions` answers a catalog: `items` (the flat list as before), `modules` (each module's methods with parameters, return type and documentation) and `snippets`. The editor completes a module's methods after its dot (`db.`) with the return type as detail and the signature in the tooltip, applies a method with the cursor inside its parentheses, and ranks the common methods first.
+
 ### Changed
 
 - The three editors — SQL windows, the Groovy script, the GraphQL SDL — run on CodeMirror 6 through one Vue 2 wrapper; CodeMirror 5, vue-codemirror, Ace (brace, vue2-ace-editor) leave the bundle. The SQL editor keeps its windows, its height setting and table/column completion (now `@codemirror/lang-sql`: MySQL dialect by default, the schema from the datasource); the GraphQL editor keeps its highlighting including the `"""` blocks of `@sql`; the Groovy editor proposes a module's methods after `db.` (the Ace completer split the prefix without the dot). Tab accepts an open completion and indents otherwise — it used to open the completion list and take the keyboard focus with it.
 
 Upgrade notes:
 
+- `GET {V1}/assignment/completions` used to answer the flat list as a JSON array; it now answers an object (`{ items, modules, snippets }`). An extension that read the array reads `items`.
 - SCRIPT-engine APIs are compiled, under the sandbox, when saved, updated, imported or published, and a script that does not compile or that the sandbox refuses is rejected with its line, column and reason; until now such a script was only refused at its first debug or online call. Because an update replaces the whole row, an API whose stored script no longer compiles (one that relies on a construct the sandbox allowlist has since stopped admitting, for example) cannot be renamed or otherwise edited until its script is fixed.
 
 ## [1.11.1] - 2027-01-01

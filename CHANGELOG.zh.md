@@ -15,12 +15,16 @@
 - `POST {V1}/assignment/script/validate` 与管理 MCP 工具 `dp_api_validate_script` 在沙箱下编译脚本但不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）——与编辑器 lint、保存路径共用同一检查。
 - 脚本只编译一次，之后从有界缓存取编译产物（`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭）；脚本线程池可配（`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`，缺省 CPU 数 / 2×CPU / 256）。
 
+- Groovy 编辑器边写边校验：停顿 500 ms 后（点「校验」或 Cmd/Ctrl-S 则立即）经 `POST {V1}/assignment/script/validate` 在沙箱下编译脚本，结果画成 lint 诊断——沙箱拒绝是在出错表达式上的警告并附兼容写法（`.class` 改 instanceof、http 响应用 `def` 接、Map 的键用 `map['class']`），语法错误是 error。
+- `GET {V1}/assignment/completions` 返回目录：`items`（原扁平列表）、`modules`（各模块的方法、参数、返回类型与说明）与 `snippets`。编辑器在模块点号之后（`db.`）只提示该模块方法，返回类型作 detail、签名进提示框，方法插入后光标落在括号内，常用方法靠前。
+
 ### 变更
 
 - 三个编辑器——SQL 多窗口、Groovy 脚本、GraphQL SDL——统一迁到 CodeMirror 6，经同一个 Vue 2 薄封装；CodeMirror 5、vue-codemirror、Ace（brace、vue2-ace-editor）退出产物。SQL 编辑器保留多窗口、高度设置与表/列补全（改由 `@codemirror/lang-sql` 提供：缺省 MySQL 方言，schema 来自数据源）；GraphQL 编辑器保留含 `@sql` 块字符串（`"""`）的高亮；Groovy 编辑器在 `db.` 之后只提示该模块的方法（Ace 的补全器切前缀时不带点，之前什么都不出）。Tab 在补全打开时接受、否则缩进——此前 Tab 会打开补全列表并吞掉键盘焦点。
 
 升级须知：
 
+- `GET {V1}/assignment/completions` 此前返回扁平列表的 JSON 数组，现返回对象（`{ items, modules, snippets }`）；按数组读取的扩展 UI 改读 `items`。
 - SCRIPT 引擎的接口在保存、更新、导入、发布时即编译脚本（经沙箱），编译不过或被沙箱拒绝的脚本连同行号、列号与原因一并拒绝；此前这类脚本只在第一次调试或线上调用时才报错。由于更新是整行替换，存量脚本已不能编译的接口（例如依赖沙箱白名单后来不再放行的写法）必须先修好脚本，否则连改名都会被拒。
 
 ## [1.11.1] - 2027-01-01

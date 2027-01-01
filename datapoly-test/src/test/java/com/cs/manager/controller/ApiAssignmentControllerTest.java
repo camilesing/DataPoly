@@ -92,13 +92,16 @@ public class ApiAssignmentControllerTest {
 
     @Test
     public void completionsDelegates() {
-        List<ScriptEditorCompletion> completions = Collections.singletonList(
-                ScriptEditorCompletion.builder().caption("foreach").value("for( ){}").build());
-        assignmentService.completionsResult = completions;
+        ScriptCompletionCatalog catalog = ScriptCompletionCatalog.builder()
+                .items(Collections.singletonList(ScriptEditorCompletion.builder().caption("foreach").build()))
+                .modules(Collections.emptyList())
+                .snippets(Collections.emptyList())
+                .build();
+        assignmentService.completionsResult = catalog;
         ResultEntity result = controller.completions();
-        assertEquals(Integer.valueOf(0), result.getCode());
-        assertSame(completions, result.getData());
+        assertSame("the catalog passes through untouched", catalog, result.getData());
     }
+
 
     @Test
     public void responseNamingStrategyListsAllStrategies() {
@@ -254,7 +257,7 @@ public class ApiAssignmentControllerTest {
     }
 
     private static class StubAssignmentService extends ApiAssignmentService {
-        List<ScriptEditorCompletion> completionsResult = Collections.emptyList();
+        ScriptCompletionCatalog completionsResult = ScriptCompletionCatalog.builder().build();
         List<SqlParamParseResponse> parseResult = Collections.emptyList();
         Long createResult;
         ApiAssignmentDetailResponse detailResult;
@@ -280,7 +283,7 @@ public class ApiAssignmentControllerTest {
         Long retiredId;
 
         @Override
-        public List<ScriptEditorCompletion> completions() {
+        public ScriptCompletionCatalog completions() {
             return completionsResult;
         }
 

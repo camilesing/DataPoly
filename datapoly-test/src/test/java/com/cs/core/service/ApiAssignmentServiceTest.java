@@ -24,7 +24,10 @@ import com.cs.core.dto.AssignmentPublishRequest;
 import com.cs.core.dto.AssignmentSearchRequest;
 import com.cs.core.dto.DataTypeFormatMapValue;
 import com.cs.core.dto.EntitySearchRequest;
+import com.cs.core.dto.ScriptCompletionCatalog;
 import com.cs.core.dto.ScriptDiagnostic;
+import com.cs.core.dto.ScriptMethodDoc;
+import com.cs.core.dto.ScriptModuleDoc;
 import com.cs.core.dto.ScriptValidateResponse;
 import com.cs.core.dto.SqlParamParseResponse;
 import com.cs.core.dto.VersionCommitResponse;
@@ -252,7 +255,7 @@ public class ApiAssignmentServiceTest {
 
     @Test
     public void completionsExposeScriptSyntaxAndCommentedModuleMethods() {
-        List<com.cs.core.dto.ScriptEditorCompletion> completions = new ApiAssignmentService().completions();
+        List<com.cs.core.dto.ScriptEditorCompletion> completions = new ApiAssignmentService().completions().getItems();
 
         Assert.assertFalse(completions.isEmpty());
         boolean hasSyntax = false;
@@ -269,6 +272,30 @@ public class ApiAssignmentServiceTest {
         }
         Assert.assertTrue("script syntax completions must be served", hasSyntax);
         Assert.assertTrue("@Comment annotated module methods must be served", hasDbModule);
+    }
+
+    /** The structured half of the catalog: what a completion needs to answer after a module's dot. */
+    @Test
+    public void completionsCarryTheModulesAsStructuredDocuments() {
+        ScriptCompletionCatalog catalog = new ApiAssignmentService().completions();
+
+        Assert.assertEquals("the snippets on their own",
+                com.cs.core.exec.engine.impl.ScriptExecutorService.syntax.size(), catalog.getSnippets().size());
+        ScriptModuleDoc db = catalog.getModules().stream()
+                .filter(module -> "db".equals(module.getName())).findFirst().orElseThrow(AssertionError::new);
+        ScriptMethodDoc selectAll = db.getMethods().stream()
+                .filter(method -> "selectAll".equals(method.getName())).findFirst().orElseThrow(AssertionError::new);
+        Assert.assertTrue("the return type keeps its generics: " + selectAll.getReturns(),
+                selectAll.getReturns().startsWith("List<Map<String, Object>>"));
+        // without a Spring container the i18n lookup degrades to the key itself, as for the flat list
+        Assert.assertEquals("comment.db.selectAll", selectAll.getDoc());
+        Assert.assertEquals("String comment.param.sqlOrXml",
+                selectAll.getParams().get(0).getType() + " " + selectAll.getParams().get(0).getName());
+        // the flat list is derived from the structured one: every documented method has its template
+        Assert.assertEquals("as many method templates as documented methods",
+                catalog.getModules().stream().mapToInt(module -> module.getMethods().size()).sum(),
+                catalog.getItems().size() - catalog.getSnippets().size());
+        Assert.assertTrue(catalog.getModules().stream().anyMatch(module -> "http".equals(module.getName())));
     }
 
     @Test

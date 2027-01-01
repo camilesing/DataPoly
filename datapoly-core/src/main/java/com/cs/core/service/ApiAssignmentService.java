@@ -74,35 +74,66 @@ public class ApiAssignmentService {
     @Autowired(required = false)
     private ApiAssignmentPostProcessors postProcessors = ApiAssignmentPostProcessors.empty();
 
-    public List<ScriptEditorCompletion> completions() {
-        List<ScriptEditorCompletion> results = new ArrayList<>();
-        results.addAll(ScriptExecutorService.syntax);
-
+    /**
+     * The script editor's completion catalog: the flat list it has always read (syntax snippets and
+     * {@code module.method( )} templates), the modules as structured documents for a completion that knows
+     * what follows a module's dot, and the snippets on their own. The flat entries are derived from the
+     * structured ones, so the two never disagree.
+     */
+    public ScriptCompletionCatalog completions() {
+        List<ScriptModuleDoc> modules = new ArrayList<>();
         for (Class clazz : ScriptExecutorService.modules) {
-            String varName = ScriptExecutorService.getModuleVarName(clazz);
-            for (Method method : clazz.getMethods()) {
-                if (method.isAnnotationPresent(Comment.class)) {
-                    String methodName = method.getName();
-                    String methodComment = I18nUtils.getMessage(method.getAnnotation(Comment.class).value());
-                    String params = Stream.of(method.getParameters())
-                            .map(item -> {
-                                String type = item.getType().getSimpleName();
-                                String name = item.isAnnotationPresent(Comment.class)
-                                        ? I18nUtils.getMessage(item.getAnnotation(Comment.class).value())
-                                        : item.getName();
-                                return type + " " + name;
-                            })
-                            .collect(Collectors.joining(","));
-                    results.add(ScriptEditorCompletion.builder()
-                            .meta(methodComment)
-                            .caption(String.format("%s.%s(%s)", varName, methodName, params))
-                            .value(String.format("%s.%s( )", varName, methodName))
-                            .build());
-                }
+            modules.add(moduleDoc(ScriptExecutorService.getModuleVarName(clazz), clazz));
+        }
+        List<ScriptEditorCompletion> items = new ArrayList<>(ScriptExecutorService.syntax);
+        for (ScriptModuleDoc module : modules) {
+            for (ScriptMethodDoc method : module.getMethods()) {
+                String params = method.getParams().stream()
+                        .map(param -> param.getType() + " " + param.getName())
+                        .collect(Collectors.joining(","));
+                items.add(ScriptEditorCompletion.builder()
+                        .meta(method.getDoc())
+                        .caption(String.format("%s.%s(%s)", module.getName(), method.getName(), params))
+                        .value(String.format("%s.%s( )", module.getName(), method.getName()))
+                        .build());
             }
         }
+        return ScriptCompletionCatalog.builder()
+                .items(items)
+                .modules(modules)
+                .snippets(new ArrayList<>(ScriptExecutorService.syntax))
+                .build();
+    }
 
-        return results;
+    /** A module's documented methods: the ones carrying {@link Comment}, with their parameters and return type. */
+    private static ScriptModuleDoc moduleDoc(String varName, Class clazz) {
+        List<ScriptMethodDoc> methods = new ArrayList<>();
+        for (Method method : clazz.getMethods()) {
+            if (!method.isAnnotationPresent(Comment.class)) {
+                continue;
+            }
+            List<ScriptParamDoc> params = new ArrayList<>();
+            for (java.lang.reflect.Parameter parameter : method.getParameters()) {
+                params.add(ScriptParamDoc.builder()
+                        .type(parameter.getParameterizedType().getTypeName()
+                                .replaceAll("java\\.lang\\.", "").replaceAll("java\\.util\\.", ""))
+                        .name(parameter.isAnnotationPresent(Comment.class)
+                                ? I18nUtils.getMessage(parameter.getAnnotation(Comment.class).value())
+                                : parameter.getName())
+                        .doc(parameter.isAnnotationPresent(Comment.class)
+                                ? I18nUtils.getMessage(parameter.getAnnotation(Comment.class).value())
+                                : null)
+                        .build());
+            }
+            methods.add(ScriptMethodDoc.builder()
+                    .name(method.getName())
+                    .doc(I18nUtils.getMessage(method.getAnnotation(Comment.class).value()))
+                    .returns(method.getGenericReturnType().getTypeName()
+                            .replaceAll("java\\.lang\\.", "").replaceAll("java\\.util\\.", ""))
+                    .params(params)
+                    .build());
+        }
+        return ScriptModuleDoc.builder().name(varName).methods(methods).build();
     }
 
     public List<SqlParamParseResponse> parseSqlParams(String sqlOrXml) {

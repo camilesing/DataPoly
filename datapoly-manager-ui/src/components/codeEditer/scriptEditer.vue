@@ -9,20 +9,27 @@
            @click="addSqlTag('where')">where</div>
       <div class="mybatis-named-tag"
            @click="addSqlTag('trim')">trim</div>
+      <div class="mybatis-named-tag validate-tag"
+           @click="validateNow()">{{ $t('common2.validateScript') }}</div>
+      <span v-if="lintStatusText"
+            class="lint-status"
+            :class="lintStatus.ok ? 'lint-ok' : 'lint-problems'">{{ lintStatusText }}</span>
     </div>
     <code-editor-6 ref="editor"
                    v-model="value"
                    language="groovy"
                    :height="editorHeightNum"
-                   :extensions="[completionSource]"></code-editor-6>
+                   :extensions="editorExtensions"></code-editor-6>
   </div>
 </template>
 
 <script>
 // The Groovy editor of the SCRIPT engine, on CodeMirror 6 (the wrapper); the page's interface to it is
 // unchanged: content / editorHeightNum in, resetEditor / setTableHints / queryContent out.
+import { keymap } from '@codemirror/view'
 import CodeEditor6 from './CodeEditor6.vue'
 import { buildGroovyCompletionSource } from '../../utils/scriptCompletion.js'
+import { buildScriptLinter, validateNow as forceValidation } from '../../utils/scriptLint.js'
 
 export default {
   name: 'scriptEditor',
@@ -32,9 +39,20 @@ export default {
   data () {
     return {
       value: '',
-      // the /completions catalog; the source reads it at call time, so setTableHints only replaces the data
+      // the /completions catalog ({ items, modules, snippets }, or the plain list from an older answer);
+      // the source reads it at call time, so setTableHints only replaces the data
       keywordHints: [],
-      completionSource: buildGroovyCompletionSource(() => this.keywordHints)
+      completionCatalog: null,
+      completionSource: buildGroovyCompletionSource(() => this.completionCatalog),
+      // the script is compiled under the sandbox (never run) 500 ms after the typing paused; the
+      // answer is drawn as diagnostics, and heard here for the status line
+      lintStatus: null,
+      lintExtension: buildScriptLinter({
+        http: this.$http,
+        t: key => this.$t(key),
+        onResult: result => { this.lintStatus = result }
+      }),
+      editorExtensions: []
     }
   },
   props: {
@@ -47,7 +65,21 @@ export default {
       default: 300
     }
   },
+  computed: {
+    lintStatusText: function () {
+      if (!this.lintStatus || this.lintStatus.empty) {
+        return ''
+      }
+      return this.lintStatus.count
+        ? this.$t('common2.lintProblems', { n: this.lintStatus.count })
+        : this.$t('common2.lintOk')
+    }
+  },
   methods: {
+    /** The Validate button: compile now, without waiting for the typing pause. */
+    validateNow: function () {
+      forceValidation(this.$refs.editor && this.$refs.editor.getView())
+    },
     addSqlTag: function (tag) {
       let val = ''
       if (tag == 'foreach') {
@@ -63,8 +95,8 @@ export default {
       }
       this.$refs.editor.insert(val)
     },
-    setTableHints: function (data) {
-      this.keywordHints = data ? data.slice() : []
+    setTableHints: function (catalog) {
+      this.completionCatalog = catalog && !Array.isArray(catalog) ? catalog : { items: catalog || [] }
     },
     queryContent: function () {
       return [this.value]
@@ -72,6 +104,12 @@ export default {
     resetEditor: function (value) {
       this.value = value
     }
+  },
+  created () {
+    // Cmd/Ctrl-S validates now too; the wrapper puts its own keymaps after these
+    this.editorExtensions = [this.completionSource, this.lintExtension, keymap.of([
+      { key: 'Mod-s', run: view => { forceValidation(view); return true }, preventDefault: true }
+    ])]
   },
   mounted () {
     this.value = this.content
@@ -87,6 +125,24 @@ export default {
 .quick-script-tag {
   display: flex;
   float: right;
+}
+
+.validate-tag {
+  background-color: #2d8cf0 !important;
+}
+
+.lint-status {
+  line-height: 22px;
+  margin: 2px 2px 2px 8px;
+  font-size: 12px;
+}
+
+.lint-ok {
+  color: #19be6b;
+}
+
+.lint-problems {
+  color: #ed4014;
 }
 
 .quick-script-tag .mybatis-named-tag {

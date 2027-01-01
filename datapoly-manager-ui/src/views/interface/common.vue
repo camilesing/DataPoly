@@ -944,6 +944,7 @@ export default {
       },
       tableHints: {},
       keywordHints: [],
+      completionCatalog: null,
       inputParams: [],
       inputParamsAreGraphqlFixed: false,
       debugParams: [],
@@ -1232,7 +1233,10 @@ export default {
         "/datapoly/manager/api/v1/assignment/completions"
       ).then(res => {
         if (0 === res.data.code) {
-          this.keywordHints = res.data.data;
+          // { items, modules, snippets }: the flat list the editor always read, and the structured
+          // modules for the completion after a module's dot
+          this.completionCatalog = res.data.data;
+          this.keywordHints = Array.isArray(res.data.data) ? res.data.data : (res.data.data.items || []);
         }
       });
     },
@@ -1560,7 +1564,7 @@ export default {
     },
     agreeEngineChange: function () {
       if (this.createParam.engine === 'SCRIPT') {
-        this.$refs.scriptEditer.setTableHints(this.keywordHints);
+        this.$refs.scriptEditer.setTableHints(this.completionCatalog || this.keywordHints);
       }
       if (this.createParam.engine === 'GRAPHQL') {
         // GraphQL queries travel in the POST body ({query, variables}); request parameters are fixed
