@@ -53,6 +53,28 @@ public final class DebugExecuteLogger {
         }
     }
 
+    /**
+     * A script's run-time failure: one more record in the list the request thread reads, so the editor's error
+     * line survives the thread change the way the sql and print records do. The list is the one the script thread
+     * adopted; a run without a debug list records nothing, the failure travels as the exception itself.
+     */
+    public static void addError(int line, String message, String source) {
+        List<DisplayRecord> list = threadLocal.get();
+        if (null != list) {
+            list.add(new ErrorRecord(line, message, source));
+        }
+    }
+
+    /** The first run-time failure of the current list, null when the run did not fail on a script. */
+    public static ErrorRecord lastError() {
+        for (DisplayRecord record : get()) {
+            if (record instanceof ErrorRecord) {
+                return (ErrorRecord) record;
+            }
+        }
+        return null;
+    }
+
     public static List<DisplayRecord> get() {
         List<DisplayRecord> list = threadLocal.get();
         if (null == list) {

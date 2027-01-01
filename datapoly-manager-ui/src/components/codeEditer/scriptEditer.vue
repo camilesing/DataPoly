@@ -38,7 +38,7 @@ import { keymap } from '@codemirror/view'
 import CodeEditor6 from './CodeEditor6.vue'
 import { GROOVY_SNIPPETS, SQL_SNIPPETS, snippetByName } from '../../utils/editorSnippets.js'
 import { buildGroovyCompletionSource } from '../../utils/scriptCompletion.js'
-import { buildScriptLinter, validateNow as forceValidation } from '../../utils/scriptLint.js'
+import { buildScriptLinter, validateNow as forceValidation, markRuntimeError } from '../../utils/scriptLint.js'
 
 export default {
   name: 'scriptEditor',
@@ -93,6 +93,13 @@ export default {
     /** The Validate button: compile now, without waiting for the typing pause. */
     validateNow: function () {
       forceValidation(this.$refs.editor && this.$refs.editor.getView())
+    },
+    /**
+     * A debug run's failure at the script's line (the backend names it): an error diagnostic through the
+     * lint facet, drawn like a compile error and replaced by the next lint run. Null when there was no line.
+     */
+    markRuntimeError: function (errorLine, message) {
+      return markRuntimeError(this.$refs.editor && this.$refs.editor.getView(), errorLine, message, this.value)
     },
     /** A MyBatis tag (the SQL group): its text goes in at the cursor — it is for the db.* SQL strings. */
     addSqlTag: function (tag) {

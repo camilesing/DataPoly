@@ -9,6 +9,7 @@ import com.cs.common.enums.*;
 import com.cs.common.exception.*;
 import com.cs.common.service.DisplayRecord;
 import com.cs.common.service.VarModuleInterface;
+import com.cs.core.dto.ErrorRecord;
 import com.cs.core.dto.ScriptDiagnostic;
 import com.cs.core.dto.ScriptEditorCompletion;
 import com.cs.core.exec.annotation.Module;
@@ -27,6 +28,7 @@ import org.springframework.core.env.Environment;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
 public class ScriptExecutorService extends AbstractExecutorEngine {
@@ -235,6 +237,9 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             // script's own log/db lines (ExecuteSQL above all) are filed under the request they belong to
             final String traceId = MDC.get(Constants.TRACE_ID_MDC_KEY);
             io.micrometer.core.instrument.Timer.Sample execution = ScriptMetrics.startExecute();
+            // the class the compiler answered, for the failure's line: the script thread hands it back through
+            // this holder, the request thread reads it when the execution failed
+            final AtomicReference<Class<?>> compiledClass = new AtomicReference<>();
             try {
                 future = scriptExecutor().submit(() -> {
                     try {
@@ -247,7 +252,14 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                             MDC.put(Constants.SCRIPT_API_MDC_KEY, scriptApiRef);
                         }
                         Class<?> scriptClass = classCache.compile(entity.getSqlText());
+                        compiledClass.set(scriptClass);
                         return (Object) InvokerHelper.createScript(scriptClass, binding).run();
+                    } catch (RuntimeException | Error t) {
+                        // placed at the script's line when the failure came out of the script itself; the debug
+                        // list is the request thread's (adopted above), so the editor sees it
+                        DebugExecuteLogger.addError(scriptLineOf(t, compiledClass.get()), t.toString(),
+                                ErrorRecord.SOURCE_SCRIPT);
+                        throw t;
                     } finally {
                         // same thread that began the transaction: releases pooled connections of
                         // scripts that never called tx.commit()/tx.rollback()
@@ -278,6 +290,12 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                 // the script ran and failed: its duration counts like a success's
                 ScriptMetrics.executed(execution);
                 Throwable cause = (null != e.getCause()) ? e.getCause() : e;
+                if (!(cause instanceof CompilationFailedException)) {
+                    // the API and the script's line, never the text: a run-time failure used to be logged as an
+                    // anonymous 500 with the full stack and no hint of where in the script it came from
+                    int line = scriptLineOf(cause, compiledClass.get());
+                    log.warn("Script failed at run time (api={}, line={}): {}", scriptApiRef, line, cause.getClass().getName());
+                }
                 if (cause instanceof CompilationFailedException) {
                     // a script that does not compile reached execution: the save path validates, so this is a
                     // stored text the sandbox has since stopped admitting. The line only — the message quotes
@@ -304,6 +322,31 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             }
         }
         return results;
+    }
+
+    /**
+     * The line of the script a failure came from: the first frame of the script's own class in the failure's
+     * stack trace — a closure's frames count, the compiler makes them inner classes of the script class
+     * ({@code Script$_run_closure1}). Zero when no such frame exists: the failure came out of a module the script
+     * called, and there is no line to mark. The cause chain is walked, so a failure the Groovy runtime wraps
+     * (an InvokerInvocationException around the script's own throw) is still placed.
+     */
+    static int scriptLineOf(Throwable failure, Class<?> scriptClass) {
+        if (null == scriptClass) {
+            return 0;
+        }
+        String prefix = scriptClass.getName();
+        Throwable t = failure;
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        while (null != t && seen.add(t)) {
+            for (StackTraceElement frame : t.getStackTrace()) {
+                if (frame.getClassName().equals(prefix) || frame.getClassName().startsWith(prefix + "$")) {
+                    return Math.max(frame.getLineNumber(), 0);
+                }
+            }
+            t = t.getCause();
+        }
+        return 0;
     }
 
 }

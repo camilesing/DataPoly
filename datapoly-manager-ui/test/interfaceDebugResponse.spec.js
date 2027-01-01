@@ -82,4 +82,35 @@ describe('the debug drawer response tab', () => {
     await Promise.resolve()
     expect(q.debugHttpResponse).toBeNull()
   })
+
+  it('marks the failed line in the script editor after a failed SCRIPT debug run', async () => {
+    const p = page()
+    p.createParam = Object.assign({}, p.createParam, { engine: 'SCRIPT', dataSourceId: 4 })
+    const marks = []
+    p.$refs.scriptEditer.markRuntimeError = (line, message) => marks.push([line, message])
+    p.$http = vi.fn(() => Promise.resolve({
+      data: { code: 1, message: 'IllegalStateException: boom', data: { errorLine: 5, logs: 'the records' } }
+    }))
+    p.debugParams = []
+    p.handleExecuteDebug()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(marks).toEqual([[5, 'IllegalStateException: boom']])
+    expect(p.debugConsoleLog).toBe('the records')
+
+    // a failure without a script line (errorLine 0) marks nothing; the SQL engine never asks
+    const q = page()
+    q.createParam = Object.assign({}, q.createParam, { engine: 'SCRIPT', dataSourceId: 4 })
+    const none = []
+    q.$refs.scriptEditer.markRuntimeError = (line, message) => none.push([line, message])
+    q.$http = vi.fn(() => Promise.resolve({
+      data: { code: 1, message: 'x', data: { errorLine: 0, logs: '' } }
+    }))
+    q.debugParams = []
+    q.handleExecuteDebug()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(none).toEqual([])
+  })
 })
+

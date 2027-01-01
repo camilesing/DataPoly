@@ -336,6 +336,8 @@ public class ApiAssignmentService {
         List<OutParam> types = null;
         String logs = null;
         Map<String, Object> responseSummary = null;
+        // the script's line a run-time failure came from, for the editor's error mark; 0 = none
+        int errorLine = 0;
         long startedAt = System.currentTimeMillis();
         try {
             DebugExecuteLogger.init();
@@ -386,7 +388,16 @@ public class ApiAssignmentService {
             // and leave the editor without a ResultEntity
             log.warn("Failed to debug for error:{}", e.getMessage(), e);
             errorMessage = ExceptionUtil.getMessage(e);
-            entity = ResultEntity.failed(errorMessage);
+            // the failure the script engine placed at a line (a module's failure has none); and the records
+            // written before it, so the panel shows what ran up to the failure
+            ErrorRecord placed = DebugExecuteLogger.lastError();
+            errorLine = null == placed ? 0 : placed.getLine();
+            logs = Optional.ofNullable(DebugExecuteLogger.get()).orElseGet(ArrayList::new).stream()
+                    .map(DisplayRecord::getDisplayText).collect(Collectors.joining("\n\n"));
+            Map<String, Object> failedData = new HashMap<>(2);
+            failedData.put("errorLine", errorLine);
+            failedData.put("logs", logs);
+            entity = new ResultEntity<>(ResponseErrorCode.ERROR_INTERNAL_ERROR.getCode(), errorMessage, failedData);
         } finally {
             DebugExecuteLogger.clear();
         }

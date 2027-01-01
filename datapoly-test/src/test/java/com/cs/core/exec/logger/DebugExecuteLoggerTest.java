@@ -40,6 +40,40 @@ public class DebugExecuteLoggerTest {
     }
 
     @Test
+    public void testErrorRecordIsTheFirstFailureOfTheListAndSurvivesTheThreadChange() {
+        DebugExecuteLogger.init();
+        DebugExecuteLogger.add("before");
+        List<com.cs.common.service.DisplayRecord> adopted = DebugExecuteLogger.current();
+        // the script thread: adopts the request thread's list and records its failure there
+        Thread script = new Thread(() -> {
+            DebugExecuteLogger.adopt(adopted);
+            DebugExecuteLogger.addError(7, "java.lang.IllegalStateException: boom", "script");
+            DebugExecuteLogger.addError(9, "later", "post");
+            DebugExecuteLogger.adopt(null);
+        });
+        script.start();
+        try {
+            script.join(10000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        assertEquals(3, DebugExecuteLogger.get().size());
+        com.cs.core.dto.ErrorRecord placed = DebugExecuteLogger.lastError();
+        assertNotNull(placed);
+        assertEquals("the first failure is the one the editor marks", 7, placed.getLine());
+        assertEquals("script", placed.getSource());
+        assertEquals("==>     Error: line 7: java.lang.IllegalStateException: boom", placed.getDisplayText());
+        // no list: nothing recorded, nothing thrown
+        DebugExecuteLogger.clear();
+        DebugExecuteLogger.addError(3, "x", "script");
+        assertNull(DebugExecuteLogger.lastError());
+        // no failure in the list
+        DebugExecuteLogger.init();
+        DebugExecuteLogger.add("plain");
+        assertNull(DebugExecuteLogger.lastError());
+    }
+
+    @Test
     public void testClearResetsThreadLocal() {
         DebugExecuteLogger.init();
         DebugExecuteLogger.add("SELECT 1", Collections.emptyList(), 1L);

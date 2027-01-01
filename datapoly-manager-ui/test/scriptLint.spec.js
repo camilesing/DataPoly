@@ -2,7 +2,7 @@
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 import { describe, it, expect } from 'vitest'
 import {
-  buildLintSource, buildScriptLinter, diagnosticsFrom, lineOffsets, refusalCategory, sandboxHintFor, toDiagnostic, VALIDATE_URL
+  buildLintSource, buildScriptLinter, diagnosticsFrom, lineOffsets, markRuntimeError, refusalCategory, runtimeDiagnostic, sandboxHintFor, toDiagnostic, VALIDATE_URL
 } from '../src/utils/scriptLint'
 
 const t = key => key
@@ -83,5 +83,39 @@ describe('scriptLint: the lint source', () => {
     expect(await refused(viewOf('return 1'))).toEqual([])
     // the linter extension itself is what the editor mounts: a CodeMirror extension over that source
     expect(buildScriptLinter({ http: () => Promise.resolve({ data: { code: 0 } }), t })).toBeDefined()
+  })
+})
+
+describe('scriptLint: a run-time failure at a script line', () => {
+  it('marks the line the backend named, as an error with the source runtime', () => {
+    const text = 'def rows = [1]\nrows.each { n ->\n  throw new IllegalStateException(\'boom\')\n}\nreturn 1'
+    const diagnostic = runtimeDiagnostic(3, 'java.lang.IllegalStateException: boom', text)
+    expect(diagnostic).toEqual({
+      from: text.indexOf('  throw'),
+      to: text.indexOf('\n}', text.indexOf('  throw')),
+      severity: 'error',
+      message: 'java.lang.IllegalStateException: boom',
+      source: 'runtime'
+    })
+  })
+
+  it('marks nothing without a line, beyond the document, or without a text', () => {
+    expect(runtimeDiagnostic(0, 'x', 'return 1')).toBeNull()
+    expect(runtimeDiagnostic(null, 'x', 'return 1')).toBeNull()
+    expect(runtimeDiagnostic(-1, 'x', 'return 1')).toBeNull()
+    // a line past the end of the document: the last line, not an exception
+    expect(runtimeDiagnostic(99, 'x', 'return 1').from).toBe(0)
+    expect(markRuntimeError(null, 3, 'x', 'return 1')).toBeNull()
+    expect(markRuntimeError({}, 0, 'x', 'return 1')).toBeNull()
+  })
+
+  it('dispatches the diagnostic through the lint facet', () => {
+    const dispatched = []
+    const view = { dispatch: effect => dispatched.push(effect) }
+    const marked = markRuntimeError(view, 2, 'boom', 'return 1\nreturn 2')
+    expect(marked.source).toBe('runtime')
+    expect(dispatched.length).toBe(1)
+    const effects = dispatched[0].effects
+    expect(Array.isArray(effects) ? effects.length : 1).toBe(1)
   })
 })

@@ -283,6 +283,78 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("{\"ok\":2}", result.get("json"));
     }
 
+    /** A5: a run-time failure is placed at the script's line — the record, and the WARN line naming it. */
+    @Test
+    public void aRunTimeFailureIsPlacedOnTheScriptsLineInsideAClosureToo() {
+        DebugExecuteLogger.init();
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(ScriptExecutorService.class);
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> warns = new ListAppender<>();
+        logger.addAppender(warns);
+        warns.start();
+        try {
+            try {
+                run("def rows = [1]\nlog.print('x')\nrows.each { n ->\n  throw new IllegalStateException('inside')\n}\n");
+                Assert.fail("must fail");
+            } catch (IllegalStateException expected) {
+                Assert.assertEquals("inside", expected.getMessage());
+            }
+            com.cs.core.dto.ErrorRecord placed = DebugExecuteLogger.lastError();
+            Assert.assertNotNull("the failure is recorded", placed);
+            Assert.assertEquals("line 4, inside the closure", 4, placed.getLine());
+            Assert.assertEquals(com.cs.core.dto.ErrorRecord.SOURCE_SCRIPT, placed.getSource());
+            Assert.assertTrue(placed.getMessage(), placed.getMessage().contains("inside"));
+            Assert.assertTrue(placed.getDisplayText(), placed.getDisplayText().contains("line 4"));
+            // the WARN names the API and the line, never the script text
+            Assert.assertTrue(warns.list.stream().anyMatch(w -> w.getFormattedMessage().contains("line=4")
+                    && w.getFormattedMessage().contains("IllegalStateException")));
+            // a failure out of a module the script called is placed at the call: the frame is the script's own
+            DebugExecuteLogger.init();
+            try {
+                run("return db.selectAll('select no_such_column from t_user')");
+                Assert.fail("must fail");
+            } catch (RuntimeException expected) {
+                // the translated driver failure
+            }
+            Assert.assertEquals("the line that called the module", 1, DebugExecuteLogger.lastError().getLine());
+        } finally {
+            logger.detachAppender(warns);
+            logger.setLevel(previous);
+            DebugExecuteLogger.clear();
+        }
+    }
+
+    /** The line resolver on its own: the script class's frames, its closures' frames, the cause chain, nothing else. */
+    @Test
+    public void scriptLineOfWalksTheCauseChainAndMatchesTheScriptsInnerClassesOnly() {
+        Class<?> scriptClass = ScriptExecutorServiceTest.class;
+        RuntimeException deepCause = new RuntimeException("deep");
+        deepCause.setStackTrace(new StackTraceElement[0]);
+        IllegalStateException inner = new IllegalStateException("inner", deepCause);
+        inner.setStackTrace(new StackTraceElement[0]);
+        IllegalStateException wrapped = new IllegalStateException("outer", inner);
+        // a stack with a foreign frame first and the script's class after it
+        StackTraceElement[] frames = {
+                new StackTraceElement("java.lang.Object", "x", "Object.java", 10),
+                new StackTraceElement(scriptClass.getName(), "run", "Script.groovy", 7),
+                new StackTraceElement(scriptClass.getName() + "$$_closure1", "doCall", "Script.groovy", 9)};
+        wrapped.setStackTrace(frames);
+        Assert.assertEquals("the first frame of the script class wins", 7, ScriptExecutorService.scriptLineOf(wrapped, scriptClass));
+        // a frame of a class that merely starts with the script's name is not the script's
+        wrapped.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement(scriptClass.getName() + "Other", "run", "Script.groovy", 3)});
+        Assert.assertEquals(0, ScriptExecutorService.scriptLineOf(wrapped, scriptClass));
+        // the cause chain is walked
+        RuntimeException deep = new RuntimeException("deep");
+        deep.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement(scriptClass.getName() + "$1", "call", "Script.groovy", 12)});
+        RuntimeException outer = new RuntimeException("outer", deep);
+        outer.setStackTrace(new StackTraceElement[0]);
+        Assert.assertEquals(12, ScriptExecutorService.scriptLineOf(outer, scriptClass));
+        // no class (never compiled): nothing to place
+        Assert.assertEquals(0, ScriptExecutorService.scriptLineOf(outer, null));
+    }
+
     /** A3: the resp module records into the engine's response override; exit throws nothing. */
     @Test
     public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {

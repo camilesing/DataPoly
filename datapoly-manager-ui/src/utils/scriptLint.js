@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
-import { linter, forceLinting } from '@codemirror/lint'
+import { linter, forceLinting, setDiagnosticsEffect } from '@codemirror/lint'
 import qs from 'qs'
 
 export const VALIDATE_URL = '/datapoly/manager/api/v1/assignment/script/validate'
@@ -117,4 +117,41 @@ export function validateNow (view) {
   if (view) {
     forceLinting(view)
   }
+}
+
+/**
+ * A run-time failure as a CodeMirror 6 diagnostic: the debug run answers the line the script failed on
+ * (the first frame of the script's own class in the failure's stack; a closure's frame counts) and the
+ * exception's text. Marked as an error with the source "runtime", so it reads apart from the compile
+ * diagnostics. A failure with no script line (it came out of a module the script called) marks nothing.
+ */
+export function runtimeDiagnostic (errorLine, message, text) {
+  const line = Number(errorLine)
+  if (!(line > 0)) {
+    return null
+  }
+  const offsets = lineOffsets(text || '')
+  const index = Math.min(line, offsets.length) - 1
+  const lineText = (text || '').split('\n')[index] || ''
+  return {
+    from: offsets[index],
+    to: offsets[index] + Math.max(lineText.length, 1),
+    severity: 'error',
+    message: message || '',
+    source: 'runtime'
+  }
+}
+
+/**
+ * Marks a run-time failure in the editor: the diagnostic goes through the lint facet, so it is drawn like a
+ * compile error (underline, gutter, hover) and the next lint run replaces it. Returns the diagnostic, or
+ * null when there was no line to mark.
+ */
+export function markRuntimeError (view, errorLine, message, text) {
+  const diagnostic = runtimeDiagnostic(errorLine, message, text)
+  if (!view || !diagnostic) {
+    return null
+  }
+  view.dispatch({ effects: setDiagnosticsEffect.of([diagnostic]) })
+  return diagnostic
 }

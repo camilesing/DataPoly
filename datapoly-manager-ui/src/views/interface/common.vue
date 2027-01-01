@@ -2254,6 +2254,16 @@ export default {
               }
             }
           } else {
+            // a run-time failure the backend placed at a script line (SCRIPT engine): the editor marks that
+            // line like a compile error, through the lint facet; the alert stays for the message
+            const failure = res.data.data || {}
+            if (failure.logs) {
+              this.debugConsoleLog = failure.logs;
+            }
+            if (this.createParam.engine === 'SCRIPT' && failure.errorLine > 0 &&
+                this.$refs.scriptEditer && this.$refs.scriptEditer.markRuntimeError) {
+              this.$refs.scriptEditer.markRuntimeError(failure.errorLine, res.data.message);
+            }
             if (res.data.message) {
               this.$alert(res.data.message, this.$t('common2.parseError'),
                 {

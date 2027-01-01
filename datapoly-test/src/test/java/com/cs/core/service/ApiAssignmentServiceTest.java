@@ -2437,6 +2437,62 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * A5: a script that fails at run time answers the line it failed on — a closure's frame counts — and the
+     * records written before the failure; the editor marks that line. A module's own failure (bad SQL) is placed
+     * at the line that called the module — the call frame is the script's.
+     */
+    @Test
+    public void debugExecutePlacesARunTimeFailureOnTheScriptsLine() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSources.h2(4251L, "h2-error-line", "1", "jdbc:h2:mem:assignmentDebugLine;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        harness.dataSource.byId = entity;
+
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(), org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+        try (Registration ignored = environmentOnly()) {
+            // the failure is on line 5, inside the closure the script passes to each
+            ApiDebugExecuteRequest request = debugRequest();
+            request.setEngine(ExecuteEngineEnum.SCRIPT);
+            // log is a Spring bean the manager registers; this harness has none, so the record before the
+            // failure is a db one
+            request.setContextList(Collections.singletonList(
+                    "def rows = [1, 2, 3]\ndef one = db.selectInt('select 1')\nrows.each { n ->\n  if (n == 2) {\n    throw new IllegalStateException('boom at five')\n  }\n}\nreturn 'never'"));
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response);
+
+            Assert.assertEquals(200, response.status());
+            String json = response.body();
+            Assert.assertTrue(json, json.contains("boom at five"));
+            Assert.assertTrue("the line inside the closure: " + json, json.contains("\"errorLine\":5"));
+            Assert.assertTrue("the records before the failure travel along: " + json, json.contains("select 1"));
+            Assert.assertEquals(1, harness.debugHooks.size());
+            Assert.assertFalse(harness.debugHooks.get(0).isSuccess());
+
+            // a failure out of a module the script called is placed at the line that called it
+            request.setContextList(Collections.singletonList("def n = db.selectInt('select no_such from t')\nreturn n"));
+            response = response();
+            harness.service.debugExecute(request, response.response);
+            json = response.body();
+            Assert.assertTrue(json, json.contains("\"errorLine\":1"));
+
+            // a script that succeeds carries no error line at all
+            request.setContextList(Collections.singletonList("return 'fine'"));
+            response = response();
+            harness.service.debugExecute(request, response.response);
+            json = response.body();
+            Assert.assertTrue(json, json.contains("\"answer\":\"fine\""));
+            Assert.assertFalse(json, json.contains("errorLine"));
+        } finally {
+            datasourceMap.remove(entity.getId());
+            h2.close();
+        }
+    }
+
     @Test
     public void debugExecuteRunsAgainstH2AndWritesSuccessJson() throws Exception {
         Harness harness = new Harness();
