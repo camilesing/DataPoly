@@ -268,6 +268,25 @@ public class ScriptSandboxBypassTest {
               + "return db.selectOne('select 1')"));
     }
 
+    /**
+     * F4 — the residual surface the notes keep, pinned. A command array held behind a {@code def} variable has the
+     * static type Object, so the name rule — which refuses {@code execute} on the String and List receivers only —
+     * does not reach it, and the runtime metaclass guard lists the String types and the List family, no array: the
+     * spelling below compiles, and at run time nothing in the guard's list stands behind it. The declared-type
+     * spelling is refused. This is a decision, not an oversight: the sandbox is not an isolation boundary and script
+     * authors are trusted (agents-notes, the sandbox paragraph); the pin makes any change on either side visible.
+     */
+    @Test
+    public void aCommandArrayBehindADefIsTheResidualTheNotesKeep() {
+        Assert.assertNotNull("compiles today: the receiver is typed Object", ScriptSandboxConfiguration.createGroovyShell(new Binding())
+                .parse("def cmd = ['ls'] as String[]; return cmd.execute()"));
+        assertRejected("a declared String[] receiver unwraps to String, which the name rule lists",
+                "String[] cmd = ['ls'] as String[]; return cmd.execute()");
+        // the List family behind a def compiles too and is stopped at run time by the metaclass guard
+        // (ScriptSandboxReceiversTest runs those); what is left is the array
+        Assert.assertNotNull(ScriptSandboxConfiguration.createGroovyShell(new Binding()).parse("def cmd = ['ls']; return cmd.execute()"));
+    }
+
     private static void assertRejected(String label, String script) {
         try {
             ScriptSandboxConfiguration.createGroovyShell(new Binding()).parse(script);
