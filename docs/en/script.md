@@ -1,0 +1,163 @@
+# Groovy script APIs (SCRIPT engine)
+
+> For interface authors. The sandbox from the maintainer's point of view (how the compile-time allowlist and the runtime guards split the work) is in [agents-notes.md](agents-notes.md).
+
+The SCRIPT engine implements an API as one Groovy script: read the request parameters, query the database, call an external HTTP service, touch the cache, and return the answer. The script runs on a dedicated bounded thread pool under a timeout, inside a sandbox that is an **explicit allowlist** — only the modules and the JDK/Groovy subset listed here, everything else is refused at compile time.
+
+## Quick start
+
+1. Create an API and pick **Groovy script** as the execution engine.
+2. Write the script. The last expression (or the `return`ed value) is the API's response:
+
+```groovy
+// request parameters are bound by name: id and page come from the API's parameter definitions
+def user = db.selectOne('select * from t_user where id = #{id}')
+def orders = db.selectAll('select * from t_order where user_id = #{id} order by created_at desc')
+return [user: user, orders: orders]
+```
+
+3. Press **Validate** (or save): the script is **compiled under the sandbox without running**; a syntax error or something outside the allowlist is reported with its line, column and reason.
+4. Debug → save → publish → bring online, like a SQL API.
+
+SQL text binds request parameters with `#{name}` (MyBatis dynamic tags work; comparison operators and `&` are written as they are). `selectOne` returns `null` when nothing is found.
+
+## Module reference
+
+Every object a script can use is a pre-bound variable. The tables follow the `@Comment` annotations of the source.
+
+### `db` — SQL on this API's datasource
+
+| Method | Parameters | Returns | Description |
+|---|---|---|---|
+| `db.selectAll(sqlOrXml)` | SQL or XML text with dynamic tags | `List<Map>` | all rows |
+| `db.selectOne(sqlOrXml)` | same | `Map`, `null` if none | one row |
+| `db.selectCount(sqlOrXml)` | same | `Integer` | count |
+| `db.page(sqlOrXml)` | same | `List<Map>` | paged query, page/size come from the request |
+| `db.insert(sqlOrXml)` | same | `Map` of generated keys | insert |
+| `db.update(sqlOrXml)` | same | `int` affected rows | update |
+| `db.delete(sqlOrXml)` | same | `int` | delete |
+| `db.batchUpdate(List<String>)` | list of statements | `int` | one statement after another, **not in one transaction, not atomic** |
+| `db.beginTx()` | — | `tx` | begin a transaction, see below |
+
+### `tx` — transactions
+
+| Method | Description |
+|---|---|
+| `tx.commit()` | commit |
+| `tx.rollback()` | roll back |
+
+Transaction template (a transaction left open when the script ends is rolled back for you, but be explicit):
+
+```groovy
+def tx = db.beginTx()
+try {
+    db.update('update t_account set balance = balance - #{amount} where id = #{id}')
+    db.update('insert into t_flow(account_id, amount) values (#{id}, #{amount})')
+    tx.commit()
+} catch (e) {
+    tx.rollback()
+    throw e
+}
+```
+
+Isolation level and propagation are the datasource's defaults.
+
+### `ds` — another datasource
+
+| Method | Parameter | Returns | Description |
+|---|---|---|---|
+| `ds.getDB(id)` | datasource id | a `db` module | query another database with the same methods as `db` |
+
+### `req` — request parameters
+
+| Method | Description |
+|---|---|
+| `req.setParam(name, value)` | add or overwrite a parameter; later `#{name}` bindings see the new value |
+
+### `http` — calling external HTTP
+
+A builder; a new instance per execution:
+
+```groovy
+def res = http.connect('https://api.example.com/users')
+        .param('page', 1)
+        .header('X-Token', env.get('example.token'))
+        .get()
+return res.body
+```
+
+| Method | Description |
+|---|---|
+| `http.connect(url)` | create the request |
+| `http.param(key, values…)` / `http.param(Map)` | URL parameters |
+| `http.data(key, values…)` / `http.data(Map)` | form parameters |
+| `http.header(key, value)` / `http.header(Map)` | headers |
+| `http.method(method)` | the method, GET by default |
+| `http.body(obj)` | request body |
+| `http.contentType(type)` | Content-Type |
+| `http.expectBytes()` / `http.expectString()` | answer as `byte[]` / `String`; by default the body is parsed as JSON |
+| `http.get()` / `post()` / `put()` / `delete()` / `execute()` | send; answer a `ResponseEntity` |
+
+Receive the answer as `def` and read `res.body`: `ResponseEntity` itself is not on the allowlist, so `ResponseEntity res = …` is refused.
+
+### `env` — configuration
+
+| Method | Description |
+|---|---|
+| `env.get(key)` / `env.get(key, defaultValue)` | read a property under `datapoly.script.env.*`; a script sees no other configuration (Redis password, AES key, …) |
+
+### `cache` — cache
+
+| Method | Description |
+|---|---|
+| `cache.get(key)` | read a value (String) |
+| `cache.put(key, value, ttlSeconds)` | write with a TTL |
+| `cache.evict(key)` | remove |
+
+### `log` — debug output
+
+| Method | Description |
+|---|---|
+| `log.print(message)` / `log.print(message, args…)` | a record in the **debug panel**; does nothing in an online request |
+
+## The sandbox boundary
+
+The sandbox is an **allowlist**: a type, method or property not listed here is refused at compile time whatever it comes from — JDK, Spring or a third-party library — and a new library on the classpath does not widen it.
+
+**Allowed packages**: `java.lang`, `java.util`, `java.util.regex`, `java.util.stream`, `java.util.function`, `java.math`, `java.text`, `java.time` (with chrono/format/temporal/zone), `groovy.lang`, `groovy.transform`. Static star imports of `java.lang.Math` and of `java.util.`, `java.math.`, `java.text.`, `java.time.`.
+
+**Allowed annotations**: the JDK's (`@Override`, `@Deprecated`, `@SuppressWarnings`, …) and Groovy's `@Field`, `@ToString`, `@EqualsAndHashCode`, `@Canonical`, `@TupleConstructor`, `@MapConstructor`, `@Immutable`, `@Lazy`, `@Singleton`, `@Memoized`, `@Synchronized`, `@Delegate`, …
+
+**What is refused**, by vector:
+
+| Goal | Refused spelling | Allowed spelling |
+|---|---|---|
+| a type handle | `x.class`, `x.getClass()` | `x instanceof String` for an allowed type; a map's `class` key as `map['class']` |
+| reflection / class loading | `Class.forName`, `x.classLoader`, `getMethod`, `newInstance` | none — scripts do not reflect |
+| run a command / read a file / open a socket | `'ls'.execute()`, `new File(…)`, `'url'.toURL()`, `java.nio.file.Files` | outbound calls go through the `http` module only |
+| threads / processes | `new Thread(…)`, `System.exit`, `Runtime`, `ProcessBuilder`, `Thread.sleep` | none — a script lives under its timeout |
+| nested scripts / metaprogramming | `'1+1'.evaluate()`, `new GroovyShell()`, `Eval.me`, `x.metaClass`, `x.&method`, `x.@field`, a dynamic method name `x."$n"()` | none |
+| compile-time transforms | `@ASTTest`, `@TypeChecked`, `@CompileStatic`, `@Grab` | not needed |
+| the container / third parties | `org.springframework.*`, `cn.hutool.*`, `java.util.concurrent.*`, `java.sql.*`, `java.io.*`, `java.net.*` | the modules: `db`, `http`, `cache`, `env` |
+
+Script authors are trusted: the sandbox is not an isolation boundary for untrusted users, so do not hand out script authoring to untrusted people.
+
+## Validation, saving and reading errors
+
+- **Saving validates**: save, update, import and publish compile the script under the sandbox; one that does not compile or that the sandbox refuses is rejected as an invalid argument with **line, column and reason**. An update replaces the whole row, so an API whose stored script no longer compiles has to be fixed in the script before anything else about it can be edited.
+- **Validate button / `POST {V1}/assignment/script/validate`**: compiles without running and answers `ok` plus the diagnostics (line, column, reason, sandbox flag). The admin MCP tool `dp_api_validate_script` is the same check.
+- **A refusal reads** `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts` — the brackets hold the refused expression, the word before them the rule (type / method / property / receiver type … / annotation / import).
+- **Timeout**: `Script execute timeout after [N] seconds`; the script is interrupted.
+- **Pool full**: HTTP 429 `Script execute rejected: too many concurrent scripts` — more concurrent scripts than the pool and its queue take; retry later or size the pool.
+
+## How it runs and how it is configured
+
+| Setting | Default | Configuration |
+|---|---|---|
+| sandbox | on | `DATAPOLY_SCRIPT_SANDBOX_ENABLED` (escape hatch; off means no allowlist at all — never in production) |
+| global timeout | 60 s | `DATAPOLY_SCRIPT_TIMEOUT_SECONDS` |
+| per-API timeout | empty = global | "Script timeout (s)" in the Interface Config tab, 1–86400 |
+| thread pool | processors / 2×processors / queue 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
+| compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
+
+A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.

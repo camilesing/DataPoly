@@ -299,7 +299,7 @@ SSE 客户端使用 `http://<manager>:8090/mcp/admin/sse?token=<manage令牌明�
 SCRIPT 引擎的接口在创建、更新、导入、发布时即编译脚本并过沙箱检查：`dp_api_create` /
 `dp_api_update` / `dp_api_publish` 会以参数错误返回第一条错误的行号、列号与原因。
 `dp_api_validate_script` 与 `POST {V1}/assignment/script/validate` 相同，只做这一检查、不保存，
-返回 `ok` 与诊断列表，且不执行脚本。SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，
+返回 `ok` 与诊断列表，且不执行脚本。脚本接口的模块参考、沙箱边界与错误读法见 [Groovy 脚本接口指南](script.md)。SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，
 1~86400；留空用全局 `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`），落在新列
 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列）。编译后的脚本类会缓存
 （`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭），脚本线程池由 `DATAPOLY_SCRIPT_POOL_CORE_SIZE` /

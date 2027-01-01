@@ -97,8 +97,9 @@ Check out our [CONTRIBUTING.md](CONTRIBUTING.md) guide and the [Build & Deployme
 - [Usage](docs/en/usage.md): guided workflows (in preparation)
 - [Async Data Tasks (DataTask) guide](docs/en/data-task.md): end-to-end walkthrough, sink extension authoring, worker configuration and troubleshooting
 - [Login extensions guide](docs/en/login-extension.md): login-page mount point, account providers, session issuing and validation, Feishu login configuration
+- [Groovy script API guide](docs/en/script.md): modules, transactions, HTTP calls, the sandbox allowlist, validation and script runtime settings
 - [One-click install (docker-compose)](build-docker/install/README.md)
-- [中文文档](docs/zh/overview.md)
+- [中文文档](docs/zh/overview.md)（脚本接口指南：[docs/zh/script.md](docs/zh/script.md)）
 
 ## Contribute & Security
 

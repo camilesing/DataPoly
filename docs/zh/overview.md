@@ -14,7 +14,7 @@ DataPoly的功能包括：
 - **GraphQL接口支持**：以 GraphQL SDL 定义接口（`type Query` 根字段通过 `@sql` 指令挂 SQL 模板），运行时装配 schema，调用方可按需选择字段与传参，请求体为标准的 `{query, variables}`。
 - **多数据库支持**：支持常见的20+种数据库，其中包含多款国产数据库。
 - **MyBatis语法支持**：支持MyBatis的动态SQL语法。
-- **Groovy脚本支持**：支持groovy语法构建复杂场景下的接口逻辑。
+- **Groovy脚本支持**：支持groovy语法构建复杂场景下的接口逻辑，模块、沙箱白名单与运行配置见 [Groovy 脚本接口指南](script.md)。
 - **参数类型支持**：支持整型/浮点型/时间/日期/布尔/字符串/对象等多种类型。
 - **ContentType支持**：支持application/x-www-form-urlencoded及application/json等多种入参请求格式。
 - **身份认证支持**：提供基于Token的认证机制，保护API安全。
