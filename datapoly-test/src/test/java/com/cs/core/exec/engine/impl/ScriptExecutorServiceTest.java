@@ -355,6 +355,51 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals(0, ScriptExecutorService.scriptLineOf(outer, null));
     }
 
+    /** F1: the single-table chain from a sandboxed script, with the closure groups and the boolean overloads. */
+    @Test
+    public void theTableChainRunsFromAScript() throws SQLException {
+        Map<?, ?> result = (Map<?, ?>) run(""
+                + "def t = db.table('t_user'); "
+                + "def keys = t.insert([name: 'dan', age: 1]); "
+                + "def one = t.where().eq('name', 'dan').selectOne(); "
+                + "def n = t.where().gt('age', 20).and { eq('name', 'dan').or().eq('name', 'alice') }.select('name').size(); "
+                + "def skipped = t.where().eq('name', 'dan', false).count(); "
+                + "def batch = t.batchInsert([[name: 'eve', age: 2], [name: 'fax', age: 3]]); "
+                + "def updated = t.where().eq('name', 'dan').update([age: 9]); "
+                + "def deleted = t.where().eq('name', 'fax').delete(); "
+                + "def paged = t.orderBy('id').page(2, 2).collect { it.name }; "
+                + "return [one: one.name, n: n, skipped: skipped, batch: batch, updated: updated, deleted: deleted, paged: paged, "
+                + "total: t.count(), exists: t.where().eq('name', 'eve').exists()]");
+        Assert.assertEquals("dan", result.get("one"));
+        // the nested group: age > 20 AND (dan OR alice) — alice alone (dan is 1, and the OR is what lets alice
+        // through with dan's name in it at all); a broken OR would answer 0
+        Assert.assertEquals(1, result.get("n"));
+        Assert.assertEquals(4, result.get("skipped"));
+        Assert.assertEquals(2, result.get("batch"));
+        Assert.assertEquals(1, result.get("updated"));
+        Assert.assertEquals(1, result.get("deleted"));
+        // four rows by then (alice, bob, carol, dan; fax is deleted): the second page of two
+        Assert.assertEquals(Arrays.asList("carol", "dan"), result.get("paged"));
+        Assert.assertEquals(5, result.get("total"));
+        Assert.assertEquals(Boolean.TRUE, result.get("exists"));
+        Assert.assertEquals(5, count());
+        // an identifier that is not a plain name is refused at run time, and nothing reached the table
+        try {
+            run("return db.table('t_user').where().eq('id; drop table t_user', 1).select()");
+            Assert.fail("an injected column must be refused");
+        } catch (RuntimeException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("not a valid column name"));
+        }
+        Assert.assertEquals(5, count());
+        try {
+            run("return db.table('t_user').delete()");
+            Assert.fail("a whole-table delete must be refused");
+        } catch (RuntimeException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("no condition"));
+        }
+        Assert.assertEquals(5, count());
+    }
+
     /** A3: the resp module records into the engine's response override; exit throws nothing. */
     @Test
     public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {

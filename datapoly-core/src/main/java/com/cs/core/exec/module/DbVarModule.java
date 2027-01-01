@@ -467,6 +467,136 @@ public class DbVarModule implements VarModuleInterface {
         }
     }
 
+    /**
+     * One table of this datasource, for the single-table chain: {@code db.table('user').where().eq('id', 1).selectOne()}.
+     * The chain assembles the SQL and runs it through this module — the same connection, the same debug records
+     * and print-sql-log lines as the other methods; values are bound as {@code ?}, the table and column names are
+     * checked as plain identifiers.
+     */
+    @Comment("comment.db.table")
+    public DbTable table(@Comment("comment.param.tableName") String table) {
+        return new DbTable(table, runner);
+    }
+
+    /** What a {@link DbTable} runs its statements through: this module's pipeline, under the chain's method name. */
+    private final DbTable.Runner runner = new DbTable.Runner() {
+        @Override
+        public List<Map<String, Object>> query(String sql, List<Object> bindings, String method) {
+            record(sql, bindings, method);
+            long start = System.currentTimeMillis();
+            try {
+                return build(jdbcTemplate.queryForList(sql, bindings.toArray()));
+            } finally {
+                DebugExecuteLogger.add(sql, bindings, System.currentTimeMillis() - start);
+            }
+        }
+
+        @Override
+        public Object queryValue(String sql, List<Object> bindings, String method) {
+            record(sql, bindings, method);
+            long start = System.currentTimeMillis();
+            try {
+                return jdbcTemplate.query(sql, new ResultSetExtractor<Object>() {
+                    @Override
+                    public Object extractData(ResultSet rs) throws SQLException, DataAccessException {
+                        return rs.next() ? rs.getObject(1) : null;
+                    }
+                }, bindings.toArray());
+            } finally {
+                DebugExecuteLogger.add(sql, bindings, System.currentTimeMillis() - start);
+            }
+        }
+
+        @Override
+        public int write(String sql, List<Object> bindings, String method) {
+            record(sql, bindings, method);
+            long start = System.currentTimeMillis();
+            try {
+                return jdbcTemplate.update(sql, bindings.toArray());
+            } finally {
+                DebugExecuteLogger.add(sql, bindings, System.currentTimeMillis() - start);
+            }
+        }
+
+        @Override
+        public int batch(String sql, List<Object[]> rows, String method) {
+            if (printSqlLog) {
+                log.info("ExecuteSQL [{} rows={}]:{}\\n{}", method, rows.size(), sql, rows);
+            }
+            long start = System.currentTimeMillis();
+            try {
+                Integer affected = batchTransaction.execute(status -> {
+                    int total = 0;
+                    for (int count : jdbcTemplate.batchUpdate(sql, rows)) {
+                        total += Math.max(count, 0);
+                    }
+                    return total;
+                });
+                return null == affected ? 0 : affected;
+            } finally {
+                List<Object> flat = new ArrayList<>();
+                for (Object[] row : rows) {
+                    flat.addAll(Arrays.asList(row));
+                }
+                DebugExecuteLogger.add(sql, flat, System.currentTimeMillis() - start);
+            }
+        }
+
+        @Override
+        public Map<String, Object> insert(String sql, List<Object> bindings, String method) {
+            record(sql, bindings, method);
+            GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
+            long start = System.currentTimeMillis();
+            try {
+                jdbcTemplate.update(connection -> {
+                    PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+                    new ArgumentPreparedStatementSetter(bindings.toArray()).setValues(ps);
+                    return ps;
+                }, keyHolder);
+                return build(keyHolder.getKeys());
+            } finally {
+                DebugExecuteLogger.add(sql, bindings, System.currentTimeMillis() - start);
+            }
+        }
+
+        @Override
+        public List<Map<String, Object>> page(String sql, List<Object> bindings, Long pageNumber, Long size, String method) {
+            // the request's paging parameters unless the script named its own
+            int page = null == pageNumber ? PageSizeUtils.getPageFromParams(params) : pageNumber.intValue();
+            int rows = null == size ? PageSizeUtils.getSizeFromParams(params) : size.intValue();
+            if (page < 1 || rows < 1) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                        "db.table.page: page and size must be 1 or more, not [" + page + ", " + rows + "]");
+            }
+            PageSizeUtils.checkPageOffset(page, rows);
+            // one dialect answers for both the paging SQL and the order of its bound values
+            ProductTypeEnum dialect = productType;
+            if (productType.isMultiDialect()) {
+                try (Connection connection = dataSource.getConnection()) {
+                    dialect = PageSqlUtils.pagingDialect(productType, connection);
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            List<Object> parameters = new ArrayList<>(bindings);
+            String pageSql = dialect.getPageSql(sql, page, rows);
+            dialect.getPageConsumer().accept(page, rows, parameters);
+            record(pageSql, parameters, method);
+            long start = System.currentTimeMillis();
+            try {
+                return build(jdbcTemplate.queryForList(pageSql, parameters.toArray()));
+            } finally {
+                DebugExecuteLogger.add(pageSql, parameters, System.currentTimeMillis() - start);
+            }
+        }
+
+        private void record(String sql, List<Object> bindings, String method) {
+            if (printSqlLog) {
+                log.info("ExecuteSQL [{}]:{}\\n{}", method, sql, bindings);
+            }
+        }
+    };
+
     @Comment("comment.db.beginTx")
     public TxVarModule beginTx() {
         return new TxVarModule(dataSource);
