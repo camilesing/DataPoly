@@ -264,6 +264,7 @@ public class ScriptSandboxBypassTest {
               + "req.setParam('derived', 'yes'); log.print('hello'); cache.put('k', 'v', 1L); ds.getDB(1L).selectCount('select 1')\n"
               + "db.selectAll('select 1', [a: 1]); db.batchUpdate('insert into t values(#{a})', [[1], [2]]); def tx2 = db.beginTx([isolation: 'SERIALIZABLE']); tx2.rollback()\n"
               + "json.parse('{\"a\": 1}'); json.stringify([a: 1])\n"
+              + "cache.getOrLoad('k', 60) { -> 'v' }; cache.put('n', 1, 60L)\n"
               + "return db.selectOne('select 1')"));
     }
 

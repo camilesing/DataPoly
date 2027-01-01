@@ -146,9 +146,14 @@ return json.stringify([price: payload.price, count: payload.tags.size()])
 
 | Method | Description |
 |---|---|
-| `cache.get(key)` | read a value (String) |
-| `cache.put(key, value, ttlSeconds)` | write with a TTL |
+| `cache.get(key)` | read a value: the type it was written with (String, number, Map, List…), `null` when there is none |
+| `cache.put(key, value, ttlSeconds)` | write with a TTL; the value goes through the backend's class allowlist (Redis: `java.util` / `java.lang` / `java.math` / `java.sql` / `java.time` and this project's types, serializable) — a value the backend cannot keep (a GString, a `groovy.json` container, a non-serializable object, `null`) is an argument error on the spot, never a silent loss |
+| `cache.getOrLoad(key, ttlSeconds) { … }` | the cached value, or the closure's answer stored under the key for the TTL; **no single-flight**: concurrent misses on one key may each run the closure; an answer of `null` is not stored |
 | `cache.evict(key)` | remove |
+
+```groovy
+def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t_user where id = #{id}') }
+```
 
 ### `log` — debug output
 

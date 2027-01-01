@@ -146,9 +146,14 @@ return json.stringify([price: payload.price, count: payload.tags.size()])
 
 | 方法 | 说明 |
 |---|---|
-| `cache.get(key)` | 取值（String） |
-| `cache.put(key, value, ttlSeconds)` | 写入并设过期 |
+| `cache.get(key)` | 取值：类型与写入时一致（String、数字、Map、List…），没有则 `null` |
+| `cache.put(key, value, ttlSeconds)` | 写入并设过期；值经缓存后端的类白名单（Redis 后端：`java.util` / `java.lang` / `java.math` / `java.sql` / `java.time` 与本项目类型，可序列化）——写不进去的值（GString、`groovy.json` 容器、非序列化对象、`null`）当场报参数错误，不会悄悄丢失 |
+| `cache.getOrLoad(key, ttlSeconds) { … }` | 未命中时执行闭包、把结果写入并返回；**不保证同一 key 只跑一次**闭包（并发未命中会各跑各的）；闭包返回 `null` 不写入 |
 | `cache.evict(key)` | 删除 |
+
+```groovy
+def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t_user where id = #{id}') }
+```
 
 ### `log`——调试输出
 
