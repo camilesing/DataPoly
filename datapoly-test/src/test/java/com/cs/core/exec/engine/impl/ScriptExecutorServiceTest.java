@@ -283,6 +283,33 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("{\"ok\":2}", result.get("json"));
     }
 
+    /** A1: the transaction template from a sandboxed script, with the row batch joining it. */
+    @Test
+    public void transactionTemplateCommitsAndRollsBackFromAScript() throws SQLException {
+        Assert.assertEquals("two", run(""
+                + "def n = db.transaction { "
+                + "  db.batchUpdate('insert into t_user(name, age) values(#{name}, #{age})', [['dan', 1], ['eve', 2]]); "
+                + "  return db.selectInt('select count(*) from t_user') == 5 ? 'two' : 'wrong' "
+                + "}; return n"));
+        Assert.assertEquals(5, count());
+        Object caught = run(""
+                + "def msg = ''; "
+                + "try { "
+                + "  db.transaction { "
+                + "    db.update(\"insert into t_user(name, age) values ('ghost', 1)\"); "
+                + "    throw new IllegalStateException('boom') "
+                + "  } "
+                + "} catch (IllegalStateException e) { msg = e.message }; "
+                + "return [msg: msg, total: db.selectInt('select count(*) from t_user')]");
+        Map<?, ?> result = (Map<?, ?>) caught;
+        Assert.assertEquals("boom", result.get("msg"));
+        Assert.assertEquals("rolled back with the template", 5, ((Number) result.get("total")).intValue());
+        Assert.assertEquals(5, count());
+        // the manual page and the single-value reads from a script
+        Assert.assertEquals("carol", run("return db.page('select name from t_user order by id', null, 3, 1)[0].name"));
+        Assert.assertEquals(5, ((Number) run("return db.selectInt('select count(*) from t_user', null)")).intValue());
+        Assert.assertEquals("dan", run("return db.selectValue('select name from t_user where name = #{who}', [who: 'dan'])"));
+    }
     @Test
     public void txLeftOpenIsRolledBackByExecutorCleanup() throws SQLException {
         // the script never commits: the executor's finally-hook must roll back on the script thread

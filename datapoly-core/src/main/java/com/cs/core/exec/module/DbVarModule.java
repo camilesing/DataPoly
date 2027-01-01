@@ -11,6 +11,7 @@ import com.cs.core.exec.annotation.Module;
 import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.util.*;
 import com.cs.template.*;
+import groovy.lang.Closure;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.*;
@@ -19,6 +20,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.math.BigInteger;
 import java.sql.*;
 import java.util.*;
 import java.util.function.Function;
@@ -179,12 +181,42 @@ public class DbVarModule implements VarModuleInterface {
     public List<Map<String, Object>> page(@Comment("comment.param.sqlOrXml") String sqlOrXml)
             throws SQLException {
         // the page and size come from the request parameters only: no bindings overload
-        int page = PageSizeUtils.getPageFromParams(params);
-        int size = PageSizeUtils.getSizeFromParams(params);
-        // db.page() does not go through SqlJdbcUtils, so the guard on the dialects' (page - 1) * size runs here
+        return page(sqlOrXml, null, PageSizeUtils.getPageFromParams(params), PageSizeUtils.getSizeFromParams(params));
+    }
+
+    /**
+     * Manual paging: the page and size the script computed, not the request's {@code apiPageNum/apiPageSize}.
+     * {@code #{}} names resolve from the bindings first and the request parameters second — the request's own
+     * paging parameters stay readable there, so {@code db.page(sql, null, req.getParam('apiPageNum'), 20)} is one
+     * way to page by a size the script decides. Page numbers count from 1; a page or size under 1 is an argument
+     * error, and so is an offset the dialect could not compute without overflowing (the same guard the
+     * request-driven overload applies).
+     */
+    @Comment("comment.db.pageManual")
+    public List<Map<String, Object>> page(@Comment("comment.param.sqlOrXml") String sqlOrXml,
+                                          @Comment("comment.param.bindings") Map<String, Object> bindings,
+                                          @Comment("comment.param.pageNumber") long page,
+                                          @Comment("comment.param.pageSize") long size) throws SQLException {
+        if (page < 1 || size < 1) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "db.page: page and size must be 1 or more, not [" + page + ", " + size + "]");
+        }
+        if (page > Integer.MAX_VALUE || size > Integer.MAX_VALUE) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.page.out.of.range");
+        }
+        PageSizeUtils.checkPageOffset((int) page, (int) size);
+        return page(sqlOrXml, bindings, (int) page, (int) size);
+    }
+
+    private List<Map<String, Object>> page(String sqlOrXml, Map<String, Object> bindings, int page, int size)
+            throws SQLException {
+        // db.page() does not go through SqlJdbcUtils, so the guard on the dialects' (page - 1) * size runs here;
+        // both overloads meet it, the manual one with the values the script named and the request-driven one
+        // with apiPageNum/apiPageSize (a size the request clamps, a page it does not)
         PageSizeUtils.checkPageOffset(page, size);
+        Map<String, Object> bound = bound(bindings);
         XmlSqlTemplate template = new XmlSqlTemplate(sqlOrXml);
-        SqlMeta sqlMeta = processTemplate(template, params);
+        SqlMeta sqlMeta = processTemplate(template, bound);
         List<Object> parameters = sqlMeta.getParameter();
         // one dialect answers for both the paging SQL and the order of its bound values
         ProductTypeEnum dialect = productType;
@@ -206,6 +238,77 @@ public class DbVarModule implements VarModuleInterface {
         } finally {
             DebugExecuteLogger.add(pageSql, parameters, System.currentTimeMillis() - start);
         }
+    }
+
+    /**
+     * One row, one column: the first column of the first row the statement answers, null when the statement
+     * answers no row at all. Unlike {@link #selectOne}, which answers the whole row as a map, this is for a
+     * statement that computes one value ({@code select count(*) ...}, {@code select max(price) ...}) and spares
+     * the script the {@code row.values().iterator().next()} dance. Several rows: the first one wins, as
+     * {@code selectOne} does. The value comes back as the driver's object (Integer, Long, BigDecimal, String,
+     * a date), not converted to text.
+     */
+    @Comment("comment.db.selectValue")
+    public Object selectValue(@Comment("comment.param.sqlOrXml") String sqlOrXml) {
+        return selectValue(sqlOrXml, null);
+    }
+
+    /** Same, with {@code #{}} names resolved from the bindings first and the request parameters second. */
+    @Comment("comment.db.selectValue")
+    public Object selectValue(@Comment("comment.param.sqlOrXml") String sqlOrXml,
+                              @Comment("comment.param.bindings") Map<String, Object> bindings) {
+        Map<String, Object> bound = bound(bindings);
+        XmlSqlTemplate template = new XmlSqlTemplate(sqlOrXml);
+        SqlMeta sqlMeta = processTemplate(template, bound);
+        if (printSqlLog) {
+            log.info("ExecuteSQL [db.selectValue]:{}\\n{}", sqlMeta.getSql(), sqlMeta.getParameter());
+        }
+        long start = System.currentTimeMillis();
+        try {
+            return jdbcTemplate.query(sqlMeta.getSql(), new ResultSetExtractor<Object>() {
+                @Override
+                public Object extractData(ResultSet rs) throws SQLException, DataAccessException {
+                    return rs.next() ? rs.getObject(1) : null;
+                }
+            }, sqlMeta.getParameter().toArray());
+        } finally {
+            DebugExecuteLogger.add(sqlMeta.getSql(), sqlMeta.getParameter(), System.currentTimeMillis() - start);
+        }
+    }
+
+    /**
+     * {@link #selectValue} as an {@code Integer}: for {@code count(*)} and other integer answers. A value the
+     * driver answers as something else — a decimal, text, a date — is an {@code ERROR_INVALID_ARGUMENT} rather
+     * than a silent 0 or a ClassCastException from inside the pool thread. No row answers null.
+     */
+    @Comment("comment.db.selectInt")
+    public Integer selectInt(@Comment("comment.param.sqlOrXml") String sqlOrXml) {
+        return selectInt(sqlOrXml, null);
+    }
+
+    /** Same, with {@code #{}} names resolved from the bindings first and the request parameters second. */
+    @Comment("comment.db.selectInt")
+    public Integer selectInt(@Comment("comment.param.sqlOrXml") String sqlOrXml,
+                             @Comment("comment.param.bindings") Map<String, Object> bindings) {
+        Object value = selectValue(sqlOrXml, bindings);
+        if (null == value) {
+            return null;
+        }
+        // an integer type only (Integer, Long, Short, Byte, BigInteger): a DECIMAL or a floating-point column is
+        // refused even when its value happens to be whole, like selectCount's Integer.class conversion would fail
+        if (value instanceof Integer) {
+            return (Integer) value;
+        }
+        if (value instanceof Long || value instanceof Short || value instanceof Byte || value instanceof BigInteger) {
+            BigInteger integer = new BigInteger(value.toString());
+            if (integer.bitLength() < 32) {
+                return integer.intValue();
+            }
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "db.selectInt: the statement's first column does not fit an Integer: " + value);
+        }
+        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                "db.selectInt: the statement's first column is not an integer column but a " + value.getClass().getName());
     }
 
     @Comment("comment.db.insert")
@@ -377,6 +480,59 @@ public class DbVarModule implements VarModuleInterface {
     @Comment("comment.db.beginTxWithOptions")
     public TxVarModule beginTx(@Comment("comment.param.txOptions") Map<String, Object> options) {
         return new TxVarModule(dataSource, TxVarModule.definitionOf(options));
+    }
+
+    /**
+     * The transaction template: {@code db.transaction { ... }} opens a transaction, runs the closure and commits
+     * when the closure returns normally; a Throwable out of the closure rolls back and is rethrown as is. The
+     * closure's answer is the call's answer. Equivalent to the {@code def tx = db.beginTx(); try { ...; tx.commit() }
+     * catch (Throwable t) { tx.rollback(); throw t }} spelling, without the chance of forgetting the commit —
+     * and a closure that throws an Error (a StackOverflowError of a runaway recursion) rolls back too, where a
+     * hand-written {@code catch (Exception)} would not. Everything the closure runs on this thread joins the
+     * transaction: {@code db.*} statements and {@code db.batchUpdate(sql, rows)}. A transaction the closure
+     * leaves open itself ({@code db.beginTx()} inside it) is still rolled back by the executor's cleanup.
+     */
+    @Comment("comment.db.transaction")
+    public Object transaction(@Comment("comment.param.txBody") Closure<?> body) {
+        if (null == body) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "db.transaction: a closure is required");
+        }
+        TxVarModule tx = new TxVarModule(dataSource);
+        try {
+            Object answer = body.call();
+            tx.commit();
+            return answer;
+        } catch (Throwable t) {
+            rollbackQuietly(tx);
+            throw t;
+        }
+    }
+
+    /** Same, under the definition the options name ({@link TxVarModule#definitionOf}). */
+    @Comment("comment.db.transactionWithOptions")
+    public Object transaction(@Comment("comment.param.txOptions") Map<String, Object> options,
+                              @Comment("comment.param.txBody") Closure<?> body) {
+        if (null == body) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "db.transaction: a closure is required");
+        }
+        TxVarModule tx = new TxVarModule(dataSource, TxVarModule.definitionOf(options));
+        try {
+            Object answer = body.call();
+            tx.commit();
+            return answer;
+        } catch (Throwable t) {
+            rollbackQuietly(tx);
+            throw t;
+        }
+    }
+
+    /** Rolls back, and keeps the closure's own failure the one the caller sees: a rollback that fails is logged. */
+    private static void rollbackQuietly(TxVarModule tx) {
+        try {
+            tx.rollback();
+        } catch (RuntimeException e) {
+            log.warn("Script transaction rollback failed after the body failed: {}", e.getMessage());
+        }
     }
 
 }

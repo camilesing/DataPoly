@@ -8,6 +8,7 @@ import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.testing.fixtures.H2TestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
+import groovy.lang.Closure;
 import org.junit.*;
 
 import java.sql.Connection;
@@ -473,6 +474,183 @@ public class DbVarModuleTest {
         }
     }
 
+    // ----------------------------------------------------------- A1: single value, manual page, transaction template
+
+    @Test
+    public void selectValueAnswersTheFirstColumnOfTheFirstRowAsTheDriversObject() throws Exception {
+        // the driver's object, not text: H2 answers COUNT(*) as a Long and a BIGINT identity column as a Long
+        Assert.assertEquals(3L, module().selectValue("SELECT COUNT(*) FROM t_item"));
+        params.put("id", 3L);
+        Assert.assertEquals(3L, module().selectValue("SELECT id FROM t_item WHERE id = #{id}"));
+        // several rows: the first one wins; no row: null
+        Assert.assertEquals("apple", module().selectValue("SELECT item_name FROM t_item ORDER BY id"));
+        Assert.assertNull(module().selectValue("SELECT item_name FROM t_item WHERE id = 99"));
+        // bindings resolve #{} on top of the request parameters
+        Map<String, Object> id = new HashMap<>();
+        id.put("id", 2L);
+        Assert.assertEquals("banana", module().selectValue("SELECT item_name FROM t_item WHERE id = #{id}", id));
+        Assert.assertEquals(Integer.valueOf(3), module().selectInt("SELECT COUNT(*) FROM t_item"));
+    }
+
+    @Test
+    public void selectIntRefusesANonIntegerColumnAndAnswersNullForNoRow() throws Exception {
+        // H2 answers the INT column as an Integer and the identity BIGINT as a Long: both are integers
+        Assert.assertEquals(Integer.valueOf(9), module().selectInt("SELECT MAX(price) FROM t_item"));
+        params.put("id", 3L);
+        Assert.assertEquals(Integer.valueOf(3), module().selectInt("SELECT id FROM t_item WHERE id = #{id}"));
+        // a decimal (even an integral one: a DECIMAL column is not an integer column), text and a date are refused
+        List<String> nonIntegers = Arrays.asList(
+                "SELECT 1.5",
+                "SELECT CAST(2 AS DECIMAL(5, 2))",
+                "SELECT CAST(7 AS DOUBLE)",
+                "SELECT item_name FROM t_item",
+                "SELECT CURRENT_DATE");
+        for (String sql : nonIntegers) {
+            try {
+                module().selectInt(sql);
+                Assert.fail("must be refused: " + sql);
+            } catch (CommonException e) {
+                Assert.assertEquals(sql, ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                Assert.assertTrue("names the offending type: " + e.getMessage(), e.getMessage().startsWith("db.selectInt"));
+            }
+        }
+        // no row: null, not a 0
+        Assert.assertNull(module().selectInt("SELECT price FROM t_item WHERE id = 99"));
+        Assert.assertNull(module().selectValue("SELECT price FROM t_item WHERE id = 99", null));
+    }
+
+    @Test
+    public void manualPageTakesThePageAndSizeFromTheCallNotTheRequest() throws Exception {
+        // the request carries its own paging parameters: the manual overload ignores them
+        params.put("apiPageNum", 1);
+        params.put("apiPageSize", 1);
+        List<Map<String, Object>> rows = module().page("SELECT item_name FROM t_item ORDER BY id", null, 2, 2);
+        Assert.assertEquals(1, rows.size());
+        Assert.assertEquals("the second page of two", "cherry", rows.get(0).get("itemName"));
+        // the request's paging parameters are readable as bindings when the script passes them on
+        params.put("minPrice", 7);
+        Map<String, Object> bindings = new HashMap<>();
+        bindings.put("minPrice", 4);
+        rows = module().page("SELECT item_name FROM t_item <where><if test=\"minPrice != null\"> price &gt;= #{minPrice}</if></where> ORDER BY id",
+                bindings, 2, 2);
+        Assert.assertEquals(1, rows.size());
+        Assert.assertEquals("cherry", rows.get(0).get("itemName"));
+        Assert.assertEquals("the binding never lands in the request", 7, params.get("minPrice"));
+    }
+
+    @Test
+    public void manualPageRefusesAPageOrSizeUnderOneAndAnOverflowingOffset() throws Exception {
+        long[][] bad = {{0, 10}, {1, 0}, {-1, 10}, {1, -3}};
+        for (long[] pair : bad) {
+            try {
+                module().page("SELECT item_name FROM t_item", null, pair[0], pair[1]);
+                Assert.fail("must be refused: page=" + pair[0] + ", size=" + pair[1]);
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        try {
+            module().page("SELECT item_name FROM t_item", null, Integer.MAX_VALUE, 2);
+            Assert.fail("an offset the dialect could not compute must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertEquals("api.page.out.of.range", e.getMessage());
+        }
+        try {
+            module().page("SELECT item_name FROM t_item", null, 1L + Integer.MAX_VALUE, 1);
+            Assert.fail("a page beyond int must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        // the request-driven overload applies the same guard as before
+        params.put("apiPageNum", Integer.MAX_VALUE);
+        params.put("apiPageSize", 2);
+        try {
+            module().page("SELECT item_name FROM t_item");
+            Assert.fail("an oversized request page must be rejected");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+    }
+
+    @Test
+    public void transactionCommitsTheClosuresWritesAndAnswersItsResult() throws Exception {
+        Object answer = module().transaction(new Closure<Object>(null) {
+            @Override
+            public Object call() {
+                module().update("INSERT INTO t_item(item_name, price) VALUES ('durian', 20)");
+                return "done";
+            }
+        });
+        Assert.assertEquals("done", answer);
+        Assert.assertEquals(4, count());
+    }
+
+    @Test
+    public void transactionRollsBackWhenTheClosureThrowsAndRethrowsAsItself() throws Exception {
+        Throwable thrown;
+        try {
+            module().transaction(new Closure<Object>(null) {
+                @Override
+                public Object call() {
+                    module().update("INSERT INTO t_item(item_name, price) VALUES ('ghost', 1)");
+                    throw new IllegalStateException("boom");
+                }
+            });
+            Assert.fail("the closure's failure must come out");
+            return;
+        } catch (IllegalStateException expected) {
+            thrown = expected;
+        }
+        Assert.assertEquals("boom", thrown.getMessage());
+        Assert.assertEquals("the row the closure wrote before failing is gone", 3, count());
+        // an Error out of the closure rolls back too, and is rethrown as itself
+        try {
+            module().transaction(new Closure<Object>(null) {
+                @Override
+                public Object call() {
+                    module().update("INSERT INTO t_item(item_name, price) VALUES ('ghost2', 1)");
+                    throw new AssertionError("error");
+                }
+            });
+            Assert.fail("an Error must come out");
+        } catch (AssertionError expected) {
+            // the Error itself
+        }
+        Assert.assertEquals("the leftover registry is empty: the template committed or rolled back everything",
+                3, count());
+        TxVarModule.rollbackLeftoversOnCurrentThread();
+    }
+
+    @Test
+    public void transactionWithOptionsAndItsRefusals() throws Exception {
+        Object answer = module().transaction(Collections.singletonMap("readOnly", true), new Closure<Object>(null) {
+            @Override
+            public Object call() {
+                return "read";
+            }
+        });
+        Assert.assertEquals("read", answer);
+        try {
+            module().transaction(Collections.singletonMap("isolation", "BOGUS"), new Closure<Object>(null) {
+                @Override
+                public Object call() {
+                    return "never";
+                }
+            });
+            Assert.fail("a bad option must open nothing");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        try {
+            module().transaction(null);
+            Assert.fail("a null closure must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        // nothing was left open
+        TxVarModule.rollbackLeftoversOnCurrentThread();
+    }
     @Test
     public void multiDialectPageWrapsConnectionFailure() throws Exception {
         // a closed pool makes the dialect-probe connection fail: wrapped as RuntimeException
