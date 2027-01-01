@@ -7,6 +7,7 @@ import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import groovy.lang.*;
 import org.codehaus.groovy.control.CompilationFailedException;
+import org.codehaus.groovy.control.CompilerConfiguration;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 
@@ -338,6 +339,20 @@ public class ScriptSandboxConfigurationTest {
                     install.invoke(null);
                     return Boolean.TRUE;
                 });
+    }
+
+    // ------------------------------------------------------------------ shared compiler configuration
+
+    @Test
+    public void compilerConfigurationIsBuiltOnceAndShared() {
+        Assert.assertSame("every shell compiles on the one configuration built at first use",
+                ScriptSandboxConfiguration.compilerConfiguration(), ScriptSandboxConfiguration.compilerConfiguration());
+    }
+
+    @Test
+    public void compilerConfigurationSecondLockCheckReusesTheCachedValue() throws Exception {
+        assertSecondLockCheckSeesTheCachedValue("compilerConfiguration", null, new CompilerConfiguration(),
+                (Callable<Object>) ScriptSandboxConfiguration::compilerConfiguration);
     }
 
     @Test

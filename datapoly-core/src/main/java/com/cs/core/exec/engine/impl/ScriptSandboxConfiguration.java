@@ -7,6 +7,7 @@ import cn.hutool.extra.spring.SpringUtil;
 import groovy.lang.*;
 import groovy.transform.ThreadInterrupt;
 import org.apache.commons.lang3.StringUtils;
+import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.AnnotationNode;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.CodeVisitorSupport;
@@ -36,6 +37,9 @@ import java.util.*;
  * Groovy meta protocol and the JDK process/thread/module entry points are all out of reach of a script.
  *
  * <p>Can be disabled entirely via {@code datapoly.executor.script.sandbox-enabled=false} (escape hatch).
+ *
+ * <p>The compiler configuration is built once and shared by every shell and compiler loader; a compile-time refusal
+ * is a {@link SandboxRejection} that carries the position of the refused node for {@link ScriptCompiler}.
  */
 public final class ScriptSandboxConfiguration {
 
@@ -46,6 +50,13 @@ public final class ScriptSandboxConfiguration {
 
     private static volatile Boolean sandboxEnabled;
     private static volatile Long timeoutSeconds;
+
+    /**
+     * The sandbox's compiler configuration, built on first use and shared afterwards: nothing mutates it once built,
+     * the compilation unit only reads it, and the customizers it carries ({@link SecureASTCustomizer}, the annotation
+     * guard) keep no state between compilations.
+     */
+    private static volatile CompilerConfiguration compilerConfiguration;
 
     private static volatile boolean runtimeCommandGuardInstalled = false;
 
@@ -354,7 +365,7 @@ public final class ScriptSandboxConfiguration {
     private static final CodeVisitorSupport ANNOTATION_VISITOR = new CodeVisitorSupport() {
         @Override
         public void visitDeclarationExpression(DeclarationExpression expression) {
-            assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), currentModule.get());
+            assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), currentModule.get(), expression);
             super.visitDeclarationExpression(expression);
         }
 
@@ -362,7 +373,7 @@ public final class ScriptSandboxConfiguration {
         public void visitClosureExpression(ClosureExpression expression) {
             if (null != expression.getParameters()) {
                 for (Parameter parameter : expression.getParameters()) {
-                    assertAnnotationsAllowed(parameter.getAnnotations(), expression.getText(), currentModule.get());
+                    assertAnnotationsAllowed(parameter.getAnnotations(), expression.getText(), currentModule.get(), expression);
                 }
             }
             super.visitClosureExpression(expression);
@@ -371,7 +382,7 @@ public final class ScriptSandboxConfiguration {
         @Override
         public void visitForLoop(ForStatement forLoop) {
             if (null != forLoop.getVariable()) {
-                assertAnnotationsAllowed(forLoop.getVariable().getAnnotations(), forLoop.getText(), currentModule.get());
+                assertAnnotationsAllowed(forLoop.getVariable().getAnnotations(), forLoop.getText(), currentModule.get(), forLoop);
             }
             super.visitForLoop(forLoop);
         }
@@ -414,7 +425,31 @@ public final class ScriptSandboxConfiguration {
             return new GroovyShell(binding);
         }
         installRuntimeGuards();
-        return new GroovyShell(binding, buildCompilerConfiguration());
+        return new GroovyShell(binding, compilerConfiguration());
+    }
+
+    /**
+     * A class loader that compiles under the configuration and the parent {@link #createGroovyShell} builds its
+     * shells on, for callers that only compile ({@link ScriptCompiler}). The runtime guards are not installed: no
+     * script code runs at compile time, the annotation guard having refused the transforms that would at CONVERSION.
+     */
+    static GroovyClassLoader createGroovyClassLoader() {
+        if (!isSandboxEnabled()) {
+            return new GroovyClassLoader(GroovyShell.class.getClassLoader());
+        }
+        return new GroovyClassLoader(GroovyShell.class.getClassLoader(), compilerConfiguration());
+    }
+
+    /** The shared configuration, built on first use behind the same double-checked lock as the flags above. */
+    static CompilerConfiguration compilerConfiguration() {
+        if (null == compilerConfiguration) {
+            synchronized (ScriptSandboxConfiguration.class) {
+                if (null == compilerConfiguration) {
+                    compilerConfiguration = buildCompilerConfiguration();
+                }
+            }
+        }
+        return compilerConfiguration;
     }
 
     private static void installRuntimeGuards() {
@@ -506,29 +541,42 @@ public final class ScriptSandboxConfiguration {
 
         private void check(ModuleNode module, ClassNode classNode) {
             if (null != module.getPackage()) {
-                assertAnnotationsAllowed(module.getPackage().getAnnotations(), "package " + module.getPackageName(), module);
+                assertAnnotationsAllowed(module.getPackage().getAnnotations(), "package " + module.getPackageName(), module,
+                    module.getPackage());
             }
             // the customizer runs once per class of the module; which call carries the script class is not specified,
             // so the script body is walked on each call (idempotent) and the class members of the node at hand only
             module.getStatementBlock().visit(ANNOTATION_VISITOR);
-            assertAnnotationsAllowed(classNode.getAnnotations(), classNode.getName(), module);
+            assertAnnotationsAllowed(classNode.getAnnotations(), classNode.getName(), module, classNode);
             // declared members only: inherited JDK methods carry @IntrinsicCandidate and friends from the runtime image
             for (MethodNode method : classNode.getMethods()) {
                 if (method.getDeclaringClass() != classNode) {
                     continue;
                 }
                 String where = classNode.getName() + "." + method.getName();
-                assertAnnotationsAllowed(method.getAnnotations(), where, module);
+                assertAnnotationsAllowed(method.getAnnotations(), where, module, method);
                 for (Parameter parameter : method.getParameters()) {
-                    assertAnnotationsAllowed(parameter.getAnnotations(), where, module);
+                    assertAnnotationsAllowed(parameter.getAnnotations(), where, module, parameter);
                 }
                 if (null != method.getCode()) {
                     method.getCode().visit(ANNOTATION_VISITOR);
                 }
             }
             for (FieldNode field : classNode.getFields()) {
-                assertAnnotationsAllowed(field.getAnnotations(), classNode.getName() + "." + field.getName(), module);
+                assertAnnotationsAllowed(field.getAnnotations(), classNode.getName() + "." + field.getName(), module, field);
             }
+        }
+    }
+
+    /**
+     * Entry point of the expression checker: {@link #checkExpression}, with a refusal placed at the refused
+     * expression, which the compiler's error collector would not record.
+     */
+    static boolean isExpressionAuthorized(Expression expression) {
+        try {
+            return checkExpression(expression);
+        } catch (SandboxRejection rejection) {
+            throw rejection.at(expression);
         }
     }
 
@@ -536,7 +584,7 @@ public final class ScriptSandboxConfiguration {
      * The compile-time rule set, run for every expression of the script. Throws rather than returning false so the
      * compile error names what was refused. Order matters: AttributeExpression extends PropertyExpression.
      */
-    static boolean isExpressionAuthorized(Expression expression) {
+    private static boolean checkExpression(Expression expression) {
         if (expression instanceof MethodPointerExpression) {
             // also covers the :: method reference
             throw rejected("method pointer", expression.getText());
@@ -545,7 +593,7 @@ public final class ScriptSandboxConfiguration {
             // x.@field: behind the getters and the env allowlist (env.@environment)
             throw rejected("field access", expression.getText());
         }
-        assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), null);
+        assertAnnotationsAllowed(expression.getAnnotations(), expression.getText(), null, expression);
         if (expression instanceof DeclarationExpression) {
             // left side is a TupleExpression for a multi-declaration; its variables are visited on their own
             if (((DeclarationExpression) expression).getLeftExpression() instanceof VariableExpression) {
@@ -651,14 +699,18 @@ public final class ScriptSandboxConfiguration {
                 && "org.codehaus.groovy.runtime.InvokerHelper".equals(call.getOwnerType().getName());
     }
 
-    private static void assertAnnotationsAllowed(List<AnnotationNode> annotations, String where, ModuleNode module) {
+    /**
+     * @param fallback the node the annotation sits on, for the position of the refusal when the annotation node has none
+     */
+    private static void assertAnnotationsAllowed(List<AnnotationNode> annotations, String where, ModuleNode module,
+                                                 ASTNode fallback) {
         if (null == annotations) {
             return;
         }
         for (AnnotationNode annotation : annotations) {
             String name = resolvedAnnotationName(annotation, module);
             if (!ALLOWED_ANNOTATION_TYPES.contains(name)) {
-                throw rejected("annotation", name + " on " + where);
+                throw rejected("annotation", name + " on " + where).at(annotation, fallback);
             }
         }
     }
@@ -721,9 +773,60 @@ public final class ScriptSandboxConfiguration {
         return dot < 0 ? "" : className.substring(0, dot);
     }
 
-    private static SecurityException rejected(String what, String text) {
-        return new SecurityException("Script sandbox rejected " + what + " [" + text
+    private static SandboxRejection rejected(String what, String text) {
+        return new SandboxRejection("Script sandbox rejected " + what + " [" + text
                 + "]: only the script modules and the allowed JDK/Groovy types are available to scripts");
+    }
+
+    /**
+     * A compile-time refusal. A {@link SecurityException}, so the compiler takes it as a general error and the
+     * published text stays what the tests and the docs read off the stack trace
+     * ({@code java.lang.SecurityException: Script sandbox rejected ...}). The position of the refused node rides
+     * along: the compiler's error collector keeps the exception but not where in the script it was thrown.
+     */
+    static final class SandboxRejection extends SecurityException {
+
+        private final int line;
+        private final int column;
+
+        SandboxRejection(String message) {
+            this(message, 0, 0);
+        }
+
+        private SandboxRejection(String message, int line, int column) {
+            super(message);
+            this.line = line;
+            this.column = column;
+        }
+
+        /** 1-based; 0 when the refusing check had no node to place it at. */
+        int line() {
+            return line;
+        }
+
+        /** 1-based; 0 when the refusing check had no node to place it at. */
+        int column() {
+            return column;
+        }
+
+        /** This refusal placed at the first node that carries a source position; one already placed keeps it. */
+        SandboxRejection at(ASTNode... nodes) {
+            if (line > 0) {
+                return this;
+            }
+            for (ASTNode node : nodes) {
+                if (null != node && node.getLineNumber() > 0) {
+                    return new SandboxRejection(getMessage(), node.getLineNumber(), node.getColumnNumber());
+                }
+            }
+            return this;
+        }
+
+        /** Names {@code java.lang.SecurityException} whatever this class is called: the published text, see the class comment. */
+        @Override
+        public String toString() {
+            return "java.lang.SecurityException: " + getLocalizedMessage();
+        }
     }
 
     private static String getProperty(String key, String defaultValue) {
