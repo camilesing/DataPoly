@@ -26,6 +26,15 @@ public interface ApiExecutorEngine {
     }
 
     /**
+     * What the request carried (method, headers, client address) and its parsed body, for the script's {@code req}
+     * module; the script engine alone uses it. The SQL and GraphQL engines ignore it, which is why the default
+     * does nothing.
+     */
+    default void setRequestContext(com.cs.core.exec.module.RequestView view, Object rawBody) {
+        // not a script engine
+    }
+
+    /**
      * @param dollarSubstitutionAllowed whether the SQL template allows ${} literal substitution (S3 decision, computed by the caller
      *        from the API open state and the global switches); the script engine passes it through to the db module
      */

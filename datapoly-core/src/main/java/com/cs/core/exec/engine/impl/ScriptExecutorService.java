@@ -192,7 +192,10 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
         // datapoly.script.env.*, never the raw Environment (Redis password, AES key, ...)
         moduleList.add(new EnvVarModule(SpringUtil.getBean(Environment.class),
                 EnvVarModule.SCRIPT_ENV_PREFIX));
-        moduleList.add(new ReqVarModule(params));
+        // the request as the script may see it: no request on the debug path, where getBody() answers the parameter table
+        moduleList.add(null == requestView
+                ? new ReqVarModule(params)
+                : new ReqVarModule(params, requestView, true, rawBody));
         moduleList.add(new DsVarModule(params, strategy, printSqlLog, dollarSubstitutionAllowed));
         moduleList.add(new DbVarModule(dataSource, productType, params, strategy, printSqlLog, dollarSubstitutionAllowed));
         return moduleList;

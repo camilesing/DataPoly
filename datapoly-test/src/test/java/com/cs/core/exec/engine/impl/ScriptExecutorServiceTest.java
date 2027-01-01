@@ -283,6 +283,21 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("{\"ok\":2}", result.get("json"));
     }
 
+    /** A2: the request reaches the script's req module through the engine's request context. */
+    @Test
+    public void theRequestViewReachesTheReqModuleAndTheDenylistHoldsFromAScript() {
+        engine.setRequestContext(com.cs.core.exec.module.RequestView.of("POST", "application/json",
+                Collections.singletonMap("Accept", Collections.singletonList("application/json")),
+                "10.0.0.7", "203.0.113.9"), Collections.singletonMap("id", 1));
+        Map<?, ?> result = (Map<?, ?>) run("return [accept: req.getHeader('Accept'), auth: req.getHeader('Authorization'), "
+                + "method: req.getHttpMethod(), ip: req.getClientIp(), body: req.body]");
+        Assert.assertEquals("application/json", result.get("accept"));
+        Assert.assertNull("a denied header answers null from a script too", result.get("auth"));
+        Assert.assertEquals("POST", result.get("method"));
+        Assert.assertEquals("203.0.113.9", result.get("ip"));
+        Assert.assertEquals(1, ((Map<?, ?>) result.get("body")).get("id"));
+    }
+
     /** A1: the transaction template from a sandboxed script, with the row batch joining it. */
     @Test
     public void transactionTemplateCommitsAndRollsBackFromAScript() throws SQLException {

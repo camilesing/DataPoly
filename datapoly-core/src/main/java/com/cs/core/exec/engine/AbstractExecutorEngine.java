@@ -15,6 +15,10 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected Long scriptTimeoutSeconds;
     /** The API the execution belongs to, for the script's own log lines; read by the script engine only. */
     protected String scriptApiRef;
+    /** What the request carried, for the script's req module; null for a run without a request (debug). */
+    protected com.cs.core.exec.module.RequestView requestView;
+    /** The body as the extractor parsed it; for a debug run the parameter table. */
+    protected Object rawBody;
 
     public AbstractExecutorEngine(HikariDataSource dataSource, ProductTypeEnum productType) {
         this.dataSource = dataSource;
@@ -35,5 +39,11 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     @Override
     public void setScriptApiRef(String scriptApiRef) {
         this.scriptApiRef = scriptApiRef;
+    }
+
+    @Override
+    public void setRequestContext(com.cs.core.exec.module.RequestView view, Object rawBody) {
+        this.requestView = view;
+        this.rawBody = rawBody;
     }
 }

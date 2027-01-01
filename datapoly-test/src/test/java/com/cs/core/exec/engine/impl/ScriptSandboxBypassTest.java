@@ -265,7 +265,14 @@ public class ScriptSandboxBypassTest {
               + "db.selectAll('select 1', [a: 1]); db.batchUpdate('insert into t values(#{a})', [[1], [2]]); def tx2 = db.beginTx([isolation: 'SERIALIZABLE']); tx2.rollback()\n"
               + "json.parse('{\"a\": 1}'); json.stringify([a: 1])\n"
               + "cache.getOrLoad('k', 60) { -> 'v' }; cache.put('n', 1, 60L)\n"
+              + "db.transaction { db.update('update t set a = 1') }; db.transaction([readOnly: true]) { 1 }; db.selectInt('select count(*) from t'); "
+              + "db.selectValue('select max(a) from t', [b: 2]); db.page('select 1', null, 2, 20)\n"
+              + "req.getHeader('Accept'); req.getHeaderValues('X-A'); req.hasHeader('X-A'); req.getHeaderNames(); req.getBody(); req.getHttpMethod(); "
+              + "req.getContentType(); req.getClientIp(); req.getRemoteAddr()\n"
               + "return db.selectOne('select 1')"));
+        // the reflection entry point keeps its name: a module method cannot be called getMethod, by design
+        assertRejected("getMethod is a reflection entry point the name rule refuses whatever the receiver",
+                "return req.getMethod()");
     }
 
     /**

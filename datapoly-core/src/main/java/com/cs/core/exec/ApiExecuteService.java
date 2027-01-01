@@ -85,12 +85,16 @@ public class ApiExecuteService {
         String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
         try {
             List<ItemParam> invalidArgs = new ArrayList<>();
-            Map<String, Object> paramValues = mergeParameters(request, config.getParams(), invalidArgs);
+            // what the script's req module may show of the request: a snapshot of the method, the headers and the
+            // client address, and the body as the extractor parsed it (merged again below, from the same stream
+            // position — the view carries the map, so the body is read once)
+            Map<String, Object> bodyMap = getRequestBodyMap(request);
+            Map<String, Object> paramValues = mergeParameters(request, config.getParams(), invalidArgs, bodyMap);
             RequestParamLogger.set(paramValues);
             if (invalidArgs.size() > 0) {
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, convertInvalidArgs(invalidArgs));
             }
-            return execute(config, paramValues, printSqlLog);
+            return execute(config, paramValues, printSqlLog, com.cs.core.exec.module.RequestView.of(request), bodyMap);
         } catch (IOException e) {
             log.warn("Failed read input body parameters for {}, error:{}", resourceName, e.getMessage());
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, e);
@@ -109,12 +113,22 @@ public class ApiExecuteService {
 
     public ResultEntity<Object> execute(ApiAssignmentEntity config, Map<String, Object> paramValues,
                                         boolean printSqlLog) {
+        return execute(config, paramValues, printSqlLog, null, null);
+    }
+
+    /**
+     * Same, with the request context for the script's {@code req} module: the view of the request (null for none)
+     * and the body its extractor parsed. The response cache wraps the whole execution as before.
+     */
+    public ResultEntity<Object> execute(ApiAssignmentEntity config, Map<String, Object> paramValues,
+                                        boolean printSqlLog, com.cs.core.exec.module.RequestView requestView,
+                                        Object rawBody) {
         if (config.getCacheKeyType().isUseCache()) {
             String key = getCacheKeyValue(config, paramValues);
             DistributedCache cache = getDistributedCache();
             ResultEntity result = cache.get(key, ResultEntity.class);
             if (null == result) {
-                result = doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog);
+                result = doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog, requestView, rawBody);
                 cache.put(key, result, config.getCacheExpireSeconds(), TimeUnit.SECONDS);
             } else {
                 String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
@@ -122,7 +136,7 @@ public class ApiExecuteService {
             }
             return result;
         } else {
-            return doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog);
+            return doExecute(getDataSourceEntity(config), config, paramValues, printSqlLog, requestView, rawBody);
         }
     }
 
@@ -139,7 +153,8 @@ public class ApiExecuteService {
     }
 
     private ResultEntity doExecute(DataSourceEntity dsEntity, ApiAssignmentEntity config,
-                                   Map<String, Object> paramValues, boolean printSqlLog) {
+                                   Map<String, Object> paramValues, boolean printSqlLog,
+                                   com.cs.core.exec.module.RequestView requestView, Object rawBody) {
         File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
         HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
         // per-API opt-in (default off) + open=true public APIs forcibly forbid ${} literal substitution (S3);
@@ -150,6 +165,7 @@ public class ApiExecuteService {
                 .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog);
         engine.setScriptTimeoutSeconds(config.getScriptTimeoutSeconds());
         engine.setScriptApiRef(config.getId() + "/" + config.getName());
+        engine.setRequestContext(requestView, rawBody);
         List<Object> results = engine
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
         // The single result as it is, null included: a script whose last statement has no value really
@@ -180,12 +196,17 @@ public class ApiExecuteService {
     // package-private for the centralized same-package tests
     Map<String, Object> mergeParameters(HttpServletRequest request, List<ItemParam> params,
                                         List<ItemParam> invalidArgs) throws IOException {
+        return mergeParameters(request, params, invalidArgs, getRequestBodyMap(request));
+    }
+
+    /** Same, with the body map the caller parsed already: the request stream can be read once. */
+    Map<String, Object> mergeParameters(HttpServletRequest request, List<ItemParam> params,
+                                        List<ItemParam> invalidArgs, Map<String, Object> bodyMap) throws IOException {
         if (CollectionUtils.isEmpty(params)) {
             return Collections.emptyMap();
         }
 
         Map<String, Object> map = new HashMap<>(params.size());
-        Map<String, Object> bodyMap = getRequestBodyMap(request);
         for (ItemParam param : params) {
             String name = param.getName();
             ParamTypeEnum type = param.getType();
