@@ -13,6 +13,8 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected boolean printSqlLog;
     /** The per-API script timeout in seconds, null for the global one; read by the script engine only. */
     protected Long scriptTimeoutSeconds;
+    /** The API the execution belongs to, for the script's own log lines; read by the script engine only. */
+    protected String scriptApiRef;
 
     public AbstractExecutorEngine(HikariDataSource dataSource, ProductTypeEnum productType) {
         this.dataSource = dataSource;
@@ -28,5 +30,10 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     @Override
     public void setScriptTimeoutSeconds(Long scriptTimeoutSeconds) {
         this.scriptTimeoutSeconds = scriptTimeoutSeconds;
+    }
+
+    @Override
+    public void setScriptApiRef(String scriptApiRef) {
+        this.scriptApiRef = scriptApiRef;
     }
 }

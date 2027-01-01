@@ -34,6 +34,9 @@ public abstract class Constants {
      */
     public static final String TRACE_ID_MDC_KEY = "traceId";
 
+    /** The API a running script belongs to ("<id>/<name>"), for the script's own log lines; correlation only. */
+    public static final String SCRIPT_API_MDC_KEY = "scriptApi";
+
     public static final String PARAM_PAGE_NUMBER = "apiPageNum";
     public static final String PARAM_PAGE_SIZE = "apiPageSize";
 

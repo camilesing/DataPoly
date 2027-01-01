@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Scripts are compiled once and served from a bounded cache (`DATAPOLY_SCRIPT_CACHE_SIZE`, 256 entries, 0 disables); the script thread pool is configurable (`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`, defaulting to the processor count, twice that and 256).
 
 - The Groovy editor validates while you type: 500 ms after a pause (and at once on the Validate button or Cmd/Ctrl-S) the script is compiled under the sandbox through `POST {V1}/assignment/script/validate` and the answer is drawn as lint diagnostics — a sandbox refusal is a warning at the refused expression with the allowed spelling (instanceof instead of `.class`, `def` for an http answer, `map['class']` for a map key), a syntax error an error.
+- Script modules: `log.info/warn/error(message, args…)` write the server log (never the debug panel; `print` keeps its meaning) with the API's identity in front of the line; `req.getParam(name)` / `req.hasParam(name)` read the request parameters; `ds.getDB(name)` resolves a datasource by its unique name.
 - `GET {V1}/assignment/completions` answers a catalog: `items` (the flat list as before), `modules` (each module's methods with parameters, return type and documentation) and `snippets`. The editor completes a module's methods after its dot (`db.`) with the return type as detail and the signature in the tooltip, applies a method with the cursor inside its parentheses, and ranks the common methods first.
 
 ### Changed

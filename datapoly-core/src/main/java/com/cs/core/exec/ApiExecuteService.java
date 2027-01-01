@@ -149,6 +149,7 @@ public class ApiExecuteService {
         ApiExecutorEngine engine = ApiExecutorEngineFactory
                 .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog);
         engine.setScriptTimeoutSeconds(config.getScriptTimeoutSeconds());
+        engine.setScriptApiRef(config.getId() + "/" + config.getName());
         List<Object> results = engine
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
         // The single result as it is, null included: a script whose last statement has no value really

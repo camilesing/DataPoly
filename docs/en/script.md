@@ -67,12 +67,15 @@ Isolation level and propagation are the datasource's defaults.
 | Method | Parameter | Returns | Description |
 |---|---|---|---|
 | `ds.getDB(id)` | datasource id | a `db` module | query another database with the same methods as `db` |
+| `ds.getDB(name)` | datasource name (unique) | a `db` module | the same, by name |
 
 ### `req` — request parameters
 
 | Method | Description |
 |---|---|
 | `req.setParam(name, value)` | add or overwrite a parameter; later `#{name}` bindings see the new value |
+| `req.getParam(name)` | read a parameter, `null` when the request did not carry it |
+| `req.hasParam(name)` | whether the request carried the parameter (a `null` value counts as carried) |
 
 ### `http` — calling external HTTP
 
@@ -119,6 +122,7 @@ Receive the answer as `def` and read `res.body`: `ResponseEntity` itself is not 
 | Method | Description |
 |---|---|
 | `log.print(message)` / `log.print(message, args…)` | a record in the **debug panel**; does nothing in an online request |
+| `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | the **server log** (never the panel) with `{}` placeholders; the line starts with `[script <api id/name>]` and the request's trace id is in the log too. A trailing Throwable is attached as the exception, not formatted into the text. Do not write password-like parameters here in passing |
 
 ## The sandbox boundary
 

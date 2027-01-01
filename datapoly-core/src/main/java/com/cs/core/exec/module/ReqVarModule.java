@@ -29,4 +29,16 @@ public class ReqVarModule implements VarModuleInterface {
     public void setParam(@Comment("comment.param.paramName") String name, @Comment("comment.param.paramValue") Object value) {
         this.params.put(name, value);
     }
+
+    /** A request parameter by name, null when the request did not carry it; the map is the one the SQL bindings read. */
+    @Comment("comment.req.getParam")
+    public Object getParam(@Comment("comment.param.paramName") String name) {
+        return this.params.get(name);
+    }
+
+    /** Whether the request carried the parameter at all — a parameter sent with a null value counts as carried. */
+    @Comment("comment.req.hasParam")
+    public boolean hasParam(@Comment("comment.param.paramName") String name) {
+        return this.params.containsKey(name);
+    }
 }

@@ -67,12 +67,15 @@ try {
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
 | `ds.getDB(id)` | 数据源 ID | `db` 同款模块 | 换库查询，方法与 `db` 相同 |
+| `ds.getDB(name)` | 数据源名称（唯一） | `db` 同款模块 | 同上，按名取库 |
 
 ### `req`——请求参数
 
 | 方法 | 说明 |
 |---|---|
 | `req.setParam(name, value)` | 新增/覆盖参数，之后的 `#{name}` 绑定取新值 |
+| `req.getParam(name)` | 读参数，请求没带则为 `null` |
+| `req.hasParam(name)` | 请求是否带了该参数（值为 `null` 也算带了） |
 
 ### `http`——调用外部 HTTP
 
@@ -119,6 +122,7 @@ return res.body
 | 方法 | 说明 |
 |---|---|
 | `log.print(message)` / `log.print(message, args…)` | 写进**调试面板**的输出记录；线上请求里不做任何事 |
+| `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | 写**服务端日志**（不进调试面板），`{}` 占位；行首带 `[script <接口id/名称>]`，日志里同时有请求的 trace id。末尾的 Throwable 作为异常附上、不进消息文本。口令类入参不要顺手写进去 |
 
 ## 沙箱边界
 

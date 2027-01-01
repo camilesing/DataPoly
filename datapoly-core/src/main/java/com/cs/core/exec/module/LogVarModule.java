@@ -3,6 +3,7 @@
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 package com.cs.core.exec.module;
 
+import com.cs.common.consts.Constants;
 import com.cs.common.service.VarModuleInterface;
 import com.cs.core.exec.annotation.*;
 import com.cs.core.exec.annotation.Module;
@@ -11,6 +12,7 @@ import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.helpers.FormattingTuple;
 import org.slf4j.helpers.MessageFormatter;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -41,5 +43,34 @@ public class LogVarModule implements VarModuleInterface {
         if (null != tuple.getThrowable()) {
             log.error("Script log printed with throwable: {}", tuple.getMessage(), tuple.getThrowable());
         }
+    }
+
+    /**
+     * The server log, and only the server log: a script chooses these for what an operator should see
+     * after the request is gone; {@link #print} stays what the debugging author reads in the panel. The
+     * line carries the trace id (the script pool thread runs under the request's MDC) and the API's
+     * identity when the executor knew it.
+     */
+    @Comment("comment.log.info")
+    public void info(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
+        FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
+        log.info(line(tuple), tuple.getThrowable());
+    }
+
+    @Comment("comment.log.warn")
+    public void warn(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
+        FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
+        log.warn(line(tuple), tuple.getThrowable());
+    }
+
+    @Comment("comment.log.error")
+    public void error(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
+        FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
+        log.error(line(tuple), tuple.getThrowable());
+    }
+
+    private static String line(FormattingTuple tuple) {
+        String api = MDC.get(Constants.SCRIPT_API_MDC_KEY);
+        return (null == api ? "[script] " : "[script " + api + "] ") + tuple.getMessage();
     }
 }

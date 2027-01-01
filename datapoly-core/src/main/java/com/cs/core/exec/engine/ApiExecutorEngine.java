@@ -20,6 +20,11 @@ public interface ApiExecutorEngine {
         // not a script engine
     }
 
+    /** The API the execution belongs to ("<id>/<name>"), for the script's own log lines; the script engine alone uses it. */
+    default void setScriptApiRef(String scriptApiRef) {
+        // not a script engine
+    }
+
     /**
      * @param dollarSubstitutionAllowed whether the SQL template allows ${} literal substitution (S3 decision, computed by the caller
      *        from the API open state and the global switches); the script engine passes it through to the db module

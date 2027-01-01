@@ -156,6 +156,7 @@ public class ApiExecuteServiceTest {
         volatile NamingStrategyEnum strategy;
         volatile Boolean dollarAllowed;
         volatile Long scriptTimeoutSeconds;
+        volatile String scriptApiRef;
         volatile List<Object> response = Collections.singletonList("from-engine");
 
         @Override
@@ -166,6 +167,11 @@ public class ApiExecuteServiceTest {
         @Override
         public void setScriptTimeoutSeconds(Long scriptTimeoutSeconds) {
             this.scriptTimeoutSeconds = scriptTimeoutSeconds;
+        }
+
+        @Override
+        public void setScriptApiRef(String scriptApiRef) {
+            this.scriptApiRef = scriptApiRef;
         }
 
         @Override
@@ -357,6 +363,8 @@ public class ApiExecuteServiceTest {
         Assert.assertEquals(NamingStrategyEnum.CAMEL_CASE, recordingEngine.strategy);
         Assert.assertEquals("the API's own script timeout reaches the engine", Long.valueOf(7L),
                 recordingEngine.scriptTimeoutSeconds);
+        Assert.assertEquals("the API's identity reaches the engine for its log lines", timed.getId() + "/" + timed.getName(),
+                recordingEngine.scriptApiRef);
     }
 
     @Test

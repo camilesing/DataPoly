@@ -18,6 +18,7 @@ import com.cs.core.exec.ExecutorMetadataCache;
 import com.cs.core.exec.logger.DebugExecuteLogger;
 import com.cs.core.exec.module.DbVarModule;
 import com.cs.core.exec.module.HttpModule;
+import com.cs.core.exec.module.LogVarModule;
 import com.cs.core.util.DataSourceUtils;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.entity.ApiContextEntity;
@@ -144,6 +145,11 @@ public class ScriptExecutorServiceTest {
             @Override
             public DataSourceEntity getById(Long id) {
                 return secondary.getId().equals(id) ? secondary : null;
+            }
+
+            @Override
+            public DataSourceEntity getByName(String name) {
+                return secondary.getName().equals(name) ? secondary : null;
             }
         };
 
@@ -334,6 +340,55 @@ public class ScriptExecutorServiceTest {
         } catch (CommonException e) {
             Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
             Assert.assertTrue("message names the API's timeout: " + e.getMessage(), e.getMessage().contains("[1]"));
+        }
+    }
+
+    /** req reads what the request carried; a parameter set by the script itself is one of them from then on. */
+    @Test
+    public void reqModuleReadsParametersAndDsResolvesADatasourceByName() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("id", 5);
+        params.put("note", null);
+        Map<?, ?> result = (Map<?, ?>) run("return [id: req.getParam('id'), has: req.hasParam('id'), nullCarried: req.hasParam('note'), "
+                + "missing: req.hasParam('nope'), missingValue: req.getParam('nope'), "
+                + "byName: ds.getDB('secondary').selectCount('select 1')]", params);
+
+        Assert.assertEquals(5, result.get("id"));
+        Assert.assertEquals(Boolean.TRUE, result.get("has"));
+        Assert.assertEquals("a parameter sent with a null value is carried", Boolean.TRUE, result.get("nullCarried"));
+        Assert.assertEquals(Boolean.FALSE, result.get("missing"));
+        Assert.assertNull(result.get("missingValue"));
+        Assert.assertEquals(Integer.valueOf(1), result.get("byName"));
+    }
+
+    @Test
+    public void anUnknownDatasourceNameIsNamedInTheError() {
+        try {
+            run("return ds.getDB('no-such-datasource').selectCount('select 1')");
+            Assert.fail("an unknown name must be refused");
+        } catch (RuntimeException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("no-such-datasource"));
+        }
+    }
+
+    /** The executor names the API in the MDC, and the script's own log lines carry it. */
+    @Test
+    public void scriptLogLinesNameTheApiTheExecutorSet() {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(LogVarModule.class);
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines = new ch.qos.logback.core.read.ListAppender<>();
+        logger.setLevel(ch.qos.logback.classic.Level.INFO);
+        logger.addAppender(lines);
+        lines.start();
+        try {
+            engine.setScriptApiRef("7/demo");
+            run("log.info('rows: {}', 3)");
+            Assert.assertTrue("the pool thread's MDC must not leak into the next task", null == MDC.get(Constants.SCRIPT_API_MDC_KEY));
+            Assert.assertEquals(1, lines.list.size());
+            Assert.assertEquals("[script 7/demo] rows: 3", lines.list.get(0).getFormattedMessage());
+        } finally {
+            logger.detachAppender(lines);
+            logger.setLevel(previous);
         }
     }
 

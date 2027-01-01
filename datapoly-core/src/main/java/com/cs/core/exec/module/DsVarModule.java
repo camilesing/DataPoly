@@ -56,5 +56,15 @@ public class DsVarModule implements VarModuleInterface {
         // same ${} policy as the main db module: secondary datasources must not bypass the open-API ban
         return new DbVarModule(dataSource, dsEntity.getType(), params, strategy, printSqlLog, dollarSubstitutionAllowed);
     }
+
+    /** The same by datasource name (unique): resolved to its row, then served the way the id is. */
+    @Comment("comment.ds.getDBByName")
+    public DbVarModule getDB(@Comment("comment.param.dsName") String name) {
+        DataSourceEntity dsEntity = dataSourceDao.getByName(name);
+        if (null == dsEntity) {
+            throw new RuntimeException("Not found name=" + name + " data source!");
+        }
+        return getDB(dsEntity.getId());
+    }
 }
 

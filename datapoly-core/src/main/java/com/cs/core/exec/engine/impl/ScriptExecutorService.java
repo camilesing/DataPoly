@@ -214,6 +214,10 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         if (null != traceId) {
                             MDC.put(Constants.TRACE_ID_MDC_KEY, traceId);
                         }
+                        // the script's own log.info/warn/error lines name the API they belong to
+                        if (null != scriptApiRef) {
+                            MDC.put(Constants.SCRIPT_API_MDC_KEY, scriptApiRef);
+                        }
                         Class<?> scriptClass = classCache.compile(entity.getSqlText());
                         return (Object) InvokerHelper.createScript(scriptClass, binding).run();
                     } finally {
@@ -223,6 +227,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         // the request thread's list and id must not leak into this pool thread's next task
                         DebugExecuteLogger.adopt(null);
                         MDC.remove(Constants.TRACE_ID_MDC_KEY);
+                        MDC.remove(Constants.SCRIPT_API_MDC_KEY);
                     }
                 });
                 results.add(future.get(timeoutSeconds, TimeUnit.SECONDS));
