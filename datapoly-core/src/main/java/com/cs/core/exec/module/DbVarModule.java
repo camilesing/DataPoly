@@ -467,6 +467,214 @@ public class DbVarModule implements VarModuleInterface {
         }
     }
 
+    /** The key of the OUT declarations in db.call's options: a list of {index, sqlType}. */
+    static final String OPTION_REGISTER_OUT = "registerOut";
+
+    /** java.sql.Types by constant name, for db.call's OUT declarations — the script names the type, never touches the class. */
+    private static final Map<String, Integer> SQL_TYPES = new HashMap<>();
+
+    static {
+        for (java.lang.reflect.Field field : Types.class.getFields()) {
+            try {
+                SQL_TYPES.put(field.getName(), field.getInt(null));
+            } catch (IllegalAccessException ignored) {
+                // a Types constant is public static final; this never happens
+            }
+        }
+    }
+
+    /**
+     * A stored procedure call, the IN parameters bound through the same {@code #{}} template as the other
+     * methods (a {@code ?} in the text is a placeholder the template leaves alone). Answers a map:
+     * {@code out} (the declared OUT parameters by their 1-based position, the driver's object),
+     * {@code updateCounts} (one per statement the procedure ran, -1 where it answered a result set) and
+     * {@code results} (every result set it answered, as the select methods' rows). A procedure that answers
+     * neither comes back with empty lists. Runs on this datasource, inside a script transaction when one is
+     * open. The spelling is the driver's: MySQL wants {@code {call proc(?, ?)}}, PostgreSQL {@code call proc(?, ?)}
+     * or {@code select func(?, ?)} — the database's own, not translated.
+     */
+    @Comment("comment.db.call")
+    public Map<String, Object> call(@Comment("comment.param.sqlOrXml") String sqlOrXml) {
+        return call(sqlOrXml, null, null);
+    }
+
+    /** Same, with {@code #{}} names resolved from the bindings first and the request parameters second. */
+    @Comment("comment.db.call")
+    public Map<String, Object> call(@Comment("comment.param.sqlOrXml") String sqlOrXml,
+                                    @Comment("comment.param.bindings") Map<String, Object> bindings) {
+        return call(sqlOrXml, bindings, null);
+    }
+
+    /**
+     * Same, with the OUT parameters declared: {@code options.registerOut = [[index: 2, sqlType: 'INTEGER'], ...]}
+     * — {@code index} is the 1-based position of the {@code ?} in the text, {@code sqlType} a
+     * {@code java.sql.Types} constant name (VARCHAR, INTEGER, DECIMAL, DATE, …; VARCHAR when left out).
+     * An {@code ?} at a declared position is not bound from the parameters; the others take the template's
+     * values in order. Nothing else is accepted in the options.
+     */
+    @Comment("comment.db.callWithOptions")
+    public Map<String, Object> call(@Comment("comment.param.sqlOrXml") String sqlOrXml,
+                                    @Comment("comment.param.bindings") Map<String, Object> bindings,
+                                    @Comment("comment.param.callOptions") Map<String, Object> options) {
+        Map<String, Object> bound = bound(bindings);
+        XmlSqlTemplate template = new XmlSqlTemplate(sqlOrXml);
+        SqlMeta sqlMeta = processTemplate(template, bound);
+        String sql = sqlMeta.getSql();
+        List<Object> parameters = sqlMeta.getParameter();
+        Map<Integer, Integer> outParameters = outParametersOf(options);
+        // which ? positions take a bound value, in order: a ? inside quotes or a comment is text
+        List<Integer> placeholders = new ArrayList<>();
+        placeholders.addAll(inText(sql));
+        int boundCount = 0;
+        for (int position = 1; position <= placeholders.size(); position++) {
+            if (!outParameters.containsKey(position)) {
+                boundCount++;
+            }
+        }
+        if (boundCount != parameters.size()) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "db.call: the statement has " + boundCount + " IN placeholders but " + parameters.size()
+                            + " values were bound (a ? inside quotes is text; an OUT ? has to be declared in registerOut)");
+        }
+        if (printSqlLog) {
+            log.info("ExecuteSQL [db.call]:{}\\n{}", sql, parameters);
+        }
+        long start = System.currentTimeMillis();
+        try {
+            Map<String, Object> answer = jdbcTemplate.execute(sql, (CallableStatementCallback<Map<String, Object>>) cs -> {
+                for (Map.Entry<Integer, Integer> out : outParameters.entrySet()) {
+                    cs.registerOutParameter(out.getKey(), out.getValue());
+                }
+                int next = 0;
+                for (int position = 1; position <= placeholders.size(); position++) {
+                    if (!outParameters.containsKey(position)) {
+                        cs.setObject(position, parameters.get(next++));
+                    }
+                }
+                boolean hasResult = cs.execute();
+                List<Integer> updateCounts = new ArrayList<>();
+                List<List<Map<String, Object>>> results = new ArrayList<>();
+                ColumnMapRowMapper mapper = new ColumnMapRowMapper();
+                while (true) {
+                    if (hasResult) {
+                        try (ResultSet rs = cs.getResultSet()) {
+                            List<Map<String, Object>> rows = new ArrayList<>();
+                            while (rs.next()) {
+                                rows.add(mapper.mapRow(rs, rows.size()));
+                            }
+                            results.add(build(rows));
+                        }
+                        updateCounts.add(-1);
+                    } else {
+                        int count = cs.getUpdateCount();
+                        if (count == -1) {
+                            break;
+                        }
+                        updateCounts.add(count);
+                    }
+                    hasResult = cs.getMoreResults();
+                }
+                Map<Object, Object> out = new LinkedHashMap<>();
+                for (Integer position : new TreeSet<>(outParameters.keySet())) {
+                    out.put(position, cs.getObject(position));
+                }
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("out", out);
+                result.put("updateCounts", updateCounts);
+                result.put("results", results);
+                return result;
+            });
+            return null == answer ? new LinkedHashMap<>() : answer;
+        } catch (DataAccessException e) {
+            throw e;
+        } finally {
+            DebugExecuteLogger.add(sql, parameters, System.currentTimeMillis() - start);
+        }
+    }
+
+    /**
+     * The positions (0-based) of the {@code ?} placeholders of a statement, skipping the ones inside single
+     * quotes (an escaped '' inside a quoted literal included) and double quotes. A ? inside a comment counts,
+     * the way the JDBC drivers count it: they do not parse comments, and neither does the {@code #{}} template —
+     * so a placeholder a script puts in a comment is bound, on every db method alike.
+     */
+    static List<Integer> inText(String sql) {
+        List<Integer> placeholders = new ArrayList<>();
+        boolean single = false;
+        boolean doubleQuoted = false;
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            char next = i + 1 < sql.length() ? sql.charAt(i + 1) : '\0';
+            if (single) {
+                if (c == '\'') {
+                    if (next == '\'') {
+                        i++;
+                    } else {
+                        single = false;
+                    }
+                }
+                continue;
+            }
+            if (doubleQuoted) {
+                if (c == '"') {
+                    doubleQuoted = false;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                single = true;
+            } else if (c == '"') {
+                doubleQuoted = true;
+            } else if (c == '?') {
+                placeholders.add(i);
+            }
+        }
+        return placeholders;
+    }
+
+    /**
+     * The OUT declarations: {@code registerOut = [[index: 2, sqlType: 'INTEGER']]} to a position → java.sql.Types
+     * map. A missing or empty list answers an empty map; anything else in the options is an argument error.
+     */
+    static Map<Integer, Integer> outParametersOf(Map<String, Object> options) {
+        Map<Integer, Integer> out = new LinkedHashMap<>();
+        if (null == options || options.isEmpty()) {
+            return out;
+        }
+        for (Map.Entry<String, Object> option : options.entrySet()) {
+            if (!OPTION_REGISTER_OUT.equals(option.getKey())) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                        "db.call: unknown option [" + option.getKey() + "], expected registerOut");
+            }
+            Object declarations = option.getValue();
+            if (!(declarations instanceof List)) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                        "db.call: registerOut must be a list of [index: n, sqlType: 'NAME']");
+            }
+            for (Object declaration : (List<?>) declarations) {
+                if (!(declaration instanceof Map)) {
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                            "db.call: registerOut must be a list of [index: n, sqlType: 'NAME']");
+                }
+                Map<?, ?> spec = (Map<?, ?>) declaration;
+                Object index = spec.get("index");
+                Object type = spec.get("sqlType");
+                if (!(index instanceof Number) || ((Number) index).intValue() < 1) {
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                            "db.call: registerOut index must be the 1-based position of a ?, not [" + index + "]");
+                }
+                String typeName = null == type ? "VARCHAR" : String.valueOf(type).trim().toUpperCase(Locale.ROOT);
+                Integer sqlType = SQL_TYPES.get(typeName);
+                if (null == sqlType) {
+                    throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                            "db.call: registerOut sqlType must be a java.sql.Types constant name (VARCHAR, INTEGER, ...), not ["
+                                + type + "]");
+                }
+                out.put(((Number) index).intValue(), sqlType);
+            }
+        }
+        return out;
+    }
     /**
      * One table of this datasource, for the single-table chain: {@code db.table('user').where().eq('id', 1).selectOne()}.
      * The chain assembles the SQL and runs it through this module — the same connection, the same debug records

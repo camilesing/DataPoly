@@ -270,6 +270,7 @@ public class ScriptSandboxBypassTest {
               + "db.table('t').where().eq('id', 1, true).ne('a', 2).lt('b', 3).lte('c', 4).gt('d', 5).gte('e', 6).like('f', '%x%').notLike('g', '%y%')"
               + ".isNull('h').isNotNull('i').in('j', [1, 2]).notIn('k', [3]).or().and().and { eq('l', 1) }.or { eq('m', 2) }.orderBy('n').orderByDesc('o').groupBy('p')"
               + ".select('a', 'b').selectOne().count().exists().page().page(2, 10).insert([a: 1]).insert([a: 1], 'id').batchInsert([[a: 1]]).update([a: 1]).update([a: 1], true).delete()\n"
+              + "db.call('{call p(?)}'); db.call('{call p(?, ?)}', [a: 1]); db.call('{call p(?, ?)}', null, [registerOut: [[index: 2, sqlType: 'INTEGER']]])\n"
               + "req.getHeader('Accept'); req.getHeaderValues('X-A'); req.hasHeader('X-A'); req.getHeaderNames(); req.getBody(); req.getHttpMethod(); "
               + "req.getContentType(); req.getClientIp(); req.getRemoteAddr(); "
               + "resp.header('X-A', '1'); resp.status(202); resp.text('x', 'text/plain'); resp.redirect('/l', 301); resp.exit(4001, 'm', [a: 1])\n"
