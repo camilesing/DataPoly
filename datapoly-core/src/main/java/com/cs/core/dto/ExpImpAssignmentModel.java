@@ -36,6 +36,8 @@ public class ExpImpAssignmentModel {
 
     private Boolean dollarAllowed;
 
+    private Long scriptTimeoutSeconds;
+
     private String contentType;
 
     private ExecuteEngineEnum engine;

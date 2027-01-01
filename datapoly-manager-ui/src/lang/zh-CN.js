@@ -771,6 +771,8 @@ export default {
     addOutputParams: '添加出参',
     interfaceConfig: '接口配置',
     allowDollarSubstitution: '允许 ${} 替换',
+    scriptTimeoutSeconds: '脚本超时(秒)',
+    scriptTimeoutPlaceholder: '留空使用全局配置',
     dollarNotAllowedTip: 'SQL 中包含 ${} 替换，请先开启「允许 ${} 替换」',
     path: '路径',
     method: '方法',

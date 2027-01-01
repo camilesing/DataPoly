@@ -12,6 +12,7 @@ import com.cs.common.enums.*;
 import com.cs.common.exception.*;
 import com.cs.common.util.I18nUtils;
 import com.cs.core.driver.DriverLoadService;
+import com.cs.core.exec.engine.ApiExecutorEngine;
 import com.cs.core.exec.engine.ApiExecutorEngineFactory;
 import com.cs.core.exec.extractor.HttpRequestBodyExtractor;
 import com.cs.core.exec.logger.RequestParamLogger;
@@ -145,8 +146,10 @@ public class ApiExecuteService {
         // the global switch can tighten this to all APIs
         boolean dollarSubstitutionAllowed = SqlTemplateGuard.isDollarSubstitutionAllowed(
                 config.getOpen(), config.getDollarAllowed());
-        List<Object> results = ApiExecutorEngineFactory
-                .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog)
+        ApiExecutorEngine engine = ApiExecutorEngineFactory
+                .getExecutor(config.getEngine(), dataSource, dsEntity.getType(), printSqlLog);
+        engine.setScriptTimeoutSeconds(config.getScriptTimeoutSeconds());
+        List<Object> results = engine
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
         // The single result as it is, null included: a script whose last statement has no value really
         // answers [null], and Stream.findAny() throws a NullPointerException on a null element — which

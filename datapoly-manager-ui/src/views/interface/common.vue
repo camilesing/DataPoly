@@ -491,6 +491,19 @@
                     </el-form-item>
                   </el-col>
                 </el-row>
+                <el-row v-if="createParam.engine==='SCRIPT'">
+                  <el-col :span="24">
+                    <el-form-item :label="$t('common2.scriptTimeoutSeconds')"
+                                  label-width="120px">
+                      <el-input-number v-model="createParam.scriptTimeoutSeconds"
+                                       :min="1"
+                                       :max="86400"
+                                       :placeholder="$t('common2.scriptTimeoutPlaceholder')"
+                                       :disabled="isOnlyShowDetail">
+                      </el-input-number>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
                 <el-row>
                   <el-col :span="24">
                     <el-form-item :label="$t('common2.allowDollarSubstitution')"
@@ -907,6 +920,7 @@ export default {
         open: false,
         alarm: false,
         dollarAllowed: false,
+        scriptTimeoutSeconds: null,
         flowStatus: false,
         flowGrade: 1,
         flowCount: 5,
@@ -1072,6 +1086,7 @@ export default {
         open: detail.open,
         alarm: detail.alarm,
         dollarAllowed: detail.dollarAllowed === true,
+        scriptTimeoutSeconds: detail.scriptTimeoutSeconds || null,
         flowStatus: detail.flowStatus,
         flowGrade: detail.flowGrade,
         flowCount: detail.flowCount,
@@ -1817,6 +1832,7 @@ export default {
           open: this.createParam.open,
           alarm: this.createParam.alarm,
           dollarAllowed: this.createParam.dollarAllowed,
+          scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -1872,6 +1888,7 @@ export default {
           open: this.createParam.open,
           alarm: this.createParam.alarm,
           dollarAllowed: this.createParam.dollarAllowed,
+          scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -2152,6 +2169,7 @@ export default {
           formatMap: this.createParam.formatMap,
           contextList: sqls,
           dollarAllowed: this.createParam.dollarAllowed,
+          scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
           paramValues: this.debugParams
         })
       }).then(

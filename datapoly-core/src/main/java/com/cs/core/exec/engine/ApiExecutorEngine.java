@@ -13,6 +13,14 @@ public interface ApiExecutorEngine {
     void setPrintSqlLog(boolean printSqlLog);
 
     /**
+     * The per-API script timeout in seconds, null for the global one. Only the SCRIPT engine acts on it; the SQL
+     * and GraphQL engines ignore it, which is why the default does nothing.
+     */
+    default void setScriptTimeoutSeconds(Long scriptTimeoutSeconds) {
+        // not a script engine
+    }
+
+    /**
      * @param dollarSubstitutionAllowed whether the SQL template allows ${} literal substitution (S3 decision, computed by the caller
      *        from the API open state and the global switches); the script engine passes it through to the db module
      */

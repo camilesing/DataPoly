@@ -62,6 +62,9 @@ public class ApiAssignmentSaveRequest {
     @Schema(description = "是否允许${}替换（默认禁止）")
     private Boolean dollarAllowed;
 
+    @Schema(description = "脚本超时秒数(SCRIPT引擎,1~86400;null使用全局配置)")
+    private Long scriptTimeoutSeconds;
+
     @NotNull(message = "engine不能为null")
     @Schema(description = "执行引擎:SQL, SCRIPT")
     private ExecuteEngineEnum engine;

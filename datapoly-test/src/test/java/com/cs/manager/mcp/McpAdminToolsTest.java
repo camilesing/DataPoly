@@ -816,9 +816,12 @@ public class McpAdminToolsTest {
         updateArgs.put("open", false);
         updateArgs.put("alarm", false);
         updateArgs.put("flowStatus", false);
+        updateArgs.put("scriptTimeoutSeconds", 12);
         CallToolResult updated = callTool(tools, "dp_api_update", updateArgs);
         assertFalse(updated.getIsError());
         assertEquals(Long.valueOf(9), assignmentService.updated.getId());
+        assertEquals("the per-API script timeout reaches the service", Long.valueOf(12L),
+                assignmentService.updated.getScriptTimeoutSeconds());
 
         CallToolResult deleted = callTool(tools, "dp_api_delete", Collections.singletonMap("id", 9));
         assertFalse(deleted.getIsError());

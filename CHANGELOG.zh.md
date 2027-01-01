@@ -9,6 +9,12 @@
 
 ## [未发布]
 
+### 新增
+
+- SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，1~86400；留空用全局 `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`）：新列 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列；存量行沿用全局），随保存、详情、导入导出、管理 MCP 工具与调试一起传递。
+- `POST {V1}/assignment/script/validate` 与管理 MCP 工具 `dp_api_validate_script` 在沙箱下编译脚本但不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）——与编辑器 lint、保存路径共用同一检查。
+- 脚本只编译一次，之后从有界缓存取编译产物（`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭）；脚本线程池可配（`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`，缺省 CPU 数 / 2×CPU / 256）。
+
 ### 变更
 
 升级须知：

@@ -123,6 +123,7 @@ public class ExportImportService {
         model.setOpen(assignmentEntity.getOpen());
         model.setAlarm(assignmentEntity.getAlarm());
         model.setDollarAllowed(assignmentEntity.getDollarAllowed());
+        model.setScriptTimeoutSeconds(assignmentEntity.getScriptTimeoutSeconds());
         model.setEngine(assignmentEntity.getEngine());
         model.setResponseFormat(assignmentEntity.getResponseFormat());
         model.setNamingStrategy(assignmentEntity.getNamingStrategy());
@@ -227,6 +228,7 @@ public class ExportImportService {
         request.setOpen(model.getOpen());
         request.setAlarm(model.getAlarm());
         request.setDollarAllowed(model.getDollarAllowed());
+        request.setScriptTimeoutSeconds(model.getScriptTimeoutSeconds());
         request.setEngine(model.getEngine());
         request.setContextList(model.getContextList());
         request.setParams(model.getParams());

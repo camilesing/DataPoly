@@ -750,6 +750,44 @@ public class ApiAssignmentServiceTest {
         assertEquals(script, harness.assignment.inserted.get(0).getContextList().get(0).getSqlText());
     }
 
+    /** The per-API script timeout: stored as given, null meaning the global one; out of range is refused. */
+    @Test
+    public void createAssignmentStoresTheScriptTimeoutAndRefusesItOutOfRange() {
+        Harness harness = new Harness();
+        ApiAssignments.SaveRequest request = ApiAssignments.saveRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        request.setContextList(Collections.singletonList("return 1"));
+        request.setScriptTimeoutSeconds(5L);
+        harness.service.createAssignment(request);
+        Assert.assertEquals(Long.valueOf(5L), harness.assignment.inserted.get(0).getScriptTimeoutSeconds());
+
+        for (long outOfRange : new long[]{0L, -1L, 86401L}) {
+            request.setScriptTimeoutSeconds(outOfRange);
+            try {
+                harness.service.createAssignment(request);
+                Assert.fail("a script timeout out of range must be refused: " + outOfRange);
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        Assert.assertEquals("a refused request must not be inserted", 1, harness.assignment.inserted.size());
+    }
+
+    /** The update replaces the whole row: a timeout the request leaves out clears the stored one, back to the global. */
+    @Test
+    public void updateAssignmentClearsTheScriptTimeoutTheRequestLeavesOut() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity stored = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        stored.setScriptTimeoutSeconds(5L);
+        harness.assignment.byId = stored;
+        ApiAssignments.SaveRequest request = ApiAssignments.updateRequest().withEngine(ExecuteEngineEnum.SCRIPT);
+        request.setContextList(Collections.singletonList("return 1"));
+
+        harness.service.updateAssignment(request);
+
+        assertEquals(1, harness.assignment.updated.size());
+        Assert.assertNull(harness.assignment.updated.get(0).getScriptTimeoutSeconds());
+    }
+
     @Test
     public void createAssignmentRejectsDollarSubstitutionByDefault() {
         Harness harness = new Harness();

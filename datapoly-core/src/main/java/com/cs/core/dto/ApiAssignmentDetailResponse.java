@@ -41,6 +41,9 @@ public class ApiAssignmentDetailResponse extends ApiAssignmentBaseResponse {
     @Schema(description = "是否允许${}替换（默认禁止）")
     private Boolean dollarAllowed;
 
+    @Schema(description = "脚本超时秒数(null使用全局配置)")
+    private Long scriptTimeoutSeconds;
+
     @Schema(description = "SQL列表")
     private List<ApiContextEntity> sqlList;
 

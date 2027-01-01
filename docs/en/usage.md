@@ -343,7 +343,12 @@ SCRIPT-engine APIs are compiled under the sandbox when created, updated, importe
 `dp_api_create` / `dp_api_update` / `dp_api_publish` answer an invalid-argument error carrying the
 line, column and reason of the first error. `dp_api_validate_script`, like
 `POST {V1}/assignment/script/validate`, runs that check without saving: it answers `ok` and the
-diagnostics, and never runs the script.
+diagnostics, and never runs the script. A SCRIPT API can set its own script timeout in seconds
+(Interface Config tab, 1–86400; empty = the global `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`); it is the
+`DATAPOLY_API_ASSIGNMENT.script_timeout_seconds` column (Liquibase `V1_13_0`, additive). Compiled
+scripts are cached (`DATAPOLY_SCRIPT_CACHE_SIZE`, 256 entries, 0 disables), and the script pool is sized
+by `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`
+(defaults: processors / twice that / 256).
 
 Security notes:
 - A manage token is administrator-equivalent: it can read and write every entity and

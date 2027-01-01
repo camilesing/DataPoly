@@ -183,7 +183,9 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
     public List<Object> execute(List<ApiContextEntity> scripts, Map<String, Object> params, NamingStrategyEnum strategy,
                                 boolean dollarSubstitutionAllowed) {
         List<VarModuleInterface> varModuleList = getAllVarModules(params, strategy, dollarSubstitutionAllowed);
-        long timeoutSeconds = ScriptSandboxConfiguration.getScriptTimeoutSeconds();
+        // the API's own timeout when it set one, the global datapoly.executor.script.timeout-seconds otherwise
+        long timeoutSeconds = null != scriptTimeoutSeconds && scriptTimeoutSeconds > 0
+                ? scriptTimeoutSeconds : ScriptSandboxConfiguration.getScriptTimeoutSeconds();
 
         List<Object> results = new ArrayList<>();
         for (ApiContextEntity entity : scripts) {

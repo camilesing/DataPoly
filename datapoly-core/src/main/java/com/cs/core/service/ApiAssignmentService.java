@@ -15,6 +15,7 @@ import com.cs.common.util.I18nUtils;
 import com.cs.core.driver.DriverLoadService;
 import com.cs.core.dto.*;
 import com.cs.core.exec.annotation.Comment;
+import com.cs.core.exec.engine.ApiExecutorEngine;
 import com.cs.core.exec.engine.ApiExecutorEngineFactory;
 import com.cs.core.exec.engine.impl.ScriptCompiler;
 import com.cs.core.exec.engine.impl.ScriptExecutorService;
@@ -312,9 +313,10 @@ public class ApiAssignmentService {
             // record of the debug response (DebugExecuteLogger) is filled either way; the flag only decides
             // whether SqlJdbcUtils and DbVarModule also write every statement and parameter value to the
             // manager log at INFO. That log is therefore handled as sensitive data (AGENTS.md, section 5).
-            List<Object> results = ApiExecutorEngineFactory
-                    .getExecutor(request.getEngine(), dataSource, dataSourceEntity.getType(), true)
-                    .execute(scripts, params, request.getNamingStrategy(),
+            ApiExecutorEngine engine = ApiExecutorEngineFactory
+                    .getExecutor(request.getEngine(), dataSource, dataSourceEntity.getType(), true);
+            engine.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
+            List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(),
                             SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
             answer = results.size() > 1 ? results : (1 == results.size()) ? results.get(0) : null;
             if (ProductTypeEnum.HTTP == dataSourceEntity.getType() && answer instanceof List) {
@@ -432,6 +434,7 @@ public class ApiAssignmentService {
         validateDollarSubstitution("create", request.getName(), request.getOpen(), request.getEngine(),
                 request.getDollarAllowed(), request.getContextList());
         validateScripts("create", request.getName(), request.getEngine(), request.getContextList());
+        validateScriptTimeout(request.getScriptTimeoutSeconds());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -445,6 +448,7 @@ public class ApiAssignmentService {
         assignmentEntity.setOpen(Optional.ofNullable(request.getOpen()).orElse(false));
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
         assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
+        assignmentEntity.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -537,6 +541,7 @@ public class ApiAssignmentService {
         validateDollarSubstitution("update", request.getName(), request.getOpen(), request.getEngine(),
                 request.getDollarAllowed(), request.getContextList());
         validateScripts("update", request.getName(), request.getEngine(), request.getContextList());
+        validateScriptTimeout(request.getScriptTimeoutSeconds());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -551,6 +556,7 @@ public class ApiAssignmentService {
         assignmentEntity.setOpen(Optional.ofNullable(request.getOpen()).orElse(false));
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
         assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
+        assignmentEntity.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -632,6 +638,16 @@ public class ApiAssignmentService {
         if (Boolean.TRUE.equals(open)) {
             log.warn("API [{}] on {}: open API SQL uses dollar substitution which will be rejected at runtime, "
                     + "use hash parameterization instead", apiName, action);
+        }
+    }
+
+    /** The upper bound of DATAPOLY_API_ASSIGNMENT.script_timeout_seconds (int): a day, which also catches milliseconds typed as seconds. */
+    private static final long SCRIPT_TIMEOUT_MAX_SECONDS = 86400L;
+
+    /** The per-API script timeout: null means the global one; anything else is 1 to a day. */
+    private static void validateScriptTimeout(Long seconds) {
+        if (null != seconds && (seconds <= 0 || seconds > SCRIPT_TIMEOUT_MAX_SECONDS)) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.invalid.script.timeout.seconds");
         }
     }
 

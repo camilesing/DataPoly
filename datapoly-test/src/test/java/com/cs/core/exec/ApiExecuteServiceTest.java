@@ -155,11 +155,17 @@ public class ApiExecuteServiceTest {
         final List<Map<String, Object>> paramCalls = new ArrayList<>();
         volatile NamingStrategyEnum strategy;
         volatile Boolean dollarAllowed;
+        volatile Long scriptTimeoutSeconds;
         volatile List<Object> response = Collections.singletonList("from-engine");
 
         @Override
         public void setPrintSqlLog(boolean printSqlLog) {
             // not asserted
+        }
+
+        @Override
+        public void setScriptTimeoutSeconds(Long scriptTimeoutSeconds) {
+            this.scriptTimeoutSeconds = scriptTimeoutSeconds;
         }
 
         @Override
@@ -339,14 +345,18 @@ public class ApiExecuteServiceTest {
     @Test
     public void noCacheConfigDelegatesToEngineWithMergedParams() throws Exception {
         useRecordingEngine();
+        ApiAssignmentEntity timed = config(CacheKeyTypeEnum.NONE);
+        timed.setScriptTimeoutSeconds(7L);
         Map<String, Object> paramValues = new HashMap<>();
         paramValues.put("q", "v");
-        ResultEntity<Object> result = service.execute(config(CacheKeyTypeEnum.NONE), paramValues, false);
+        ResultEntity<Object> result = service.execute(timed, paramValues, false);
         Assert.assertEquals(Integer.valueOf(ResponseErrorCode.SUCCESS.getCode()), result.getCode());
         Assert.assertEquals("from-engine", result.getData());
         Assert.assertEquals(1, recordingEngine.paramCalls.size());
         Assert.assertEquals("v", recordingEngine.paramCalls.get(0).get("q"));
         Assert.assertEquals(NamingStrategyEnum.CAMEL_CASE, recordingEngine.strategy);
+        Assert.assertEquals("the API's own script timeout reaches the engine", Long.valueOf(7L),
+                recordingEngine.scriptTimeoutSeconds);
     }
 
     @Test

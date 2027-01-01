@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.13.0-api-assignment-script-timeout-seconds-ddl
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_13_0__api-assignment-script-timeout-seconds.sql

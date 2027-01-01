@@ -290,7 +290,8 @@ public class McpAdminTools {
                 .property("flowCount", T_INTEGER, "流控阈值", false)
                 .property("cacheKeyType", T_STRING, "缓存键类型,枚举: NONE, AUTO, SPEL", false)
                 .property("cacheKeyExpr", T_STRING, "SPEL缓存键表达式(cacheKeyType=SPEL时必填)", false)
-                .property("cacheExpireSeconds", T_INTEGER, "缓存过期秒数(启用缓存时必填>0)", false);
+                .property("cacheExpireSeconds", T_INTEGER, "缓存过期秒数(启用缓存时必填>0)", false)
+                .property("scriptTimeoutSeconds", T_INTEGER, "脚本超时秒数(SCRIPT引擎,1~86400;省略用全局配置)", false);
         Schema apiUpdateSchema = apiSaveSchema.copy().property("id", T_INTEGER, "API ID", true);
 
         return Lists.newArrayList(

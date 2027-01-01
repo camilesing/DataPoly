@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A SCRIPT API can set its own script timeout in seconds (Interface Config tab, 1–86400; empty = the global `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`): the column `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds` (Liquibase `V1_13_0`, additive; existing rows use the global one), carried by save, detail, export/import, the admin MCP tools and debug.
+- `POST {V1}/assignment/script/validate` and the admin MCP tool `dp_api_validate_script` compile a script under the sandbox without running it and answer `ok` plus the diagnostics (line, column, reason, sandbox flag) — the check the editor's lint and the save path share.
+- Scripts are compiled once and served from a bounded cache (`DATAPOLY_SCRIPT_CACHE_SIZE`, 256 entries, 0 disables); the script thread pool is configurable (`DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`, defaulting to the processor count, twice that and 256).
+
 ### Changed
 
 Upgrade notes:

@@ -40,4 +40,7 @@ public class ApiDebugExecuteRequest {
 
     @Schema(description = "是否允许${}替换（默认禁止）")
     private Boolean dollarAllowed;
+
+    @Schema(description = "脚本超时秒数(SCRIPT引擎;null使用全局配置)")
+    private Long scriptTimeoutSeconds;
 }

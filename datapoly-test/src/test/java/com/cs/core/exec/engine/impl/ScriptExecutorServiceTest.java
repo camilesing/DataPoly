@@ -322,6 +322,21 @@ public class ScriptExecutorServiceTest {
         }
     }
 
+    /** A per-API timeout replaces the global one: one second here against the global sixty. */
+    @Test
+    public void aPerApiTimeoutReplacesTheGlobalOne() throws Exception {
+        ScriptExecutorService timed = new ScriptExecutorService(dataSource, ProductTypeEnum.MYSQL);
+        timed.setScriptTimeoutSeconds(1L);
+        try {
+            timed.execute(Collections.singletonList(script("while (true) { }")), Collections.emptyMap(),
+                    NamingStrategyEnum.CAMEL_CASE, true);
+            Assert.fail("the API's own timeout must cut the loop");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+            Assert.assertTrue("message names the API's timeout: " + e.getMessage(), e.getMessage().contains("[1]"));
+        }
+    }
+
     @Test
     public void scriptTimeoutCancelsInfiniteLoop() throws Exception {
         // the handle puts the configured timeout back however the test exits

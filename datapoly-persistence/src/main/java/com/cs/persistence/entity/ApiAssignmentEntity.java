@@ -65,6 +65,10 @@ public class ApiAssignmentEntity {
     @TableField("dollar_allowed")
     private Boolean dollarAllowed;
 
+    /** Script timeout of this API in seconds, null for the global one (SCRIPT engine); the whole-row update writes null back. */
+    @TableField(value = "script_timeout_seconds", updateStrategy = FieldStrategy.ALWAYS)
+    private Long scriptTimeoutSeconds;
+
     @TableField("content_type")
     private String contentType;
 

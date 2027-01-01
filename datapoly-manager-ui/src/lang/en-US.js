@@ -771,6 +771,8 @@ export default {
     addOutputParams: 'Add Output',
     interfaceConfig: 'Interface Config',
     allowDollarSubstitution: 'Allow ${} substitution',
+    scriptTimeoutSeconds: 'Script timeout (s)',
+    scriptTimeoutPlaceholder: 'empty = the global setting',
     dollarNotAllowedTip: 'SQL contains ${} substitution; enable "Allow ${} substitution" first',
     path: 'Path',
     method: 'Method',

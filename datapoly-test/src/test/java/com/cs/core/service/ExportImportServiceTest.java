@@ -50,7 +50,9 @@ public class ExportImportServiceTest {
     @Test
     public void exportWritesJsonAttachmentWithoutPlaintextPassword() throws Exception {
         Harness harness = new Harness();
-        harness.assignment.byId = assignment();
+        ApiAssignmentEntity exported = assignment();
+        exported.setScriptTimeoutSeconds(9L);
+        harness.assignment.byId = exported;
         harness.dataSource.all = Collections.singletonList(dataSource());
         harness.group.all = Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build());
         harness.module.all = Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build());
@@ -67,6 +69,7 @@ public class ExportImportServiceTest {
         assertTrue("datasource coordinates travel for import-side matching",
                 json.contains("\"url\":\"jdbc:mysql://localhost:3306/x\""));
         assertTrue("SQL text travels with the assignment", json.contains("\"contextList\":[\"select 1\"]"));
+        assertTrue("the script timeout travels with the assignment", json.contains("\"scriptTimeoutSeconds\":9"));
         assertFalse("plaintext password must never leave the box while encryption is disabled",
                 json.contains("secret-pw"));
     }
@@ -158,6 +161,7 @@ public class ExportImportServiceTest {
         assertEquals(Collections.singletonList("select 1"), request.getContextList());
         assertEquals(NamingStrategyEnum.CAMEL_CASE, request.getNamingStrategy());
         assertEquals(Boolean.TRUE, request.getDollarAllowed());
+        assertEquals("the script timeout is handed to createAssignment", Long.valueOf(9L), request.getScriptTimeoutSeconds());
         assertEquals(CacheKeyTypeEnum.NONE, request.getCacheKeyType());
         assertEquals(1, request.getFormatMap().size());
         assertEquals(DataTypeFormatEnum.DATE, request.getFormatMap().get(0).getKey());
@@ -398,6 +402,7 @@ public class ExportImportServiceTest {
         model.setEngine(ExecuteEngineEnum.SQL);
         model.setNamingStrategy(NamingStrategyEnum.CAMEL_CASE);
         model.setDollarAllowed(Boolean.TRUE);
+        model.setScriptTimeoutSeconds(9L);
         model.setCacheKeyType(CacheKeyTypeEnum.NONE);
         Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
         formats.put(DataTypeFormatEnum.DATE, "yyyy-MM-dd");
