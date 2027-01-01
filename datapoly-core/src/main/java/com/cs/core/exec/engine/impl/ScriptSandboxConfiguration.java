@@ -830,6 +830,16 @@ public final class ScriptSandboxConfiguration {
         }
     }
 
+    /** The property as an int: the default when blank or not a number. */
+    static int intProperty(String key, int defaultValue) {
+        String value = getProperty(key, String.valueOf(defaultValue));
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
+
     static String getProperty(String key, String defaultValue) {
         try {
             Environment environment = SpringUtil.getBean(Environment.class);

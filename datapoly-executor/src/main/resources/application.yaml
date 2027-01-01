@@ -22,6 +22,10 @@ datapoly:
       timeout-seconds: ${DATAPOLY_SCRIPT_TIMEOUT_SECONDS:60}
       # 编译产物缓存（B1）：按脚本文本缓存编译后的类，有界 LRU、每条目独立 loader；0 = 关闭（每次执行都重新编译）
       cache-size: ${DATAPOLY_SCRIPT_CACHE_SIZE:256}
+      # 脚本线程池（B2）：留空取缺省（CPU 数 / 2×CPU / 队列 256），max 小于 core 时按 core；首次执行时构建并 INFO 一行，不动态调整
+      pool-core-size: ${DATAPOLY_SCRIPT_POOL_CORE_SIZE:}
+      pool-max-size: ${DATAPOLY_SCRIPT_POOL_MAX_SIZE:}
+      queue-capacity: ${DATAPOLY_SCRIPT_QUEUE_CAPACITY:}
     # 网关来源校验（S2）：仅信任白名单网段/地址的转发；auth-token 需与 gateway 一致
     gateway:
       enabled: ${DATAPOLY_EXECUTOR_GATEWAY_ENABLED:true}

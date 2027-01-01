@@ -17,6 +17,7 @@ import com.cs.core.exec.module.*;
 import com.cs.persistence.entity.ApiContextEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import groovy.lang.*;
+import lombok.extern.slf4j.Slf4j;
 import org.codehaus.groovy.control.CompilationFailedException;
 import org.codehaus.groovy.runtime.InvokerHelper;
 import org.slf4j.MDC;
@@ -26,7 +27,12 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
+@Slf4j
 public class ScriptExecutorService extends AbstractExecutorEngine {
+
+    private static final String KEY_POOL_CORE_SIZE = "datapoly.executor.script.pool-core-size";
+    private static final String KEY_POOL_MAX_SIZE = "datapoly.executor.script.pool-max-size";
+    private static final String KEY_QUEUE_CAPACITY = "datapoly.executor.script.queue-capacity";
 
     public static List<ScriptEditorCompletion> syntax = new ArrayList<>();
     public static List<Class> modules = Arrays.asList(
@@ -110,19 +116,34 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
 
     /**
      * Dedicated bounded thread pool for script execution: provides execution timeout and interruption via Future.get(timeout) (S1).
-     * Rejects when the queue is full to prevent script pile-up from exhausting request threads.
+     * Rejects when the queue is full to prevent script pile-up from exhausting request threads. Built on first use
+     * from {@code datapoly.executor.script.pool-core-size / pool-max-size / queue-capacity}, which default to the
+     * processor count, twice that and 256; the configuration is read once, the pool is never resized.
      */
-    private static final ExecutorService SCRIPT_EXECUTOR = new ThreadPoolExecutor(
-            Runtime.getRuntime().availableProcessors(),
-            2 * Runtime.getRuntime().availableProcessors(),
-            60L,
-            TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(256),
-            SCRIPT_THREAD_FACTORY,
-            new ThreadPoolExecutor.AbortPolicy());
+    private static volatile ThreadPoolExecutor scriptExecutor;
 
-    static {
-        ((ThreadPoolExecutor) SCRIPT_EXECUTOR).allowCoreThreadTimeOut(true);
+    static ThreadPoolExecutor scriptExecutor() {
+        if (null == scriptExecutor) {
+            synchronized (ScriptExecutorService.class) {
+                if (null == scriptExecutor) {
+                    scriptExecutor = buildScriptExecutor();
+                }
+            }
+        }
+        return scriptExecutor;
+    }
+
+    private static ThreadPoolExecutor buildScriptExecutor() {
+        int processors = Runtime.getRuntime().availableProcessors();
+        int coreSize = Math.max(1, ScriptSandboxConfiguration.intProperty(KEY_POOL_CORE_SIZE, processors));
+        // a maximum under the core size is not a smaller pool but an invalid one: the core size wins
+        int maxSize = Math.max(coreSize, ScriptSandboxConfiguration.intProperty(KEY_POOL_MAX_SIZE, 2 * processors));
+        int queueCapacity = Math.max(1, ScriptSandboxConfiguration.intProperty(KEY_QUEUE_CAPACITY, 256));
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(coreSize, maxSize, 60L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(queueCapacity), SCRIPT_THREAD_FACTORY, new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        log.info("Script thread pool built: core={}, max={}, queue capacity={}", coreSize, maxSize, queueCapacity);
+        return executor;
     }
 
     public ScriptExecutorService(HikariDataSource dataSource, ProductTypeEnum productType) {
@@ -185,7 +206,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             // script's own log/db lines (ExecuteSQL above all) are filed under the request they belong to
             final String traceId = MDC.get(Constants.TRACE_ID_MDC_KEY);
             try {
-                future = SCRIPT_EXECUTOR.submit(() -> {
+                future = scriptExecutor().submit(() -> {
                     try {
                         DebugExecuteLogger.adopt(debugRecords);
                         if (null != traceId) {

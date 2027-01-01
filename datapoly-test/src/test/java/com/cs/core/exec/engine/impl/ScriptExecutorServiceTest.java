@@ -39,6 +39,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.cs.testing.ReflectionTestSupport.setField;
@@ -272,6 +273,52 @@ public class ScriptExecutorServiceTest {
             Assert.fail("runtime error must propagate");
         } catch (IllegalStateException e) {
             Assert.assertEquals("boom", e.getMessage());
+        }
+    }
+
+    /** The pool is built once from datapoly.executor.script.pool-*: a second call hands back the same pool. */
+    @Test
+    public void thePoolIsBuiltFromTheConfigurationOnce() throws Exception {
+        ThreadPoolExecutor previous = ScriptExecutorService.scriptExecutor();
+        setStatic(ScriptExecutorService.class, "scriptExecutor", null);
+        try {
+            Map<String, String> properties = new HashMap<>();
+            properties.put("datapoly.executor.script.pool-core-size", "1");
+            properties.put("datapoly.executor.script.pool-max-size", "3");
+            properties.put("datapoly.executor.script.queue-capacity", "2");
+            ThreadPoolExecutor built;
+            try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
+                built = ScriptExecutorService.scriptExecutor();
+                Assert.assertSame("built once", built, ScriptExecutorService.scriptExecutor());
+            }
+            Assert.assertEquals(1, built.getCorePoolSize());
+            Assert.assertEquals(3, built.getMaximumPoolSize());
+            Assert.assertEquals(2, built.getQueue().remainingCapacity());
+            built.shutdown();
+        } finally {
+            setStatic(ScriptExecutorService.class, "scriptExecutor", previous);
+        }
+    }
+
+    /** A maximum under the core size is not a smaller pool but an invalid one: the core size wins. */
+    @Test
+    public void aMaximumBelowTheCoreSizeIsRaisedToIt() throws Exception {
+        ThreadPoolExecutor previous = ScriptExecutorService.scriptExecutor();
+        setStatic(ScriptExecutorService.class, "scriptExecutor", null);
+        try {
+            Map<String, String> properties = new HashMap<>();
+            properties.put("datapoly.executor.script.pool-core-size", "4");
+            properties.put("datapoly.executor.script.pool-max-size", "2");
+            properties.put("datapoly.executor.script.queue-capacity", "not a number");
+            ThreadPoolExecutor built;
+            try (Registration ignored = HutoolSpringStub.install(HutoolSpringStub.environment(properties))) {
+                built = ScriptExecutorService.scriptExecutor();
+            }
+            Assert.assertEquals(4, built.getMaximumPoolSize());
+            Assert.assertEquals("a value that is not a number falls back to the default", 256, built.getQueue().remainingCapacity());
+            built.shutdown();
+        } finally {
+            setStatic(ScriptExecutorService.class, "scriptExecutor", previous);
         }
     }
 
