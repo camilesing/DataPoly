@@ -161,6 +161,16 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals(42, run("return 6 * 7"));
     }
 
+    /** A second run of the same text is served from the compile cache: one new entry the first time, none after. */
+    @Test
+    public void theSameScriptIsCompiledOnceAndServedFromTheCacheAfterwards() {
+        long before = ScriptClassCache.shared().size();
+        Assert.assertEquals("first run compiles", "cache-probe", run("return 'cache-probe'"));
+        Assert.assertEquals("one entry for the new text", before + 1, ScriptClassCache.shared().size());
+        Assert.assertEquals("second run is served from the cache", "cache-probe", run("return 'cache-probe'"));
+        Assert.assertEquals("no second entry for a text the cache holds", before + 1, ScriptClassCache.shared().size());
+    }
+
     @Test
     public void requestParametersAreBoundAsScriptVariables() {
         Map<String, Object> params = new HashMap<>();

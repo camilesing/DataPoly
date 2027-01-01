@@ -452,7 +452,8 @@ public final class ScriptSandboxConfiguration {
         return compilerConfiguration;
     }
 
-    private static void installRuntimeGuards() {
+    /** The runtime metaclass guards an executing script runs under; the shells install them, so does a cached class. */
+    static void installRuntimeGuards() {
         if (runtimeCommandGuardInstalled) {
             return;
         }
@@ -829,7 +830,7 @@ public final class ScriptSandboxConfiguration {
         }
     }
 
-    private static String getProperty(String key, String defaultValue) {
+    static String getProperty(String key, String defaultValue) {
         try {
             Environment environment = SpringUtil.getBean(Environment.class);
             String value = environment.getProperty(key);

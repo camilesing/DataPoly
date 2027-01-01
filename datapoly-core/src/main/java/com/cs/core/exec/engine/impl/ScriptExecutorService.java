@@ -18,6 +18,7 @@ import com.cs.persistence.entity.ApiContextEntity;
 import com.zaxxer.hikari.HikariDataSource;
 import groovy.lang.*;
 import org.codehaus.groovy.control.CompilationFailedException;
+import org.codehaus.groovy.runtime.InvokerHelper;
 import org.slf4j.MDC;
 import org.springframework.core.env.Environment;
 
@@ -169,7 +170,13 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             params.forEach((k, v) -> binding.setProperty(k, v));
             varModuleList.forEach(m -> binding.setProperty(getModuleVarName(m), m));
 
-            GroovyShell groovyShell = ScriptSandboxConfiguration.createGroovyShell(binding);
+            // the script's class comes from the compile cache (compiled in the pool thread, so a slow compile
+            // counts against the timeout like the script itself); a cached class runs under the same runtime
+            // guards the shells installed on every execution
+            ScriptClassCache classCache = ScriptClassCache.shared();
+            if (ScriptSandboxConfiguration.isSandboxEnabled()) {
+                ScriptSandboxConfiguration.installRuntimeGuards();
+            }
             Future<Object> future = null;
             // the debug panel's records live in a ThreadLocal on the request thread; hand the list
             // to the pool thread, otherwise log/db modules append to nothing and the panel stays empty
@@ -184,7 +191,8 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         if (null != traceId) {
                             MDC.put(Constants.TRACE_ID_MDC_KEY, traceId);
                         }
-                        return (Object) groovyShell.evaluate(entity.getSqlText());
+                        Class<?> scriptClass = classCache.compile(entity.getSqlText());
+                        return (Object) InvokerHelper.createScript(scriptClass, binding).run();
                     } finally {
                         // same thread that began the transaction: releases pooled connections of
                         // scripts that never called tx.commit()/tx.rollback()

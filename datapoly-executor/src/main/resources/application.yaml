@@ -20,6 +20,8 @@ datapoly:
     script:
       sandbox-enabled: ${DATAPOLY_SCRIPT_SANDBOX_ENABLED:true}
       timeout-seconds: ${DATAPOLY_SCRIPT_TIMEOUT_SECONDS:60}
+      # 编译产物缓存（B1）：按脚本文本缓存编译后的类，有界 LRU、每条目独立 loader；0 = 关闭（每次执行都重新编译）
+      cache-size: ${DATAPOLY_SCRIPT_CACHE_SIZE:256}
     # 网关来源校验（S2）：仅信任白名单网段/地址的转发；auth-token 需与 gateway 一致
     gateway:
       enabled: ${DATAPOLY_EXECUTOR_GATEWAY_ENABLED:true}
