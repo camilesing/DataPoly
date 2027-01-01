@@ -115,6 +115,8 @@ return res.body
 | `http.method(method)` | the method, GET by default |
 | `http.body(obj)` | request body |
 | `http.contentType(type)` | Content-Type |
+| `http.timeout(connectMs, readMs)` | connect / read timeouts in milliseconds, for this request only; default 2 s / 60 s; 0 = no limit |
+| `http.basicAuth(user, pass)` | HTTP Basic authorization header (replaces an `Authorization` set before) |
 | `http.expectBytes()` / `http.expectString()` | answer as `byte[]` / `String`; by default the body is parsed as JSON |
 | `http.get()` / `post()` / `put()` / `delete()` / `execute()` | send; answer a `ResponseEntity` |
 

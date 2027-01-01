@@ -42,24 +42,43 @@ import java.net.UnknownHostException;
 @Slf4j
 public class AlarmHttpRequestFactory extends HttpComponentsClientHttpRequestFactory {
 
-    private int connectTimeout = 2 * 1000;
-    private int socketTimeout = 60 * 1000;
-    private int connectionRequestTimeout = 60 * 1000;
-    private int maxConnectionSize = 20;
-    private int maxPerRoute = 2;
+    /** The defaults: two seconds to connect, sixty to answer, sixty to get a pooled connection. */
+    static final int DEFAULT_CONNECT_TIMEOUT = 2 * 1000;
+    static final int DEFAULT_RESPONSE_TIMEOUT = 60 * 1000;
+
+    private final int connectTimeout;
+    private final int socketTimeout;
+    private final int connectionRequestTimeout = 60 * 1000;
+    private final int maxConnectionSize = 20;
+    private final int maxPerRoute = 2;
 
     public AlarmHttpRequestFactory() {
         this(false);
     }
 
     private AlarmHttpRequestFactory(boolean judgeResolvedAddresses) {
+        this(judgeResolvedAddresses, DEFAULT_CONNECT_TIMEOUT, DEFAULT_RESPONSE_TIMEOUT);
+    }
+
+    private AlarmHttpRequestFactory(boolean judgeResolvedAddresses, int connectTimeout, int responseTimeout) {
         super();
+        this.connectTimeout = connectTimeout;
+        this.socketTimeout = responseTimeout;
         init(judgeResolvedAddresses);
     }
 
     /** The client of the alarm webhook: the endpoint guard also judges the addresses a hostname resolves to. */
     public static AlarmHttpRequestFactory forWebhook() {
         return new AlarmHttpRequestFactory(true);
+    }
+
+    /**
+     * The client of a script's {@code http} module with the timeouts the script named
+     * ({@code http.timeout(connectMs, readMs)}): the same client as the default one otherwise — JVM TLS trust,
+     * redirect rule, pool sizes. Each factory owns a connection pool, so the module keeps one per timeout pair.
+     */
+    public static AlarmHttpRequestFactory withTimeouts(int connectTimeoutMs, int responseTimeoutMs) {
+        return new AlarmHttpRequestFactory(false, connectTimeoutMs, responseTimeoutMs);
     }
 
     private void init(boolean judgeResolvedAddresses) {

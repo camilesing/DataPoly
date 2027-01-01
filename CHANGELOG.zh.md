@@ -17,6 +17,7 @@
 
 - Groovy 编辑器边写边校验：停顿 500 ms 后（点「校验」或 Cmd/Ctrl-S 则立即）经 `POST {V1}/assignment/script/validate` 在沙箱下编译脚本，结果画成 lint 诊断——沙箱拒绝是在出错表达式上的警告并附兼容写法（`.class` 改 instanceof、http 响应用 `def` 接、Map 的键用 `map['class']`），语法错误是 error。
 - 脚本 `db` 模块：`selectAll / selectOne / selectCount / insert / update / delete` 增加末尾的 `Map<String, Object> bindings` 重载（`#{name}` 先从 bindings 取、再从请求参数取；请求参数本身不变，循环里传计算值不必再 `req.setParam`）；`db.batchUpdate(sql, List<List> paramRows)` 是真正的 JDBC 批量，单事务内原子——任一行失败整批回滚，在脚本事务内则并入外层事务——与 `batchUpdate(List<String>)` 的非原子不同；`db.beginTx([isolation:, propagation:, readOnly:])` 按枚举名开启事务（不区分大小写；未知选项或非法值是参数错误）。
+- 脚本 `http` 模块：`timeout(connectMs, readMs)` 指定单个请求的连接 / 读超时（缺省 2 秒 / 60 秒，0 = 不限；每个超时组合一个客户端、有界缓存），`basicAuth(user, pass)` 设置 HTTP Basic 的 `Authorization` 头——与 builder 其它选项一样只作用于本次请求，`connect(url)` 派生的新模块不继承。
 - 脚本模块：`log.info/warn/error(message, args…)` 写服务端日志（不进调试面板，`print` 语义不变），行首带接口标识；`req.getParam(name)` / `req.hasParam(name)` 读请求参数；`ds.getDB(name)` 按唯一名称取数据源。
 - `GET {V1}/assignment/completions` 返回目录：`items`（原扁平列表）、`modules`（各模块的方法、参数、返回类型与说明）与 `snippets`。编辑器在模块点号之后（`db.`）只提示该模块方法，返回类型作 detail、签名进提示框，方法插入后光标落在括号内，常用方法靠前。
 

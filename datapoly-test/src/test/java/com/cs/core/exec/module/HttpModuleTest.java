@@ -6,7 +6,9 @@ import org.junit.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 import java.io.*;
 import java.net.InetAddress;
@@ -15,15 +17,18 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.net.Socket;
 import java.net.SocketException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Script-facing {@code http} module against a minimal loopback HTTP server: builder state
  * (params/data/headers/body/content type), the GET/POST/PUT/DELETE entry points, response
- * type expectations, query-string assembly rules and error-status propagation. The module
- * is intentionally not a Spring bean; each instance is per-execution state.
+ * type expectations, query-string assembly rules, error-status propagation, the per-request timeouts
+ * (a slow loopback answer) and HTTP Basic authentication. The module is intentionally not a Spring bean; each
+ * instance is per-execution state.
  */
 public class HttpModuleTest {
 
@@ -43,6 +48,8 @@ public class HttpModuleTest {
         volatile String status = "200 OK";
         volatile String contentType = "text/plain; charset=UTF-8";
         volatile byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+        /** Milliseconds the server waits before it answers; a read timeout shorter than this must trip. */
+        volatile long responseDelayMs;
 
         LocalHttpServer() throws IOException {
             serverSocket = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
@@ -64,7 +71,10 @@ public class HttpModuleTest {
                 try (Socket socket = serverSocket.accept()) {
                     handle(socket);
                 } catch (SocketException e) {
-                    return; // closed by shutdown()
+                    if (serverSocket.isClosed()) {
+                        return; // closed by close()
+                    }
+                    // a client that gave up on a request (a read timeout): its connection is dead, the server is not
                 } catch (IOException e) {
                     // tolerate client-side aborts
                 }
@@ -114,6 +124,14 @@ public class HttpModuleTest {
             }
             requests.add(captured);
             byte[] payload = body;
+            if (responseDelayMs > 0) {
+                try {
+                    Thread.sleep(responseDelayMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
             OutputStream out = socket.getOutputStream();
             String head = "HTTP/1.1 " + status + "\r\n"
                     + "Content-Type: " + contentType + "\r\n"
@@ -447,6 +465,126 @@ public class HttpModuleTest {
                         .toASCIIString());
         Assert.assertEquals("http://127.0.0.1:9/svc?q=a%20b",
                 HttpModule.appendQuery(URI.create("http://127.0.0.1:9/svc"), "q=a%20b").toASCIIString());
+    }
+
+    // ----------------------------------------------------------- timeouts and authentication (C4)
+
+    /** The Authorization header HTTP Basic authentication sends for the pair, in the given charset. */
+    private static String basic(String username, String password, Charset charset) {
+        return "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(charset));
+    }
+
+    /** The texts of the whole cause chain: which timeout tripped is in there, whatever the client's exception class. */
+    private static String causesOf(Throwable failure) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable cause = failure; null != cause; cause = cause.getCause()) {
+            text.append(cause.getClass().getName()).append(':').append(cause.getMessage()).append(' ');
+        }
+        return text.toString();
+    }
+
+    @Test
+    public void timeoutAppliesTheReadTimeoutToThisRequestOnly() {
+        // the server answers after 400 ms: a read timeout of 150 ms trips, the default client (60 s) waits it out
+        server.responseDelayMs = 400;
+        HttpModule module = new HttpModule(server.url()).timeout(100, 150).expectString();
+        long started = System.nanoTime();
+        try {
+            module.get();
+            Assert.fail("an answer slower than the read timeout must fail the request");
+        } catch (ResourceAccessException expected) {
+            Assert.assertTrue("the read timeout must be what ended the call: " + causesOf(expected),
+                    causesOf(expected).toLowerCase(Locale.ROOT).contains("timed out")
+                            || causesOf(expected).toLowerCase(Locale.ROOT).contains("timeout"));
+        }
+        Assert.assertTrue("and it ended after the read timeout, not the default 60 s",
+                (System.nanoTime() - started) < TimeUnit.SECONDS.toNanos(5));
+
+        // the default client is untouched: the same slow answer is waited for
+        Assert.assertEquals("ok", new HttpModule(server.url()).expectString().get().getBody());
+        // and the module that timed out did not leak its timeouts into the module connect() hands out
+        Assert.assertEquals("ok", module.connect(server.url()).expectString().get().getBody());
+        // while its own request keeps the timeouts it named
+        server.responseDelayMs = 400;
+        try {
+            module.get();
+            Assert.fail("the named timeouts stay with the request that named them");
+        } catch (ResourceAccessException expected) {
+            // the same read timeout on the same module
+        }
+    }
+
+    @Test
+    public void aTimeoutThatIsNotReachedLetsTheAnswerThrough() {
+        server.responseDelayMs = 150;
+        ResponseEntity<?> entity = new HttpModule(server.url()).timeout(100, 5000).expectString().get();
+        Assert.assertEquals("ok", entity.getBody());
+    }
+
+    @Test
+    public void theSameTimeoutPairSharesOneClientAndAnotherPairGetsAnother() throws Exception {
+        HttpModule first = new HttpModule(server.url()).timeout(100, 5000);
+        HttpModule second = new HttpModule(server.url()).timeout(100, 5000);
+        HttpModule other = new HttpModule(server.url()).timeout(300, 5000);
+        java.lang.reflect.Field templates = HttpModule.class.getDeclaredField("TIMED_TEMPLATES");
+        templates.setAccessible(true);
+        com.google.common.cache.Cache<String, RestTemplate> cache =
+                (com.google.common.cache.Cache<String, RestTemplate>) templates.get(null);
+        Assert.assertSame("one client per timeout pair", first.template(), second.template());
+        Assert.assertNotSame("another pair, another client", first.template(), other.template());
+        Assert.assertSame(first.template(), cache.getIfPresent("100/5000"));
+        Assert.assertEquals("the default client is none of them", HttpModule.template, new HttpModule().template());
+    }
+
+    @Test
+    public void negativeTimeoutsAreArgumentErrors() {
+        try {
+            new HttpModule(server.url()).timeout(-1, 100);
+            Assert.fail("a negative connect timeout must be refused");
+        } catch (com.cs.common.exception.CommonException e) {
+            Assert.assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        try {
+            new HttpModule(server.url()).timeout(100, -1);
+            Assert.fail("a negative read timeout must be refused");
+        } catch (com.cs.common.exception.CommonException e) {
+            Assert.assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+    }
+
+    @Test
+    public void basicAuthSendsTheAuthorizationHeaderAndReplacesAnEarlierOne() {
+        // the pair of RFC 7617's example, and the header the RFC prints for it
+        new HttpModule(server.url()).basicAuth("aladdin", "opensesame").expectString().get();
+        Assert.assertEquals("Basic YWxhZGRpbjpvcGVuc2VzYW1l", server.requests().get(0).headers.get("authorization"));
+        Assert.assertEquals(basic("aladdin", "opensesame", StandardCharsets.UTF_8), "Basic YWxhZGRpbjpvcGVuc2VzYW1l");
+        // a password with a colon and a non-ASCII character: the pair is encoded as ISO-8859-1, Spring's default
+        // (RFC 7617's legacy charset; an ASCII pair is the same in any charset)
+        new HttpModule(server.url()).basicAuth("a", "b:p\u00e4ss").expectString().get();
+        Assert.assertEquals(basic("a", "b:p\u00e4ss", StandardCharsets.ISO_8859_1),
+                server.requests().get(1).headers.get("authorization"));
+        Assert.assertEquals("Basic YTpiOnDkc3M=", basic("a", "b:p\u00e4ss", StandardCharsets.ISO_8859_1));
+        // a user name with a colon cannot be sent as Basic authentication: refused as an argument error, not sent
+        try {
+            new HttpModule(server.url()).basicAuth("a:b", "pw");
+            Assert.fail("a user name with a colon must be refused");
+        } catch (com.cs.common.exception.CommonException e) {
+            Assert.assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        // an Authorization header set before is replaced, not doubled
+        new HttpModule(server.url()).header("Authorization", "Bearer t").basicAuth("aladdin", "opensesame").expectString().get();
+        Assert.assertEquals(basic("aladdin", "opensesame", StandardCharsets.ISO_8859_1),
+                server.requests().get(2).headers.get("authorization"));
+    }
+
+    @Test
+    public void basicAuthWithoutACredentialIsAnArgumentError() {
+        try {
+            new HttpModule(server.url()).basicAuth("user", null);
+            Assert.fail("a missing password must be refused");
+        } catch (com.cs.common.exception.CommonException e) {
+            Assert.assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
     }
 
     @Test

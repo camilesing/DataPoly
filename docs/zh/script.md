@@ -115,6 +115,8 @@ return res.body
 | `http.method(method)` | 请求方法，缺省 GET |
 | `http.body(obj)` | 请求体 |
 | `http.contentType(type)` | Content-Type |
+| `http.timeout(connectMs, readMs)` | 连接 / 读超时（毫秒），只作用于本次请求；缺省 2 秒 / 60 秒；0 = 不限 |
+| `http.basicAuth(user, pass)` | HTTP Basic 认证头（替换之前设置的 `Authorization`） |
 | `http.expectBytes()` / `http.expectString()` | 响应类型为 `byte[]` / `String`，缺省按 JSON 反序列化 |
 | `http.get()` / `post()` / `put()` / `delete()` / `execute()` | 发送，返回 `ResponseEntity` |
 
