@@ -319,6 +319,160 @@ public class DbVarModuleTest {
         }
     }
 
+
+    // ----------------------------------------------------------- bindings overloads (C3)
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void bindingsOverrideRequestParametersWithoutTouchingTheRequest() throws Exception {
+        params.put("minPrice", 7);
+        Map<String, Object> bindings = new HashMap<>();
+        bindings.put("minPrice", 4);
+        List<Map<String, Object>> rows = module().selectAll(
+                "SELECT item_name FROM t_item <where><if test=\"minPrice != null\"> price &gt;= #{minPrice}</if></where> ORDER BY id", bindings);
+        Assert.assertEquals("the binding wins over the request parameter", 3, rows.size());
+        Assert.assertEquals("the request parameter is untouched", 7, params.get("minPrice"));
+        // and the other calls still see the request parameter as it was
+        Assert.assertEquals(2, module().selectAll("SELECT item_name FROM t_item WHERE price >= #{minPrice}").size());
+        Assert.assertEquals(Integer.valueOf(2), module().selectCount("SELECT id FROM t_item WHERE price >= #{minPrice}"));
+    }
+
+    @Test
+    public void bindingsAddNamesTheRequestDidNotCarry() throws Exception {
+        Map<String, Object> bindings = new HashMap<>();
+        bindings.put("maxPrice", 5);
+        Assert.assertEquals(Integer.valueOf(1), module().selectCount(
+                "SELECT id FROM t_item <where><if test=\"maxPrice != null\"> price &lt;= #{maxPrice}</if></where>", bindings));
+        Assert.assertFalse("a binding never lands in the request", params.containsKey("maxPrice"));
+    }
+
+    @Test
+    public void everySelectAndWriteEntryPointTakesBindings() throws Exception {
+        Map<String, Object> id = new HashMap<>();
+        id.put("id", 3L);
+        Assert.assertEquals("cherry", module().selectOne("SELECT item_name FROM t_item WHERE id = #{id}", id).get("itemName"));
+        Map<String, Object> price = new HashMap<>();
+        price.put("price", 50);
+        Assert.assertEquals(1, module().update("UPDATE t_item SET price = #{price} WHERE item_name = 'apple'", price));
+        Map<String, Object> row = new HashMap<>();
+        row.put("name", "fig");
+        row.put("price", 5);
+        Assert.assertFalse(module().insert("INSERT INTO t_item(item_name, price) VALUES(#{name}, #{price})", row).isEmpty());
+        Map<String, Object> name = new HashMap<>();
+        name.put("name", "fig");
+        Assert.assertEquals(1, module().delete("DELETE FROM t_item WHERE item_name = #{name}", name));
+        Assert.assertEquals(3, count());
+        // empty or absent bindings are the request map itself
+        Assert.assertEquals(3, module().selectAll("SELECT item_name FROM t_item", new HashMap<String, Object>()).size());
+        Assert.assertEquals(3, module().selectAll("SELECT item_name FROM t_item", null).size());
+        Assert.assertEquals(Integer.valueOf(3), module().selectCount("SELECT id FROM t_item", null));
+        Assert.assertEquals("apple", module().selectOne("SELECT item_name FROM t_item WHERE id = 1", null).get("itemName"));
+        Assert.assertEquals(0, module().update("UPDATE t_item SET price = 1 WHERE 1 = 0", null));
+        Assert.assertEquals(0, module().delete("DELETE FROM t_item WHERE 1 = 0", null));
+    }
+
+    // ----------------------------------------------------------- row batch (C3)
+
+    @Test
+    public void batchUpdateRowsBindsEachRowAndReturnsTheSum() throws Exception {
+        List<List<?>> rows = Arrays.asList(Arrays.asList("egg", 1), Arrays.asList("fig", 2), Arrays.asList("kiwi", 3));
+        int affected = module().batchUpdate("INSERT INTO t_item(item_name, price) VALUES(#{name}, #{price})", rows);
+        Assert.assertEquals(3, affected);
+        Assert.assertEquals(6, count());
+        // a plain ? binds the same way, and dynamic tags still see the request parameters
+        params.put("tag", "x");
+        List<List<?>> more = Arrays.asList(Arrays.asList("mango", 5), Arrays.asList("plum", 6));
+        Assert.assertEquals(2, module().batchUpdate(
+                "INSERT INTO t_item(item_name, price) VALUES(?, ?) <!-- #{tag} -->", more));
+        Assert.assertEquals(8, count());
+    }
+
+    @Test
+    public void batchUpdateRowsRollBackAsAWholeWhenARowFails() throws Exception {
+        List<List<?>> rows = Arrays.asList(Arrays.asList(10L, "first", 1), Arrays.asList(1L, "clash", 1),
+                Arrays.asList(11L, "third", 1));
+        try {
+            module().batchUpdate("INSERT INTO t_item(id, item_name, price) VALUES(#{id}, #{name}, #{price})", rows);
+            Assert.fail("the row clashing with the fixture's primary key must fail the batch");
+        } catch (org.springframework.dao.DataAccessException expected) {
+            // the translated failure of the driver
+        }
+        Assert.assertEquals("neither the row before nor the one after the clash survives", 3, count());
+    }
+
+    @Test
+    public void batchUpdateRowsJoinAScriptTransaction() throws Exception {
+        List<List<?>> rows = Arrays.asList(Arrays.asList("egg", 1), Arrays.asList("fig", 2));
+        TxVarModule rolledBack = module().beginTx();
+        module().batchUpdate("INSERT INTO t_item(item_name, price) VALUES(#{name}, #{price})", rows);
+        rolledBack.rollback();
+        Assert.assertEquals("committed with the script transaction, so rolled back with it", 3, count());
+        TxVarModule committed = module().beginTx();
+        module().batchUpdate("INSERT INTO t_item(item_name, price) VALUES(#{name}, #{price})", rows);
+        committed.commit();
+        Assert.assertEquals(5, count());
+    }
+
+    @Test
+    public void emptyBatchUpdateRowsRunNothing() throws Exception {
+        Assert.assertEquals(0, module().batchUpdate("INSERT INTO t_item(item_name) VALUES('x')", Collections.emptyList()));
+        Assert.assertEquals(0, module().batchUpdate("INSERT INTO t_item(item_name) VALUES('x')", null));
+        Assert.assertEquals(3, count());
+    }
+
+    @Test
+    public void batchUpdateRowsGoThroughTheDollarGuardLikeEveryOtherEntry() throws Exception {
+        DbVarModule guarded = module(ProductTypeEnum.MYSQL, NamingStrategyEnum.CAMEL_CASE, true, false);
+        try {
+            guarded.batchUpdate("INSERT INTO t_item(item_name) VALUES('${x}')",
+                    Collections.singletonList(Collections.singletonList("a")));
+            Assert.fail("${} must be blocked when dollar substitution is not allowed");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INTERNAL_ERROR, e.getCode());
+        }
+        Assert.assertEquals(3, count());
+    }
+
+    // ----------------------------------------------------------- beginTx options (C3)
+
+    @Test
+    public void beginTxOptionsReachTheTransactionAndBadOnesAreArgumentErrors() throws Exception {
+        TxVarModule serializable = module().beginTx(Collections.singletonMap("isolation", "SERIALIZABLE"));
+        Assert.assertEquals(Connection.TRANSACTION_SERIALIZABLE, isolationOfTheTransactionsConnection());
+        serializable.rollback();
+        // the no-options handle keeps what it always had
+        TxVarModule plain = module().beginTx();
+        Assert.assertEquals(Connection.TRANSACTION_READ_COMMITTED, isolationOfTheTransactionsConnection());
+        plain.rollback();
+
+        List<Map<String, Object>> refused = new ArrayList<>();
+        refused.add(Collections.singletonMap("isolation", "BOGUS"));
+        refused.add(Collections.singletonMap("propagation", 42));
+        refused.add(Collections.singletonMap("readOnly", "yes"));
+        refused.add(Collections.singletonMap("isolationLevel", "SERIALIZABLE"));
+        for (Map<String, Object> bad : refused) {
+            try {
+                module().beginTx(bad);
+                Assert.fail("must be refused: " + bad);
+            } catch (CommonException e) {
+                Assert.assertEquals(bad.toString(), ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            }
+        }
+        // a refused call opened nothing: the cleanup finds no transaction, and the pool is as it was
+        TxVarModule.rollbackLeftoversOnCurrentThread();
+        Assert.assertEquals(Connection.TRANSACTION_READ_COMMITTED, isolationOfTheTransactionsConnection());
+    }
+
+    /** The isolation of the connection bound to this thread by an open transaction, read through Spring's own lookup. */
+    private int isolationOfTheTransactionsConnection() throws SQLException {
+        Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            return connection.getTransactionIsolation();
+        } finally {
+            org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+    }
+
     @Test
     public void multiDialectPageWrapsConnectionFailure() throws Exception {
         // a closed pool makes the dialect-probe connection fail: wrapped as RuntimeException

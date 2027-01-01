@@ -37,7 +37,20 @@ Every object a script can use is a pre-bound variable. The tables follow the `@C
 | `db.update(sqlOrXml)` | same | `int` affected rows | update |
 | `db.delete(sqlOrXml)` | same | `int` | delete |
 | `db.batchUpdate(List<String>)` | list of statements | `int` | one statement after another, **not in one transaction, not atomic** |
+| `db.batchUpdate(sqlOrXml, List<List> paramRows)` | one statement with rows of values | `int` | **true batch**: atomic in one transaction, a failing row rolls the whole batch back; inside a script transaction it joins it |
 | `db.beginTx()` | — | `tx` | begin a transaction, see below |
+| `db.beginTx(Map options)` | `isolation` / `propagation` / `readOnly`, each optional | `tx` | begin under the named options; an invalid value is an argument error |
+
+`selectAll / selectOne / selectCount / insert / update / delete` each have a second overload with a trailing `Map<String, Object> bindings` argument: `#{name}` resolves from the bindings first and the request parameters second. The bindings are a copy — `req` and the request parameters stay as they were, so a loop passes its computed values without `req.setParam`:
+
+```groovy
+for (id in [1, 2]) {
+    def user = db.selectOne('select * from t_user where id = #{id}', [id: id])
+}
+// one statement, many rows: the batch is atomic — one failing row rolls all of them back
+def inserted = db.batchUpdate('insert into t_order(user_id, amount) values(#{userId}, #{amount})',
+        [[1, 10], [2, 20], [3, 30]])
+```
 
 ### `tx` — transactions
 
@@ -60,7 +73,11 @@ try {
 }
 ```
 
-Isolation level and propagation are the datasource's defaults.
+Without options the isolation level is READ_COMMITTED and the propagation REQUIRED. `db.beginTx(options)` names them: `isolation` is `READ_UNCOMMITTED` / `READ_COMMITTED` / `REPEATABLE_READ` / `SERIALIZABLE` / `DEFAULT` (the datasource's own), `propagation` is `REQUIRED` / `SUPPORTS` / `MANDATORY` / `REQUIRES_NEW` / `NOT_SUPPORTED` / `NEVER` / `NESTED`, `readOnly` is `true` / `false` (the connection is set read-only and the database refuses writes). Names are case-insensitive and may carry the `ISOLATION_` / `PROPAGATION_` prefix of the Spring constants; another key or value is an argument error — a typo never opens a transaction at a level nobody asked for.
+
+```groovy
+def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
+```
 
 ### `ds` — another datasource
 

@@ -37,7 +37,20 @@ SQL 文本里用 `#{name}` 绑定请求参数（与 SQL 引擎一致，支持 My
 | `db.update(sqlOrXml)` | 同上 | `int` 受影响行数 | 更新 |
 | `db.delete(sqlOrXml)` | 同上 | `int` | 删除 |
 | `db.batchUpdate(List<String>)` | SQL 列表 | `int` | 逐条批量执行，**不在同一事务内、非原子** |
+| `db.batchUpdate(sqlOrXml, List<List> paramRows)` | 一条语句 + 多行参数 | `int` | **真批量**：单事务内原子，任一行失败整批回滚；在脚本事务内调用则并入外层事务 |
 | `db.beginTx()` | — | `tx` | 开启事务，见下节 |
+| `db.beginTx(Map options)` | `isolation` / `propagation` / `readOnly`，均可选 | `tx` | 按选项开启事务，非法值报参数错误 |
+
+`selectAll / selectOne / selectCount / insert / update / delete` 都有第二个重载：末尾多传一个 `Map<String,Object> bindings`，`#{name}` 先从 bindings 取、再从请求参数取。它是复制出来的参数表，`req` 与请求参数本身不变——循环里传计算值不必再 `req.setParam`：
+
+```groovy
+for (id in [1, 2]) {
+    def user = db.selectOne('select * from t_user where id = #{id}', [id: id])
+}
+// 一条语句多行参数：整批原子，任一行失败全部回滚
+def inserted = db.batchUpdate('insert into t_order(user_id, amount) values(#{userId}, #{amount})',
+        [[1, 10], [2, 20], [3, 30]])
+```
 
 ### `tx`——事务
 
@@ -60,7 +73,11 @@ try {
 }
 ```
 
-隔离级别与传播行为是固定的（取数据源默认值）。
+不带选项时隔离级别是 READ_COMMITTED、传播行为是 REQUIRED。`db.beginTx(options)` 可按名指定：`isolation` 取 `READ_UNCOMMITTED` / `READ_COMMITTED` / `REPEATABLE_READ` / `SERIALIZABLE` / `DEFAULT`（数据源默认），`propagation` 取 `REQUIRED` / `SUPPORTS` / `MANDATORY` / `REQUIRES_NEW` / `NOT_SUPPORTED` / `NEVER` / `NESTED`，`readOnly` 取 `true` / `false`（连接被置为只读，由数据库拒绝写入）。名称不区分大小写、可带 Spring 常量的 `ISOLATION_` / `PROPAGATION_` 前缀；写了别的键或值是参数错误，不会悄悄按默认值开事务。
+
+```groovy
+def tx = db.beginTx([isolation: 'SERIALIZABLE', readOnly: true])
+```
 
 ### `ds`——其它数据源
 

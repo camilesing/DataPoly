@@ -6,9 +6,13 @@ import com.cs.testing.fixtures.H2TestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
 
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Transaction handle of the script engine ({@code db.beginTx()}): DataSourceTransactionManager
@@ -128,5 +132,88 @@ public class TxVarModuleTest {
         } finally {
             shortLived.close();
         }
+    }
+
+    // ----------------------------------------------------------- options of db.beginTx(Map) (C3)
+
+    @Test
+    public void definitionOfNamesIsolationPropagationAndReadOnly() {
+        TransactionDefinition defaults = TxVarModule.definitionOf(null);
+        Assert.assertEquals(TransactionDefinition.ISOLATION_READ_COMMITTED, defaults.getIsolationLevel());
+        Assert.assertEquals(TransactionDefinition.PROPAGATION_REQUIRED, defaults.getPropagationBehavior());
+        Assert.assertFalse(defaults.isReadOnly());
+        // an empty map is the no-options definition as well
+        Assert.assertEquals(defaults.getIsolationLevel(), TxVarModule.definitionOf(new HashMap<String, Object>()).getIsolationLevel());
+
+        Map<String, Object> options = new HashMap<>();
+        options.put("isolation", "ISOLATION_REPEATABLE_READ"); // the constant's prefix is optional
+        options.put("propagation", "requires_new");             // and the name is case-insensitive
+        options.put("readOnly", "TRUE");
+        TransactionDefinition definition = TxVarModule.definitionOf(options);
+        Assert.assertEquals(TransactionDefinition.ISOLATION_REPEATABLE_READ, definition.getIsolationLevel());
+        Assert.assertEquals(TransactionDefinition.PROPAGATION_REQUIRES_NEW, definition.getPropagationBehavior());
+        Assert.assertTrue(definition.isReadOnly());
+
+        // a null value leaves the default it found
+        options.put("isolation", null);
+        Assert.assertEquals(TransactionDefinition.ISOLATION_READ_COMMITTED,
+                TxVarModule.definitionOf(options).getIsolationLevel());
+        options.put("isolation", "DEFAULT");
+        Assert.assertEquals(TransactionDefinition.ISOLATION_DEFAULT, TxVarModule.definitionOf(options).getIsolationLevel());
+    }
+
+    @Test
+    public void theDefinitionReachesTheConnectionOfTheOpenTransaction() throws Exception {
+        Map<String, Object> options = new HashMap<>();
+        options.put("isolation", "SERIALIZABLE");
+        TxVarModule tx = new TxVarModule(dataSource, TxVarModule.definitionOf(options));
+        Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            Assert.assertEquals(Connection.TRANSACTION_SERIALIZABLE, connection.getTransactionIsolation());
+        } finally {
+            org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+        tx.rollback();
+    }
+
+    @Test
+    public void aReadOnlyTransactionMarksItsConnectionReadOnly() throws Exception {
+        // what readOnly does: the transaction's connection is set read-only and the database enforces it (MySQL and
+        // PostgreSQL refuse a write in such a transaction). Spring's JdbcTemplate no longer checks, and H2 does not
+        // either, so what can be pinned here is the mode of the bound connection itself.
+        Map<String, Object> options = new HashMap<>();
+        options.put("readOnly", true);
+        TxVarModule readOnly = new TxVarModule(dataSource, TxVarModule.definitionOf(options));
+        Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            Assert.assertTrue(connection.isReadOnly());
+        } finally {
+            org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+        readOnly.rollback();
+        // and the default handle is a read-write connection, like before
+        TxVarModule plain = new TxVarModule(dataSource);
+        connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            Assert.assertFalse(connection.isReadOnly());
+        } finally {
+            org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+        plain.rollback();
+    }
+
+    @Test
+    public void requiresNewInsideAnOpenTransactionCommitsOnItsOwn() {
+        TxVarModule outer = new TxVarModule(dataSource);
+        jdbcTemplate.update("INSERT INTO t_tx(name) VALUES ('outer-undone')");
+        Map<String, Object> options = new HashMap<>();
+        options.put("propagation", "REQUIRES_NEW");
+        TxVarModule inner = new TxVarModule(dataSource, TxVarModule.definitionOf(options));
+        jdbcTemplate.update("INSERT INTO t_tx(name) VALUES ('inner-kept')");
+        inner.commit();
+        outer.rollback();
+        // count() runs once the outer handle released its connection: a fresh one sees only the committed inner writes
+        Assert.assertEquals(Integer.valueOf(1), count());
+        Assert.assertEquals("inner-kept", jdbcTemplate.queryForObject("SELECT name FROM t_tx", String.class));
     }
 }

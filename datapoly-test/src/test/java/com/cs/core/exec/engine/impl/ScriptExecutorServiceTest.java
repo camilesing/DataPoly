@@ -245,6 +245,26 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals(4, count());
     }
 
+    /** The bindings overloads and the row batch from a sandboxed script: the request map is never touched by a binding. */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void dbBindingsAndTheRowBatchWorkFromAScript() throws SQLException {
+        Map<String, Object> params = new HashMap<>();
+        params.put("min", 1L);
+        Map<String, Object> result = (Map<String, Object>) run(""
+                + "def names = db.selectAll('select name from t_user where id >= #{min}', [min: 2]).collect { it.name }; "
+                + "def tx = db.beginTx([isolation: 'SERIALIZABLE']); "
+                + "def inserted = db.batchUpdate('insert into t_user(name, age) values(#{name}, #{age})', [['dan', 1], ['eve', 2]]); "
+                + "tx.commit(); "
+                + "return [names: names, inserted: inserted, total: db.selectCount('select id from t_user'), min: req.getParam('min')]", params);
+        Assert.assertEquals(Arrays.asList("bob", "carol"), result.get("names"));
+        Assert.assertEquals(2, ((Number) result.get("inserted")).intValue());
+        Assert.assertEquals(5, ((Number) result.get("total")).intValue());
+        Assert.assertEquals("the binding did not change the request parameter", 1L, result.get("min"));
+        Assert.assertEquals(1L, params.get("min"));
+        Assert.assertEquals(5, count());
+    }
+
     @Test
     public void txLeftOpenIsRolledBackByExecutorCleanup() throws SQLException {
         // the script never commits: the executor's finally-hook must roll back on the script thread
