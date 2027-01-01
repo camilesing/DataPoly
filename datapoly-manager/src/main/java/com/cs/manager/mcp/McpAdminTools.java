@@ -323,7 +323,7 @@ public class McpAdminTools {
                 tool("dp_api_parse_sql", "解析SQL中的#{}与${}占位符,返回参数名清单,编写params前调用",
                         Schema.object().property("sql", T_STRING, "SQL内容", true),
                         args -> apiAssignmentService.parseSqlParams(McpAdminToolSupport.getString(args, "sql"))),
-                tool("dp_api_validate_script", "校验SCRIPT引擎脚本:编译并过沙箱检查但不执行,返回ok与诊断列表(行/列/原因/是否沙箱拒绝);保存与发布会做同一检查,编写contextList前调用",
+                tool("dp_api_validate_script", "校验SCRIPT引擎脚本:编译并过沙箱检查但不执行,返回ok与诊断列表(行/列/原因/是否沙箱拒绝);超过长度上限(DATAPOLY_SCRIPT_MAX_LENGTH字节,缺省65535)的脚本同样被拒绝;保存与发布会做同一检查,编写contextList前调用",
                         Schema.object().property("script", T_STRING, "Groovy脚本内容", true),
                         args -> apiAssignmentService.validateScript(McpAdminToolSupport.getString(args, "script"))),
                 tool("dp_api_publish", "发布API:将当前定义保存为版本快照,随后用 dp_api_deploy 上线",

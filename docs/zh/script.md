@@ -16,7 +16,7 @@ def orders = db.selectAll('select * from t_order where user_id = #{id} order by 
 return [user: user, orders: orders]
 ```
 
-3. 点「校验」（或保存）：脚本会在沙箱下**编译但不执行**，有语法错误或用了白名单之外的东西会直接报出行号与原因。
+3. 点「校验」（或保存）：脚本会在沙箱下**编译但不执行**，有语法错误或用了白名单之外的东西会直接报出行号与原因（编辑器边写边校验，停顿 500 ms 后把结果显示为诊断）。编辑器上方的标签行有「SQL 片段」（MyBatis 标签，用于 `db.*` 的 SQL 字符串）与「Groovy 片段」（事务模板、http 调用、log/json 用法、分页查询）两组，点即在光标处插入；「放大」把编辑器铺满视口，Esc 或「还原」退出。
 4. 调试 → 保存 → 发布 → 上线，与 SQL 接口相同。
 
 SQL 文本里用 `#{name}` 绑定请求参数（与 SQL 引擎一致，支持 MyBatis 动态标签，比较符与 `&` 直接写）；`selectOne` 没查到返回 `null`。

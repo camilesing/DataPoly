@@ -16,7 +16,7 @@ def orders = db.selectAll('select * from t_order where user_id = #{id} order by 
 return [user: user, orders: orders]
 ```
 
-3. Press **Validate** (or save): the script is **compiled under the sandbox without running**; a syntax error or something outside the allowlist is reported with its line, column and reason.
+3. Press **Validate** (or save): the script is **compiled under the sandbox without running**; a syntax error or something outside the allowlist is reported with its line, column and reason (the editor validates as you type and draws the answer as diagnostics 500 ms after a pause). The tag row above the editor has two groups that insert at the cursor — **SQL snippets** (the MyBatis tags, for the `db.*` SQL strings) and **Groovy snippets** (the transaction template, an http call, log/json usage, a paged query); **Zoom** covers the viewport with the editor, Escape or **Restore** gives it back.
 4. Debug → save → publish → bring online, like a SQL API.
 
 SQL text binds request parameters with `#{name}` (MyBatis dynamic tags work; comparison operators and `&` are written as they are). `selectOne` returns `null` when nothing is found.

@@ -304,6 +304,9 @@ SCRIPT 引擎的接口在创建、更新、导入、发布时即编译脚本并�
 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列）。编译后的脚本类会缓存
 （`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭），脚本线程池由 `DATAPOLY_SCRIPT_POOL_CORE_SIZE` /
 `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` 设定（缺省 CPU 数 / 2×CPU / 256）。
+脚本以 UTF-8 字节计不能超过 `DATAPOLY_SCRIPT_MAX_LENGTH`（缺省 65,535，即 `sql_text` 列的宽度；超限的脚本在保存、
+发布与校验时以参数错误拒绝，编辑器 lint 显示为一条诊断）。executor 的管理端口 `/actuator/metrics` 暴露
+`datapoly.script.compile{result}` / `datapoly.script.execute` / `datapoly.script.rejected` / `datapoly.script.timeout`。
 
 安全须知：
 - manage 令牌等同管理员：可读写全部实体、读取 appSecret 与 MCP 令牌明文，请像保管管理员密码一样保管。

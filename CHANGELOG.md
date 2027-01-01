@@ -38,6 +38,7 @@ Upgrade notes:
 
 - `GET {V1}/assignment/completions` used to answer the flat list as a JSON array; it now answers an object (`{ items, modules, snippets }`). An extension that read the array reads `items`.
 - SCRIPT-engine APIs are compiled, under the sandbox, when saved, updated, imported or published, and a script that does not compile or that the sandbox refuses is rejected with its line, column and reason; until now such a script was only refused at its first debug or online call. Because an update replaces the whole row, an API whose stored script no longer compiles (one that relies on a construct the sandbox allowlist has since stopped admitting, for example) cannot be renamed or otherwise edited until its script is fixed.
+- A script that wrote a value the cache backend cannot keep with `cache.put` — a GString, a `groovy.json` container, anything not serializable — used to see it vanish silently and read back as a miss; `cache.put` now answers an argument error for such a value, so a script that relied on the silent drop fails loudly instead. Call `toString()` on a GString before caching it (`json.parse` already answers plain JDK maps and lists).
 
 ## [1.11.1] - 2027-01-01
 

@@ -349,7 +349,10 @@ errors are in the [Groovy script API guide](script.md). A SCRIPT API can set its
 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds` column (Liquibase `V1_13_0`, additive). Compiled
 scripts are cached (`DATAPOLY_SCRIPT_CACHE_SIZE`, 256 entries, 0 disables), and the script pool is sized
 by `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY`
-(defaults: processors / twice that / 256).
+(defaults: processors / twice that / 256). A script may be at most `DATAPOLY_SCRIPT_MAX_LENGTH` UTF-8 bytes
+(65,535 by default, the width of the `sql_text` column); a longer one is refused as an argument error at save, publish
+and validation (one diagnostic in the editor's lint). The executor's management port exposes
+`/actuator/metrics`: `datapoly.script.compile{result}`, `datapoly.script.execute`, `datapoly.script.rejected`, `datapoly.script.timeout`.
 
 Security notes:
 - A manage token is administrator-equivalent: it can read and write every entity and
