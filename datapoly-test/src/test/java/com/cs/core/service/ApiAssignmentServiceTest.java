@@ -277,6 +277,35 @@ public class ApiAssignmentServiceTest {
     }
 
     /** The structured half of the catalog: what a completion needs to answer after a module's dot. */
+    /** C2: the catalog carries the chain objects of db.table, their self-typed methods rendered as the chain. */
+    @Test
+    public void completionsCarryTheChainObjectsOfTheTableDsl() {
+        ScriptCompletionCatalog catalog = new ApiAssignmentService().completions();
+        Assert.assertNotNull(catalog.getChains());
+        List<String> chainNames = new ArrayList<>();
+        for (ScriptModuleDoc chain : catalog.getChains()) {
+            chainNames.add(chain.getName());
+        }
+        Assert.assertEquals(Arrays.asList("DbWhere", "DbTable"), chainNames);
+        ScriptModuleDoc where = catalog.getChains().get(0);
+        ScriptMethodDoc eq = where.getMethods().stream().filter(m -> m.getName().equals("eq") && m.getParams().size() == 2).findFirst().get();
+        Assert.assertEquals("DbWhere", eq.getReturns());
+        Assert.assertEquals(2, eq.getParams().size());
+        // the parameter names are the @Comment keys (a message source would resolve them; this test has none)
+        Assert.assertEquals("comment.param.column", eq.getParams().get(0).getName());
+        Assert.assertEquals("comment.param.paramValue", eq.getParams().get(1).getName());
+        Assert.assertTrue(eq.getDoc(), eq.getDoc().length() > 0);
+        // the boolean overload is listed on its own
+        Assert.assertTrue(where.getMethods().stream().anyMatch(m -> m.getName().equals("eq") && m.getParams().size() == 3));
+        ScriptModuleDoc table = catalog.getChains().get(1);
+        ScriptMethodDoc selectOne = table.getMethods().stream().filter(m -> m.getName().equals("selectOne")).findFirst().get();
+        Assert.assertEquals("Map<String, Object>", selectOne.getReturns());
+        ScriptMethodDoc whereMethod = table.getMethods().stream().filter(m -> m.getName().equals("where")).findFirst().get();
+        Assert.assertEquals("DbWhere.where is inherited by DbTable; the override answers the table", "DbTable", whereMethod.getReturns());
+        // the chains are not modules: the flat list did not grow by them
+        Assert.assertFalse(catalog.getItems().stream().anyMatch(item -> "DbWhere".equals(item.getMeta()) || (item.getCaption() != null && item.getCaption().startsWith("DbWhere."))));
+    }
+
     @Test
     public void completionsCarryTheModulesAsStructuredDocuments() {
         ScriptCompletionCatalog catalog = new ApiAssignmentService().completions();

@@ -6,15 +6,18 @@ import { readFileSync } from 'node:fs'
 import { URL as NodeURL } from 'node:url'
 import { loadViewOptions } from './helpers/sfcScript'
 import { keymap } from '@codemirror/view'
-import { buildGroovyCompletionSource } from '../src/utils/scriptCompletion'
+import { buildGroovyCompletionSource, buildGroovyHover } from '../src/utils/scriptCompletion'
+import * as cmView from '@codemirror/view'
 import * as scriptLint from '../src/utils/scriptLint'
 import * as editorSnippets from '../src/utils/editorSnippets'
 
 const view = loadViewOptions('../../src/components/codeEditer/scriptEditer.vue', {
-  '../../utils/scriptCompletion.js': { buildGroovyCompletionSource },
+  '../../utils/scriptCompletion.js': { buildGroovyCompletionSource, buildGroovyHover },
+  // the hover is a real CodeMirror extension; the rest of @codemirror/view is the real module
   '../../utils/scriptLint.js': scriptLint,
   '../../utils/editorSnippets.js': editorSnippets,
-  '@codemirror/view': { keymap }
+  // the hover is a real CodeMirror extension over the real module's rest
+  '@codemirror/view': Object.assign({}, cmView, { hoverTooltip: () => [] })
 })
 
 // data() is called on the context itself, as Vue does: the completion source closes over that context
@@ -55,7 +58,8 @@ describe('scriptEditer on the wrapper', () => {
     ctx.lintStatus = { ok: true, count: 0, empty: true }
     expect(ctx.lintStatusText()).toBe('')
     view.created.call(ctx)
-    expect(ctx.editorExtensions).toHaveLength(3)
+    // completion, hover, lint, keymap
+    expect(ctx.editorExtensions).toHaveLength(4)
   })
 
   // The tag row has two groups: the MyBatis tags for the db.* SQL strings, the Groovy templates; a button

@@ -37,7 +37,8 @@
 import { keymap } from '@codemirror/view'
 import CodeEditor6 from './CodeEditor6.vue'
 import { GROOVY_SNIPPETS, SQL_SNIPPETS, snippetByName } from '../../utils/editorSnippets.js'
-import { buildGroovyCompletionSource } from '../../utils/scriptCompletion.js'
+import { hoverTooltip } from '@codemirror/view'
+import { buildGroovyCompletionSource, buildGroovyHover } from '../../utils/scriptCompletion.js'
 import { buildScriptLinter, validateNow as forceValidation, markRuntimeError } from '../../utils/scriptLint.js'
 
 export default {
@@ -63,6 +64,8 @@ export default {
         http: this.$http,
         paramNames: () => (this.inputParams || []).map(param => param.name).filter(Boolean)
       }),
+      // the hover (C2): a module call, a table-chain method or a class name shows its signature and doc
+      hoverSource: buildGroovyHover(() => this.completionCatalog, { http: this.$http }),
       // the script is compiled under the sandbox (never run) 500 ms after the typing paused; the
       // answer is drawn as diagnostics, and heard here for the status line
       lintStatus: null,
@@ -150,7 +153,7 @@ export default {
   },
   created () {
     // Cmd/Ctrl-S validates now too; the wrapper puts its own keymaps after these
-    this.editorExtensions = [this.completionSource, this.lintExtension, keymap.of([
+    this.editorExtensions = [this.completionSource, hoverTooltip(this.hoverSource, { hideOnTraverse: true }), this.lintExtension, keymap.of([
       { key: 'Mod-s', run: view => { forceValidation(view); return true }, preventDefault: true }
     ])]
   },
@@ -179,6 +182,20 @@ export default {
   font-size: 12px;
   line-height: 22px;
   margin: 2px 6px 0 2px;
+}
+
+/* the hover's content: the signature in monospace, the doc below */
+::v-deep .cm-groovy-hover {
+  max-width: 480px;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+}
+
+::v-deep .cm-groovy-hover code {
+  font-family: var(--dp-font-code, monospace);
+  color: #2d8cf0;
 }
 
 .lint-status {

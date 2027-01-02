@@ -100,10 +100,15 @@ public class ApiAssignmentService {
                         .build());
             }
         }
+        // the chain objects of db.table (C2): their methods are reached on the chain, not through a binding
+        List<ScriptModuleDoc> chains = new ArrayList<>();
+        chains.add(moduleDoc("DbWhere", com.cs.core.exec.module.DbWhere.class));
+        chains.add(moduleDoc("DbTable", com.cs.core.exec.module.DbTable.class));
         return ScriptCompletionCatalog.builder()
                 .items(items)
                 .modules(modules)
                 .snippets(new ArrayList<>(ScriptExecutorService.syntax))
+                .chains(chains)
                 .build();
     }
 
@@ -117,8 +122,7 @@ public class ApiAssignmentService {
             List<ScriptParamDoc> params = new ArrayList<>();
             for (java.lang.reflect.Parameter parameter : method.getParameters()) {
                 params.add(ScriptParamDoc.builder()
-                        .type(parameter.getParameterizedType().getTypeName()
-                                .replaceAll("java\\.lang\\.", "").replaceAll("java\\.util\\.", ""))
+                        .type(typeName(parameter.getParameterizedType(), varName))
                         .name(parameter.isAnnotationPresent(Comment.class)
                                 ? I18nUtils.getMessage(parameter.getAnnotation(Comment.class).value())
                                 : parameter.getName())
@@ -130,12 +134,26 @@ public class ApiAssignmentService {
             methods.add(ScriptMethodDoc.builder()
                     .name(method.getName())
                     .doc(I18nUtils.getMessage(method.getAnnotation(Comment.class).value()))
-                    .returns(method.getGenericReturnType().getTypeName()
-                            .replaceAll("java\\.lang\\.", "").replaceAll("java\\.util\\.", ""))
+                    .returns(typeName(method.getGenericReturnType(), varName))
                     .params(params)
                     .build());
         }
         return ScriptModuleDoc.builder().name(varName).methods(methods).build();
+    }
+
+    /**
+     * A type as the editor shows it: the JDK's everyday packages dropped, and the self type of a chain
+     * ({@code DbWhere<Self>.eq} answers {@code Self}, which is the chain the caller is on) as the owner's name.
+     */
+    private static String typeName(java.lang.reflect.Type type, String owner) {
+        String name = type.getTypeName()
+                .replace("java.lang.", "").replace("java.util.", "").replace("java.util.function.", "")
+                .replace("java.math.", "").replace("java.sql.", "")
+                .replace("com.cs.core.exec.module.", "");
+        if (name.equals("T") || name.equals("Self")) {
+            return owner;
+        }
+        return name;
     }
 
     public List<SqlParamParseResponse> parseSqlParams(String sqlOrXml) {

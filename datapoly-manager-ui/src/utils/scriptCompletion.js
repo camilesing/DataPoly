@@ -96,12 +96,13 @@ export function paramRefBefore (text) {
 /** The catalog as the source reads it: an older plain array is the flat list alone. */
 export function normalizeCatalog (catalog) {
   if (Array.isArray(catalog)) {
-    return { items: catalog, modules: [], snippets: [] }
+    return { items: catalog, modules: [], snippets: [], chains: [] }
   }
   return {
     items: (catalog && catalog.items) || [],
     modules: (catalog && catalog.modules) || [],
-    snippets: (catalog && catalog.snippets) || []
+    snippets: (catalog && catalog.snippets) || [],
+    chains: (catalog && catalog.chains) || []
   }
 }
 
@@ -170,6 +171,187 @@ function moduleInfo (module) {
   return (module.methods || []).map(method => methodSignature(module, method)).join('\n')
 }
 
+/**
+ * What the cursor is on, for the hover (C2): a member call (`db.selectAll(`, `.eq(` on the table chain) or a class
+ * name the script may name (`BigDecimal`). Answers { kind, receiver, name, from, to, line } with the document
+ * positions of the word under the cursor, or null when the cursor is on nothing the catalog documents.
+ */
+export function hoverTargetAt (doc, pos) {
+  if (pos < 0 || pos > doc.length) {
+    return null
+  }
+  const lineStart = doc.lastIndexOf('\n', pos - 1) + 1
+  const lineEnd = doc.indexOf('\n', pos)
+  const line = doc.slice(lineStart, lineEnd < 0 ? doc.length : lineEnd)
+  const at = pos - lineStart
+  // the word at the cursor: the cursor may sit just after its last character
+  const words = /[\w$]+/g
+  let m
+  let word = null
+  while ((m = words.exec(line)) !== null) {
+    if (m.index <= at && at <= m.index + m[0].length) {
+      word = { text: m[0], start: m.index, end: m.index + m[0].length }
+    }
+  }
+  if (!word) {
+    return null
+  }
+  const before = line.slice(0, word.start)
+  const dotted = /([\w$]+)\.$/.exec(before)
+  if (dotted) {
+    return { kind: 'member', receiver: dotted[1], name: word.text, from: lineStart + word.start, to: lineStart + word.end, line }
+  }
+  // a method on the result of a call: `.where().eq(` — the chain, whatever the receiver reads like
+  if (/\)\s*\.$/.test(before) || /\)\.$/.test(before)) {
+    return { kind: 'member', receiver: ')', name: word.text, from: lineStart + word.start, to: lineStart + word.end, line }
+  }
+  if (/^[A-Z]/.test(word.text)) {
+    return { kind: 'class', name: word.text, from: lineStart + word.start, to: lineStart + word.end, line }
+  }
+  return { kind: 'name', name: word.text, from: lineStart + word.start, to: lineStart + word.end, line }
+}
+
+const CODE = '`'
+
+/** Renders a method's documentation as the hover's markdown-lite: the signature, the return type, the doc. */
+export function methodMarkdown (ownerName, method) {
+  const params = (method.params || []).map(param => (param.type ? param.type + ' ' : '') + param.name).join(', ')
+  let text = CODE + ownerName + '.' + method.name + '(' + params + ')' + CODE
+  if (method.returns) {
+    text += '  →  ' + CODE + method.returns + CODE
+  }
+  if (method.doc) {
+    text += '\n\n' + method.doc
+  }
+  return text
+}
+
+/** Renders a class document (the class lookup's answer): its constructors, then its methods, then its fields. */
+export function classMarkdown (doc) {
+  if (!doc) {
+    return null
+  }
+  const lines = [CODE + doc.fullName + CODE]
+  const members = []
+  for (const constructor of doc.constructors || []) {
+    members.push(constructor.signature)
+  }
+  for (const method of doc.methods || []) {
+    members.push(method.signature + (method.staticMember ? '  (static)' : ''))
+  }
+  for (const field of doc.fields || []) {
+    members.push(field.signature + (field.staticMember ? '  (static)' : ''))
+  }
+  if (members.length) {
+    lines.push('')
+    for (const member of members.slice(0, 40)) {
+      lines.push(CODE + member + CODE)
+    }
+    if (members.length > 40) {
+      lines.push('… ' + (members.length - 40) + ' more')
+    }
+  }
+  return lines.join('\n')
+}
+
+/**
+ * The hover's text for a target: a module's method from the catalog, a chain method from the catalog's chains
+ * (a `.eq(` after `db.table(` on the line is the chain whatever the receiver reads like), `db.table` itself,
+ * a module's own list, or a class from the class lookup. Null when there is nothing to say.
+ */
+export function hoverInfoFor (target, catalog, classDoc) {
+  if (!target) {
+    return null
+  }
+  const normalized = normalizeCatalog(catalog)
+  if (target.kind === 'class') {
+    return classMarkdown(classDoc)
+  }
+  if (target.kind === 'member') {
+    const module = normalized.modules.find(item => item.name === target.receiver)
+    if (module) {
+      const method = (module.methods || []).find(item => item.name === target.name)
+      if (method) {
+        return methodMarkdown(module.name, method)
+      }
+      return moduleInfo(module)
+    }
+    const chains = normalized.chains || []
+    const onChain = /\bdb\.table\s*\(/.test(target.line)
+    if (onChain) {
+      for (const chain of chains) {
+        const method = (chain.methods || []).find(item => item.name === target.name)
+        if (method) {
+          return methodMarkdown(chain.name, method)
+        }
+      }
+    }
+    return null
+  }
+  const module = normalized.modules.find(item => item.name === target.name)
+  return module ? moduleInfo(module) : null
+}
+
+/**
+ * The hover source of the Groovy editor (C2): the cursor on a module call, a chain method or a class name shows
+ * what the catalog documents. `readCatalog` as for the completion; `http` for the class lookups (without it a
+ * class name shows nothing). A CodeMirror 6 hover source: answers { pos, create } or null.
+ */
+export function buildGroovyHover (readCatalog, options) {
+  const opts = options || {}
+  const http = opts.http
+  return async (view, pos) => {
+    const doc = view.state.doc.toString()
+    const target = hoverTargetAt(doc, pos)
+    if (!target || (target.kind === 'name' && !/^[a-z]+$/.test(target.name))) {
+      return null
+    }
+    const catalog = normalizeCatalog(readCatalog())
+    let text
+    if (target.kind === 'class') {
+      if (!http) {
+        return null
+      }
+      text = classMarkdown(await classLookup(http, 'class', target.name))
+    } else {
+      text = hoverInfoFor(target, catalog, null)
+    }
+    // a CodeMirror 6 tooltip: { pos, create } where create answers { dom }
+    return text ? { pos: { from: target.from, to: target.to }, create: () => tooltipDom(text) } : null
+  }
+}
+
+/** The hover's DOM: markdown-lite — backticked spans in monospace, blank lines skipped. */
+function tooltipDom (text) {
+  const dom = document.createElement('div')
+  dom.className = 'cm-groovy-hover'
+  for (const block of text.split('\n')) {
+    if (!block.trim()) {
+      continue
+    }
+    const line = document.createElement('div')
+    let rest = block
+    while (rest.length) {
+      const tick = rest.indexOf(CODE)
+      if (tick < 0) {
+        line.appendChild(document.createTextNode(rest))
+        break
+      }
+      const close = rest.indexOf(CODE, tick + 1)
+      if (close < 0) {
+        line.appendChild(document.createTextNode(rest))
+        break
+      }
+      line.appendChild(document.createTextNode(rest.slice(0, tick)))
+      const code = document.createElement('code')
+      code.textContent = rest.slice(tick + 1, close)
+      line.appendChild(code)
+      rest = rest.slice(close + 1)
+    }
+    dom.appendChild(line)
+  }
+  return { dom }
+}
 /** Wraps an option list as a result replacing the typed word. */
 function result (pos, typedLength, options) {
   return options.length ? { from: pos - typedLength, options } : null

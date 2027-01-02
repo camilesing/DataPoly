@@ -27,4 +27,7 @@ public class ScriptCompletionCatalog {
 
     @Schema(description = "语法片段")
     private List<ScriptEditorCompletion> snippets;
+
+    @Schema(description = "链式对象及其方法（db.table 的 DbWhere / DbTable）：不是绑定变量，方法在链上任意位置可调，供悬停与成员补全用")
+    private List<ScriptModuleDoc> chains;
 }

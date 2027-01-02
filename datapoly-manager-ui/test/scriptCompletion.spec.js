@@ -61,9 +61,9 @@ describe('scriptCompletion: the prefix', () => {
   })
 
   it('normalizes an older plain array into the flat list alone', () => {
-    expect(normalizeCatalog([{ value: 'x' }])).toEqual({ items: [{ value: 'x' }], modules: [], snippets: [] })
-    expect(normalizeCatalog(null)).toEqual({ items: [], modules: [], snippets: [] })
-    expect(normalizeCatalog(CATALOG)).toEqual(CATALOG)
+    expect(normalizeCatalog([{ value: 'x' }])).toEqual({ items: [{ value: 'x' }], modules: [], snippets: [], chains: [] })
+    expect(normalizeCatalog(null)).toEqual({ items: [], modules: [], snippets: [], chains: [] })
+    expect(normalizeCatalog(CATALOG)).toEqual(Object.assign({}, CATALOG, { chains: [] }))
   })
 
   it('writes a signature with its parameters and return type', () => {
