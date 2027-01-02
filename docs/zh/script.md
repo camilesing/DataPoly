@@ -317,6 +317,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 按接口超时 | 空=全局 | 「接口配置」页签「脚本超时(秒)」，1~86400 |
 | 线程池 | CPU 数 / 2×CPU / 队列 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | 编译缓存 | 256 条 | `DATAPOLY_SCRIPT_CACHE_SIZE`，0 = 每次执行都重新编译 |
+| 调试编译缓存 | 32 条 | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`：调试会话编译的脚本（每条语句前带 `__dp.step(line)`）单独缓存，key 前缀 `D`，与生产缓存互不可见 |
 | 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
 | `req` 拒绝名单 | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔，`name` 或 `prefix*`），在缺省之上追加 |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名 |

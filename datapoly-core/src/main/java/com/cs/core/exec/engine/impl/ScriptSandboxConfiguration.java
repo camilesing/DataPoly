@@ -431,11 +431,19 @@ public final class ScriptSandboxConfiguration {
     }
 
     public static GroovyShell createGroovyShell(Binding binding) {
+        return createGroovyShell(binding, false);
+    }
+
+    /**
+     * Same, or a shell whose compilation instruments every statement with {@code __dp.step(line)} for a debug
+     * run ({@link DebugStepTransformation}); the caller then has to bind a {@link DebugHook} under {@code __dp}.
+     */
+    public static GroovyShell createGroovyShell(Binding binding, boolean debug) {
         if (!isSandboxEnabled()) {
-            return new GroovyShell(binding);
+            return new GroovyShell(binding, debug ? debugCompilerConfiguration() : new CompilerConfiguration());
         }
         installRuntimeGuards();
-        return new GroovyShell(binding, compilerConfiguration());
+        return new GroovyShell(binding, debug ? debugCompilerConfiguration() : compilerConfiguration());
     }
 
     /**
@@ -444,10 +452,20 @@ public final class ScriptSandboxConfiguration {
      * script code runs at compile time, the annotation guard having refused the transforms that would at CONVERSION.
      */
     static GroovyClassLoader createGroovyClassLoader() {
+        return createGroovyClassLoader(false);
+    }
+
+    /**
+     * Same, or a loader whose compilation instruments every statement with {@code __dp.step(line)} — the debug
+     * compilation of {@link ScriptCompiler#compile(String, boolean)}, kept in its own cache by the caller.
+     */
+    static GroovyClassLoader createGroovyClassLoader(boolean debug) {
         if (!isSandboxEnabled()) {
-            return new GroovyClassLoader(GroovyShell.class.getClassLoader());
+            return new GroovyClassLoader(GroovyShell.class.getClassLoader(),
+                    debug ? debugCompilerConfiguration() : new CompilerConfiguration());
         }
-        return new GroovyClassLoader(GroovyShell.class.getClassLoader(), compilerConfiguration());
+        return new GroovyClassLoader(GroovyShell.class.getClassLoader(),
+                debug ? debugCompilerConfiguration() : compilerConfiguration());
     }
 
     /** The shared configuration, built on first use behind the same double-checked lock as the flags above. */
@@ -460,6 +478,30 @@ public final class ScriptSandboxConfiguration {
             }
         }
         return compilerConfiguration;
+    }
+
+    private static volatile CompilerConfiguration debugCompilerConfiguration;
+
+    /**
+     * The debug compilation's configuration: the production one with {@link DebugStepTransformation} between the
+     * annotation guard and the sandbox checks — the guard first, so a transform with compile-time side effects
+     * never runs; the sandbox's checks last, so they see the AST as the step calls leave it (a call on a receiver
+     * of the unknown type {@code __dp}, which no rule refuses). Its own singleton, never the production one:
+     * a configuration is immutable once built, and a production compile must carry no step call.
+     */
+    static CompilerConfiguration debugCompilerConfiguration() {
+        if (null == debugCompilerConfiguration) {
+            synchronized (ScriptSandboxConfiguration.class) {
+                if (null == debugCompilerConfiguration) {
+                    debugCompilerConfiguration = buildDebugCompilerConfiguration();
+                }
+            }
+        }
+        return debugCompilerConfiguration;
+    }
+
+    private static CompilerConfiguration buildDebugCompilerConfiguration() {
+        return buildCompilerConfiguration(true);
     }
 
     /** The runtime metaclass guards an executing script runs under; the shells install them, so does a cached class. */
@@ -478,6 +520,14 @@ public final class ScriptSandboxConfiguration {
     }
 
     private static CompilerConfiguration buildCompilerConfiguration() {
+        return buildCompilerConfiguration(false);
+    }
+
+    /**
+     * @param debug whether {@link DebugStepTransformation} joins between the annotation guard and the sandbox
+     *             checks — the debug compilation's configuration, never the production one
+     */
+    private static CompilerConfiguration buildCompilerConfiguration(boolean debug) {
         SecureASTCustomizer secureCustomizer = new SecureASTCustomizer();
         // imports are allowlisted: an import outside the allowed packages is refused at the import statement already
         secureCustomizer.setAllowedStarImports(new ArrayList<>(ALLOWED_PACKAGES));
@@ -497,7 +547,14 @@ public final class ScriptSandboxConfiguration {
         CompilerConfiguration configuration = new CompilerConfiguration();
         // the annotation guard runs first and at CONVERSION: @ASTTest executes code while compiling; the SecureASTCustomizer
         // checks run right after the semantic analysis through SandboxCustomizer, see there
-        configuration.addCompilationCustomizers(new AnnotationGuard(), new SandboxCustomizer(secureCustomizer));
+        if (debug) {
+            // after the guard (it has refused the transforms that run code while compiling), before the checks
+            // (they see the AST as the step calls leave it)
+            configuration.addCompilationCustomizers(new AnnotationGuard(), new DebugStepTransformation(),
+                    new SandboxCustomizer(secureCustomizer));
+        } else {
+            configuration.addCompilationCustomizers(new AnnotationGuard(), new SandboxCustomizer(secureCustomizer));
+        }
         // Make loops/method bodies respond to thread interruption so Future.cancel(true) works on infinite-loop scripts
         configuration.addCompilationCustomizers(
                 new ASTTransformationCustomizer(ThreadInterrupt.class));

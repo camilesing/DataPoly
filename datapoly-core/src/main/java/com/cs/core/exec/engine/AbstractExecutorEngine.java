@@ -21,6 +21,13 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected Object rawBody;
     /** What the script decided about the response through the resp module; set by the script engine after it ran. */
     protected com.cs.core.exec.module.ScriptResponseOverride responseOverride;
+    /** The debug run's step hook; null for an ordinary execution. Read by the script engine only. */
+    protected com.cs.core.exec.engine.impl.DebugHook debugHook;
+
+    @Override
+    public void setDebugHook(com.cs.core.exec.engine.impl.DebugHook hook) {
+        this.debugHook = hook;
+    }
 
     @Override
     public com.cs.core.exec.module.ScriptResponseOverride getResponseOverride() {

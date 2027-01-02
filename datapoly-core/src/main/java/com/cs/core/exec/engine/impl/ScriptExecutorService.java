@@ -221,11 +221,17 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             Binding binding = new Binding();
             params.forEach((k, v) -> binding.setProperty(k, v));
             varModuleList.forEach(m -> binding.setProperty(getModuleVarName(m), m));
+            // a debug run binds the step hook under __dp and compiles the text with the step calls (its own
+            // cache); without a hook nothing changes: the production compilation, the production cache
+            final boolean debug = null != debugHook;
+            if (debug) {
+                binding.setProperty(DebugStepTransformation.HOOK_VARIABLE, debugHook);
+            }
 
             // the script's class comes from the compile cache (compiled in the pool thread, so a slow compile
             // counts against the timeout like the script itself); a cached class runs under the same runtime
             // guards the shells installed on every execution
-            ScriptClassCache classCache = ScriptClassCache.shared();
+            ScriptClassCache classCache = debug ? ScriptClassCache.debug() : ScriptClassCache.shared();
             if (ScriptSandboxConfiguration.isSandboxEnabled()) {
                 ScriptSandboxConfiguration.installRuntimeGuards();
             }

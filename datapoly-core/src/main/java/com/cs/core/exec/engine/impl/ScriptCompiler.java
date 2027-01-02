@@ -95,8 +95,18 @@ public final class ScriptCompiler {
      * (closing it takes the class out of Groovy's registry): a caller that keeps the class keeps the loader.
      */
     public static Class<?> compile(String script) throws CompilationFailedException {
+        return compile(script, false);
+    }
+
+    /**
+     * Same, or the debug compilation ({@code debug = true}): every statement gets {@code __dp.step(line)} in
+     * front of it, so the class needs a {@link DebugHook} bound under {@code __dp} to run — the executor binds
+     * one for a debug session, and the debug classes live in their own cache. The production compilation is
+     * untouched by this path.
+     */
+    public static Class<?> compile(String script, boolean debug) throws CompilationFailedException {
         checkLength(script);
-        return ScriptSandboxConfiguration.createGroovyClassLoader().parseClass(script, SCRIPT_FILE_NAME);
+        return ScriptSandboxConfiguration.createGroovyClassLoader(debug).parseClass(script, SCRIPT_FILE_NAME);
     }
 
     /** Compiles the script and reports what is wrong with it: empty when it compiles (null and blank included). */

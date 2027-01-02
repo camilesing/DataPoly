@@ -400,6 +400,25 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals(5, count());
     }
 
+    /** B1: with a debug hook the engine compiles the text with the step calls and binds the hook; without one nothing changes. */
+    @Test
+    public void aDebugHookMakesTheEngineCompileWithStepsAndBindTheHook() {
+        String text = "def n = 1\nreturn n + 1";
+        List<Integer> steps = new ArrayList<>();
+        engine.setDebugHook(steps::add);
+        Assert.assertEquals("the script runs as it would without the hook", 2, run(text));
+        Assert.assertEquals("one step per statement, at its line", Arrays.asList(1, 2), steps);
+        Assert.assertTrue("the debug cache holds the text", ScriptClassCache.debug().size() > 0);
+        long productionBefore = ScriptClassCache.shared().size();
+        ScriptClassCache.debug().compile(text);
+        Assert.assertEquals("and the production cache does not", productionBefore, ScriptClassCache.shared().size());
+
+        // the same text without the hook: the production class, which has no step call, runs with no hook bound
+        engine.setDebugHook(null);
+        Assert.assertEquals(2, run(text));
+        Assert.assertEquals("no step heard", Arrays.asList(1, 2), steps);
+    }
+
     /** A3: the resp module records into the engine's response override; exit throws nothing. */
     @Test
     public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {

@@ -35,6 +35,14 @@ public interface ApiExecutorEngine {
     }
 
     /**
+     * The hook a debug run's compilation calls in front of every statement ({@code __dp.step(line)}); null for
+     * an ordinary execution, which compiles and runs the production way. The script engine alone uses it.
+     */
+    default void setDebugHook(com.cs.core.exec.engine.impl.DebugHook hook) {
+        // not a script engine
+    }
+
+    /**
      * What the script decided about the response through the {@code resp} module; null from an engine that
      * decides nothing (SQL, GraphQL). Read after {@link #execute}.
      */

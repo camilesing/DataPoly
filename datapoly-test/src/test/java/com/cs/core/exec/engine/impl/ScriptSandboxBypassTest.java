@@ -164,6 +164,28 @@ public class ScriptSandboxBypassTest {
     }
 
     /**
+     * B1: the debug compilation puts {@code __dp.step(line)} in front of every statement before the sandbox's
+     * checks run — the whole payload matrix is refused exactly the same under it, and the injected calls let
+     * the control group through as before.
+     */
+    @Test
+    public void everyBypassPayloadIsRejectedUnderTheDebugCompilationToo() {
+        List<String> failures = new ArrayList<>();
+        for (String[] payload : PAYLOADS) {
+            try {
+                ScriptSandboxConfiguration.createGroovyShell(new Binding(), true).parse(payload[1]);
+                failures.add(payload[0] + " compiled under the debug compilation: " + payload[1]);
+            } catch (CompilationFailedException expected) {
+                Assert.assertTrue("debug compile failure, but not a sandbox rejection, for " + payload[0] + " -> "
+                        + expected.getMessage(), String.valueOf(expected.getMessage()).contains(COMPILE_TIME_REJECTION_MARKER));
+            } catch (Exception notFromTheSandbox) {
+                failures.add(payload[0] + " failed for another reason under the debug compilation: " + notFromTheSandbox);
+            }
+        }
+        Assert.assertEquals("payloads that got past the sandbox under the debug compilation", Collections.emptyList(), failures);
+    }
+
+    /**
      * {@code @ASTTest} runs its closure while compiling — outside the reach of the expression checker — and
      * {@code @TypeChecked}/{@code @CompileStatic} load a type-checking extension script the same way. The annotation
      * guard refuses them at CONVERSION, before any transform runs; the probe proves the closure never executed.

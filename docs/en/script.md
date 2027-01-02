@@ -317,6 +317,7 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | per-API timeout | empty = global | "Script timeout (s)" in the Interface Config tab, 1–86400 |
 | thread pool | processors / 2×processors / queue 256 | `DATAPOLY_SCRIPT_POOL_CORE_SIZE` / `DATAPOLY_SCRIPT_POOL_MAX_SIZE` / `DATAPOLY_SCRIPT_QUEUE_CAPACITY` |
 | compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
+| debug compile cache | 32 entries | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`: the scripts a debug session compiles (every statement preceded by `__dp.step(line)`) live in their own cache, key prefix `D`, never served from or to the production cache |
 | script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
 | `req` denylist | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated, `name` or `prefix*`), added to the default |
 | metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`; no script text, parameter value or API name in a tag |
