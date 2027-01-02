@@ -130,7 +130,10 @@ def nested = db.table('t_user').where().gt('age', 20).and { eq('name', 'dan').or
  def n       = db.table('t_user').batchInsert([[name: 'a', age: 1], [name: 'b', age: 2]]) // 真批量，原子；各行同列
  def updated = db.table('t_user').where().eq('name', 'dan').update([age: 9])      // null 与空串默认不写；update(row, true) 才写
  def deleted = db.table('t_user').where().eq('name', 'dan').delete()
+ def saved   = db.table('t_user').save([id: id, name: 'dan', age: 2])      // 按主键插入或更新：[action: insert|update, key: id, rows: n]
 ```
+
+`save(row[, primary])` 的主键列：给了就用给的；没给则取**数据库声明的主键**（按连接池与表缓存一次）——复合主键、或没有主键又没给列名时拒绝；行里必须带主键值（列名大小写可与数据库的不同）。存在则按主键更新其它列（空值同 `update` 跳过），不存在则整行插入；并发下插入撞上唯一键会改为一次更新。链上的条件对 `save` 无效（它按键查行），带条件的链会被拒绝。
 
 比较方法：`eq / ne / lt / lte / gt / gte / like / notLike / in / notIn / isNull / isNotNull`（`in` 接单个值或 List；**空 List 的 `in` 不匹配任何行、`notIn` 匹配全部**）。子句：`orderBy(col)` / `orderBy(col, 'ASC'|'DESC')` / `orderByDesc(col)` / `groupBy(col)`。
 

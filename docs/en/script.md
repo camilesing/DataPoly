@@ -131,7 +131,10 @@ def keys    = db.table('t_user').insert([name: 'dan', age: 1])                 /
 def n       = db.table('t_user').batchInsert([[name: 'a', age: 1], [name: 'b', age: 2]]) // the true batch, atomic; every row names the same columns
 def updated = db.table('t_user').where().eq('name', 'dan').update([age: 9])      // null and blank values skipped; update(row, true) writes them
 def deleted = db.table('t_user').where().eq('name', 'dan').delete()
+def saved   = db.table('t_user').save([id: id, name: 'dan', age: 2])      // insert or update by primary key: [action: insert|update, key: id, rows: n]
 ```
+
+The key column of `save(row[, primary])` is the one named, else the database's own declaration of the table's primary key (read once per pool and table); a composite key, or a table without one when no column is named, is refused, and the row must carry the key's value (its spelling may differ in case from the database's). An existing row is updated in its other columns (blanks skipped as by `update`), a missing one inserted whole; a concurrent insert that hits the unique key turns into one update. The chain's conditions do not take part — a save looks the row up by its key — and a chain with conditions is refused.
 
 Comparisons: `eq / ne / lt / lte / gt / gte / like / notLike / in / notIn / isNull / isNotNull` (`in` takes one value or a List; **an empty List matches nothing for `in` and everything for `notIn`**). Clauses: `orderBy(col)` / `orderBy(col, 'ASC'|'DESC')` / `orderByDesc(col)` / `groupBy(col)`.
 

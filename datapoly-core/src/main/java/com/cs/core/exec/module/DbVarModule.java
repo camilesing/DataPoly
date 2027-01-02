@@ -34,6 +34,18 @@ public class DbVarModule implements VarModuleInterface {
 
     private DataSource dataSource;
     private JdbcTemplate jdbcTemplate;
+    /**
+     * What the databases declared as primary keys, per pool URL and table: {@code db.table(name).save} asks once and
+     * remembers; bounded, cleared whole when full. Static on purpose — the pools are static state in
+     * {@code DataSourceUtils}, and a table's key does not change under them.
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String[]> PRIMARY_KEYS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** For the tests: forgets every declared primary key. */
+    static void forgetPrimaryKeys() {
+        PRIMARY_KEYS.clear();
+    }
     private ProductTypeEnum productType;
     private Map<String, Object> params;
     private Function<String, String> converter;
@@ -765,6 +777,45 @@ public class DbVarModule implements VarModuleInterface {
             } finally {
                 DebugExecuteLogger.add(sql, bindings, System.currentTimeMillis() - start);
             }
+        }
+
+        @Override
+        public String[] primaryKeys(String table) {
+            String cacheKey = (dataSource instanceof com.zaxxer.hikari.HikariDataSource
+                    ? ((com.zaxxer.hikari.HikariDataSource) dataSource).getJdbcUrl()
+                    : Integer.toHexString(System.identityHashCode(dataSource))) + '|' + table;
+            String[] cached = PRIMARY_KEYS.get(cacheKey);
+            if (null != cached) {
+                return cached;
+            }
+            String[] declared = jdbcTemplate.execute((ConnectionCallback<String[]>) connection -> {
+                DatabaseMetaData metaData = connection.getMetaData();
+                // the database may fold the name (H2 upper-cases, PostgreSQL lower-cases): ask in each spelling
+                for (String candidate : new String[]{table, table.toUpperCase(Locale.ROOT), table.toLowerCase(Locale.ROOT)}) {
+                    String schema = null;
+                    String name = candidate;
+                    int dot = candidate.indexOf('.');
+                    if (dot > 0) {
+                        schema = candidate.substring(0, dot);
+                        name = candidate.substring(dot + 1);
+                    }
+                    try (ResultSet rs = metaData.getPrimaryKeys(null, schema, name)) {
+                        TreeMap<Short, String> byPosition = new TreeMap<>();
+                        while (rs.next()) {
+                            byPosition.put(rs.getShort("KEY_SEQ"), rs.getString("COLUMN_NAME"));
+                        }
+                        if (!byPosition.isEmpty()) {
+                            return byPosition.values().toArray(new String[0]);
+                        }
+                    }
+                }
+                return new String[0];
+            });
+            if (PRIMARY_KEYS.size() > 1024) {
+                PRIMARY_KEYS.clear();
+            }
+            PRIMARY_KEYS.put(cacheKey, declared);
+            return declared;
         }
 
         @Override

@@ -321,6 +321,123 @@ public class DbTableTest {
         Assert.assertEquals(0, items().where().eq("item_name", "banana").update(blankOnly));
     }
 
+    /** A row from alternating column names and values. */
+    private static Map<String, Object> pairs(Object... columnValues) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < columnValues.length; i += 2) {
+            row.put(String.valueOf(columnValues[i]), columnValues[i + 1]);
+        }
+        return row;
+    }
+
+    /** save (round 3, A2): the key as the database declares it, insert then update, the explicit spelling, the refusals. */
+    @Test
+    public void saveInsertsThenUpdatesByThePrimaryKeyTheDatabaseDeclares() throws Exception {
+        DbVarModule.forgetPrimaryKeys();
+        // the key is read from the table's declaration: nobody named it
+        Map<String, Object> first = items().save(pairs("id", 10L, "item_name", "durian", "price", 5));
+        Assert.assertEquals("insert", first.get("action"));
+        Assert.assertEquals(10L, first.get("key"));
+        Assert.assertEquals(1, first.get("rows"));
+        Assert.assertEquals(4, count());
+        // again: an update of the other columns, blanks skipped as by update()
+        Map<String, Object> second = items().save(pairs("id", 10L, "item_name", "durian deluxe", "price", 6, "note", ""));
+        Assert.assertEquals("update", second.get("action"));
+        Assert.assertEquals(4, count());
+        Map<String, Object> row = items().where().eq("id", 10L).selectOne();
+        Assert.assertEquals("durian deluxe", row.get("itemName"));
+        Assert.assertEquals(6, row.get("price"));
+        Assert.assertNull("a blank is skipped, not written", row.get("note"));
+        // only blanks to write: nothing runs, still an update
+        Map<String, Object> nothing = items().save(pairs("id", 10L, "note", null));
+        Assert.assertEquals("update", nothing.get("action"));
+        Assert.assertEquals(0, nothing.get("rows"));
+        // the explicit spelling, and the row's own spelling of the key (the database's may differ in case)
+        Assert.assertEquals("update", items().save(pairs("id", 10L, "price", 7), "id").get("action"));
+        Assert.assertEquals("update", items().save(pairs("ID", 10L, "price", 8)).get("action"));
+        Assert.assertEquals(8, items().where().eq("id", 10L).selectOne().get("price"));
+        // refusals: a row without the key's value, an empty row, a condition on the chain
+        try {
+            items().save(pairs("item_name", "x"));
+            Assert.fail("a row without the key must be refused");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("primary key column"));
+        }
+        try {
+            items().save(new LinkedHashMap<>());
+            Assert.fail();
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        try {
+            items().where().eq("id", 1L).save(pairs("id", 1L, "price", 2));
+            Assert.fail("a condition on the chain must be refused: save looks up by the key");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("no condition"));
+        }
+        // a composite key and a table without one are refused; naming the column rescues the latter
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE IF EXISTS t_pair");
+            statement.execute("CREATE TABLE t_pair (a INT, b INT, name VARCHAR(10), PRIMARY KEY (a, b))");
+            statement.execute("DROP TABLE IF EXISTS t_free");
+            statement.execute("CREATE TABLE t_free (a INT, name VARCHAR(10))");
+        }
+        try {
+            db.table("t_pair").save(pairs("a", 1, "b", 2, "name", "x"));
+            Assert.fail("a composite key must be refused");
+        } catch (CommonException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("composite primary key"));
+        }
+        try {
+            db.table("t_free").save(pairs("a", 1, "name", "x"));
+            Assert.fail("no key to save by");
+        } catch (CommonException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("declares no primary key"));
+        }
+        Assert.assertEquals("insert", db.table("t_free").save(pairs("a", 1, "name", "x"), "a").get("action"));
+        Assert.assertEquals("update", db.table("t_free").save(pairs("a", 1, "name", "y"), "a").get("action"));
+        Assert.assertEquals("a column that is not a plain name is refused as anywhere else", true, refused(() -> db.table("t_free").save(pairs("a", 1), "a; drop table t_free")));
+    }
+
+    private static boolean refused(Runnable call) {
+        try {
+            call.run();
+            return false;
+        } catch (CommonException e) {
+            return ResponseErrorCode.ERROR_INVALID_ARGUMENT == e.getCode();
+        }
+    }
+
+    /** The race: a rival inserts the same key between the lookup and the insert; the insert turns into one update. */
+    @Test
+    public void saveFallsBackToUpdateWhenAConcurrentInsertWinsTheRace() throws Exception {
+        DbVarModule.forgetPrimaryKeys();
+        items().insert(pairs("id", 11L, "item_name", "rival", "price", 1));
+        DbTable.Runner runner = com.cs.testing.ReflectionTestSupport.fieldValue(db, "runner");
+        DbTable blind = new DbTable("t_item", runner) {
+            @Override
+            protected boolean existsByKey(String keyColumn, Object keyValue) {
+                return false; // the lookup ran before the rival's commit
+            }
+        };
+        Map<String, Object> saved = blind.save(pairs("id", 11L, "item_name", "winner", "price", 2));
+        Assert.assertEquals("update", saved.get("action"));
+        Assert.assertEquals(1, saved.get("rows"));
+        Map<String, Object> row = items().where().eq("id", 11L).selectOne();
+        Assert.assertEquals("winner", row.get("itemName"));
+        Assert.assertEquals(2, row.get("price"));
+        Assert.assertEquals("the rival's row was updated, not duplicated", 4, count());
+        // a data-integrity failure that is not a duplicate is not swallowed
+        Assert.assertFalse(DbTable.isDuplicateKey(new org.springframework.dao.DataIntegrityViolationException("not null",
+                new java.sql.SQLIntegrityConstraintViolationException("null", "23502"))));
+        Assert.assertTrue(DbTable.isDuplicateKey(new org.springframework.dao.DataIntegrityViolationException("dup",
+                new java.sql.SQLIntegrityConstraintViolationException("dup", "23505"))));
+        Assert.assertTrue(DbTable.isDuplicateKey(new org.springframework.dao.DataIntegrityViolationException("mysql",
+                new java.sql.SQLIntegrityConstraintViolationException("dup", "23000", 1062))));
+        Assert.assertTrue(DbTable.isDuplicateKey(new org.springframework.dao.DuplicateKeyException("spring's own")));
+    }
     @Test
     public void pageFollowsTheRequestAndTheNamedNumbersWithTheDialect() throws Exception {
         params.put("apiPageNum", 2);

@@ -6,7 +6,10 @@ package com.cs.core.exec.module;
 import com.cs.common.exception.CommonException;
 import com.cs.common.exception.ResponseErrorCode;
 import com.cs.core.exec.annotation.Comment;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,7 +18,8 @@ import java.util.Map;
 /**
  * One table of the API's datasource, built by {@code db.table(name)}: a {@link DbWhere} of conditions and
  * clauses, and the statements that run over it — {@link #select}, {@link #selectOne}, {@link #count},
- * {@link #exists}, {@link #page}, {@link #insert}, {@link #batchInsert}, {@link #update}, {@link #delete}.
+ * {@link #exists}, {@link #page}, {@link #insert}, {@link #batchInsert}, {@link #update}, {@link #delete},
+ * and {@link #save} — the insert-or-update by primary key.
  * The SQL is assembled here and run by the {@code db} module: the same JdbcTemplate, the same debug records
  * and the same print-sql-log lines as {@code db.selectAll} and friends. Values are bound as {@code ?};
  * the table name and every column name are checked as plain identifiers, so a script cannot spell SQL
@@ -38,6 +42,12 @@ public class DbTable extends DbWhere<DbTable> {
 
         /** A page: the request's apiPageNum/apiPageSize when page and size are null, the named ones otherwise. */
         List<Map<String, Object>> page(String sql, List<Object> bindings, Long pageNumber, Long size, String method);
+
+        /**
+         * The columns of the table's primary key in the database's own declaration, in key order; empty when the
+         * table has none. The runner reads them once per table and pool and caches them.
+         */
+        String[] primaryKeys(String table);
     }
 
     private final String table;
@@ -266,6 +276,135 @@ public class DbTable extends DbWhere<DbTable> {
 
     private static boolean isBlank(Object value) {
         return null == value || (value instanceof String && ((String) value).trim().isEmpty());
+    }
+
+    /**
+     * Inserts the row, or updates it when a row with the same primary key exists (round 3, A2). The key column is
+     * the one named, else the database's own declaration of the table's primary key (read once per table and
+     * pool); a composite key, or a table without one when no column is named, is refused. The row must carry the
+     * key's value (its spelling may differ in case from the database's): the update writes the other columns
+     * (blanks skipped, like {@link #update}), the insert the whole row. A concurrent insert that wins the race
+     * between the lookup and the insert turns the insert into one update. The chain's conditions do not apply — a
+     * save looks the row up by its key. Answers {@code [action: insert|update, key: <the key's value>, rows: n]}.
+     */
+    @Comment("comment.dbTable.save")
+    public Map<String, Object> save(@Comment("comment.param.row") Map<String, Object> row,
+                                    @Comment("comment.param.primary") String primary) {
+        if (null == row || row.isEmpty()) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "db.table.save: a row with at least one column is required");
+        }
+        if (hasConditions()) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "db.table.save: no condition — a save looks the row up by its primary key, the chain's conditions do not apply");
+        }
+        String keyColumn = null == primary ? null : identifier(primary, "column");
+        if (null == keyColumn) {
+            String[] declared = runner.primaryKeys(table);
+            if (1 != declared.length) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "db.table.save: " + table
+                        + (0 == declared.length ? " declares no primary key" : " declares a composite primary key ("
+                        + String.join(", ", declared) + ")")
+                        + "; name one column to save by: save(row, 'id')");
+            }
+            keyColumn = declared[0];
+        }
+        String rowKey = null;
+        for (String column : row.keySet()) {
+            if (null != column && column.equalsIgnoreCase(keyColumn)) {
+                rowKey = column;
+                break;
+            }
+        }
+        if (null == rowKey || isBlank(row.get(rowKey))) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "db.table.save: the row needs a value for the primary key column [" + keyColumn + "]");
+        }
+        Object keyValue = row.get(rowKey);
+        if (existsByKey(keyColumn, keyValue)) {
+            return answer("update", keyValue, updateByKey(changes(row, rowKey), keyColumn, keyValue));
+        }
+        try {
+            insertRow(row, keyColumn);
+            return answer("insert", keyValue, 1);
+        } catch (DataIntegrityViolationException e) {
+            // a rival inserted the same key between the lookup and the insert: one update instead
+            if (!isDuplicateKey(e)) {
+                throw e;
+            }
+            return answer("update", keyValue, updateByKey(changes(row, rowKey), keyColumn, keyValue));
+        }
+    }
+
+    /** Same with the database's declared primary key. */
+    @Comment("comment.dbTable.save")
+    public Map<String, Object> save(@Comment("comment.param.row") Map<String, Object> row) {
+        return save(row, null);
+    }
+
+    /** Whether a row holds the key value — the chain's conditions do not take part. */
+    protected boolean existsByKey(String keyColumn, Object keyValue) {
+        Object found = runner.queryValue("SELECT 1 FROM " + table + " WHERE " + keyColumn + " = ?",
+                new ArrayList<>(java.util.Collections.singletonList(keyValue)), "db.table.save");
+        return null != found;
+    }
+
+    /** The insert of a save: the whole row, the key column named for the driver. */
+    protected Map<String, Object> insertRow(Map<String, Object> row, String keyColumn) {
+        return insert(row, keyColumn);
+    }
+
+    /** The update of a save: the given columns against the key value, blanks skipped. */
+    protected int updateByKey(Map<String, Object> changes, String keyColumn, Object keyValue) {
+        List<Object> bindings = new ArrayList<>();
+        StringBuilder sql = new StringBuilder("UPDATE ").append(table).append(" SET ");
+        boolean any = false;
+        for (Map.Entry<String, Object> entry : changes.entrySet()) {
+            if (isBlank(entry.getValue())) {
+                continue;
+            }
+            if (any) {
+                sql.append(", ");
+            }
+            sql.append(identifier(entry.getKey(), "column")).append(" = ?");
+            bindings.add(entry.getValue());
+            any = true;
+        }
+        if (!any) {
+            return 0;
+        }
+        sql.append(" WHERE ").append(keyColumn).append(" = ?");
+        bindings.add(keyValue);
+        return runner.write(sql.toString(), bindings, "db.table.save");
+    }
+
+    private static Map<String, Object> changes(Map<String, Object> row, String rowKey) {
+        Map<String, Object> changes = new LinkedHashMap<>(row);
+        changes.remove(rowKey);
+        return changes;
+    }
+
+    private static Map<String, Object> answer(String action, Object key, int rows) {
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("action", action);
+        answer.put("key", key);
+        answer.put("rows", rows);
+        return answer;
+    }
+
+    /** Whether a data-integrity failure is a duplicate of a key: Spring's translation, or the SQLState the drivers use. */
+    static boolean isDuplicateKey(DataIntegrityViolationException e) {
+        if (e instanceof DuplicateKeyException) {
+            return true;
+        }
+        Throwable cause = e.getCause();
+        while (null != cause && !(cause instanceof SQLException)) {
+            cause = cause.getCause();
+        }
+        if (cause instanceof SQLException) {
+            SQLException sql = (SQLException) cause;
+            return "23505".equals(sql.getSQLState()) || 1062 == sql.getErrorCode();
+        }
+        return false;
     }
 
     /** Deletes the matching rows; without a condition the statement is refused, like {@link #update}. */
