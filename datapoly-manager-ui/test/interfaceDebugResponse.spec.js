@@ -38,7 +38,7 @@ describe('the debug drawer response tab', () => {
   it('is rendered only when the run made a response decision, next to the result and the log', () => {
     expect(source).toMatch(/<el-tab-pane :label="\$t\('common2\.executeInfo'\)">[\s\S]*?<el-tab-pane v-if="debugHttpResponse"\s+:label="\$t\('common2\.executeResponse'\)">/)
     // the summary fields the tab shows
-    for (const field of ['kind', 'status', 'headers', 'code', 'message', 'location', 'contentType', 'body', 'truncated']) {
+    for (const field of ['kind', 'status', 'headers', 'code', 'message', 'location', 'contentType', 'body', 'truncated', 'filename', 'size']) {
       expect(source).toContain('debugHttpResponse.' + field)
     }
     expect(common.data.call({ $t: key => key }).debugHttpResponse).toBeNull()

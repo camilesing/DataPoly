@@ -955,6 +955,22 @@ public class ApiExecuteServiceTest {
         Assert.assertTrue("nothing ran for either", recordingEngine.paramCalls.isEmpty());
     }
 
+    /** A script hands an uploaded file back as a download: the override carries the bytes, and a raw answer stays out of the cache. */
+    @Test
+    public void aScriptHandsAnUploadedFileBackAsADownloadThatIsNeverCached() throws Exception {
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.AUTO);
+        config.setEngine(ExecuteEngineEnum.SCRIPT);
+        config.setContextList(Collections.singletonList(new ApiContextEntity(
+                "resp.download(req.getFile('f').bytes(), 'copy.csv', 'text/csv'); return 'never written'")));
+        ApiExecuteService.ExecutedResponse executed = service.executeWithResponse(config, multipartRequest(), false);
+        Assert.assertTrue(executed.getOverride().isDownload());
+        Assert.assertEquals("copy.csv", executed.getOverride().getDownloadFilename());
+        Assert.assertEquals("text/csv", executed.getOverride().getContentType());
+        Assert.assertArrayEquals("x,y".getBytes(StandardCharsets.UTF_8), executed.getOverride().getDownloadContent());
+        Assert.assertEquals("never written", executed.getEntity().getData());
+        FakeDistributedCache cache = cacheFactory.caches.get(Constants.CACHE_NAME_API_RESPONSE);
+        Assert.assertTrue("a download never enters the response cache", cache == null || cache.store.isEmpty());
+    }
     @Test
     public void multipartIsRecognizedByTheMediaTypeAlone() throws Exception {
         Assert.assertTrue(MultipartRequestBody.isMultipart(

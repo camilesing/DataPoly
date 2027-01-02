@@ -95,6 +95,78 @@ public class RespVarModuleTest {
         Assert.assertEquals(202, override.effectiveStatus());
     }
 
+    /** A download: the bytes in memory, the filename made safe, the header in both spellings, the summary without content. */
+    @Test
+    public void downloadRecordsBytesWithASafeFilenameAndTheHeaderComposesBothSpellings() {
+        resp.download("a,b\n".getBytes(java.nio.charset.StandardCharsets.UTF_8), "report.csv", "text/csv");
+        Assert.assertTrue(override.isRaw());
+        Assert.assertTrue(override.isDownload());
+        Assert.assertEquals(ScriptResponseOverride.Kind.DOWNLOAD, override.getKind());
+        Assert.assertEquals("report.csv", override.getDownloadFilename());
+        Assert.assertEquals("text/csv", override.getContentType());
+        Assert.assertArrayEquals("a,b\n".getBytes(java.nio.charset.StandardCharsets.UTF_8), override.getDownloadContent());
+        Assert.assertEquals(4L, override.getDownloadSize());
+        Assert.assertEquals("attachment; filename=\"report.csv\"", override.contentDisposition());
+        // the text spelling with two arguments: UTF-8 plain text
+        resp.download("plain", "note.txt");
+        Assert.assertEquals("text/plain; charset=UTF-8", override.getContentType());
+        Assert.assertArrayEquals("plain".getBytes(java.nio.charset.StandardCharsets.UTF_8), override.getDownloadContent());
+        // the filename: the last path segment only, no control characters, quotes or asterisks; nothing left is download
+        resp.download(new byte[0], "..\\..\\x/rep\"port*.csv");
+        Assert.assertEquals("repport.csv", override.getDownloadFilename());
+        resp.download(new byte[0], "  ");
+        Assert.assertEquals("download", override.getDownloadFilename());
+        Assert.assertEquals(ScriptResponseOverride.safeFilename(null), "download");
+        // a non-ASCII name: the ASCII fallback beside the UTF-8 spelling (RFC 5987)
+        resp.download(new byte[0], "报表.csv", "text/csv");
+        Assert.assertEquals("报表.csv", override.getDownloadFilename());
+        Assert.assertEquals("attachment; filename=\"__.csv\"; filename*=UTF-8''%E6%8A%A5%E8%A1%A8.csv",
+                override.contentDisposition());
+        // the summary names the file, its type and its size, never its content
+        Map<String, Object> summary = override.summary();
+        Assert.assertEquals("download", summary.get("kind"));
+        Assert.assertEquals("报表.csv", summary.get("filename"));
+        Assert.assertEquals("text/csv", summary.get("contentType"));
+        Assert.assertEquals(0L, summary.get("size"));
+        Assert.assertFalse(summary.toString(), summary.containsKey("body"));
+        // a download with no content type of its own is octet-stream in the summary and the servlet's answer
+        resp.download(new byte[]{1}, "bin");
+        Assert.assertEquals("application/octet-stream", override.summary().get("contentType"));
+        Assert.assertEquals(1L, override.getDownloadSize());
+        // the getter answers a copy
+        override.getDownloadContent()[0] = 9;
+        Assert.assertEquals(1, override.getDownloadContent()[0]);
+        // exit after a download wins, as after a text
+        resp.exit(4001, "late");
+        Assert.assertTrue(override.isExit());
+        Assert.assertFalse(override.isDownload());
+    }
+
+    /** The size cap: over it an argument error before anything is recorded; 0 or less means no limit; read once, reloaded for the tests. */
+    @Test
+    public void aDownloadOverTheLimitIsRefusedAndTheLimitIsReadOnce() {
+        try {
+            RespVarModule.reloadMaxDownloadBytes();
+            Assert.assertEquals("no container here: the default stands",
+                    RespVarModule.DEFAULT_MAX_DOWNLOAD_BYTES, RespVarModule.maxDownloadBytes());
+            com.cs.testing.ReflectionTestSupport.setStatic(RespVarModule.class, "maxDownloadBytes", 4L);
+            try {
+                resp.download(new byte[5], "big.bin");
+                Assert.fail("five bytes over a limit of four");
+            } catch (CommonException e) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+                Assert.assertTrue(e.getMessage(), e.getMessage().contains(RespVarModule.MAX_DOWNLOAD_BYTES_KEY));
+            }
+            Assert.assertEquals("nothing was recorded", ScriptResponseOverride.Kind.NONE, override.getKind());
+            resp.download(new byte[4], "at-the-limit.bin");
+            Assert.assertTrue(override.isDownload());
+            com.cs.testing.ReflectionTestSupport.setStatic(RespVarModule.class, "maxDownloadBytes", 0L);
+            resp.download(new byte[5000], "no-limit.bin");
+            Assert.assertEquals(5000L, override.getDownloadSize());
+        } finally {
+            RespVarModule.reloadMaxDownloadBytes();
+        }
+    }
     @Test
     public void redirectRecordsTheLocationWith302OrTheNamed3xx() {
         resp.redirect("/login");

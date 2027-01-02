@@ -960,6 +960,11 @@
                   <div v-if="debugHttpResponse.location">
                     <span class="debug-response-label">Location</span>{{ debugHttpResponse.location }}
                   </div>
+                  <!-- a download: the file's name and size, never its content -->
+                  <div v-if="debugHttpResponse.filename">
+                    <span class="debug-response-label">File</span>{{ debugHttpResponse.filename }}
+                    <span v-if="debugHttpResponse.size !== undefined"> ({{ debugHttpResponse.size }} bytes)</span>
+                  </div>
                   <div v-if="debugHttpResponse.contentType">
                     <span class="debug-response-label">Content-Type</span>{{ debugHttpResponse.contentType }}
                   </div>

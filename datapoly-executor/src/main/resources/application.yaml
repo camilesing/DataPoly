@@ -76,6 +76,9 @@ datapoly:
   script:
     req:
       max-file-bytes: ${DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES:10485760}
+    # 文件下载（resp.download，第三轮 A1）：一次下载在内存里的字节上限，超出报参数错误；0 或负数 = 不限
+    resp:
+      max-download-bytes: ${DATAPOLY_SCRIPT_RESP_MAX_DOWNLOAD_BYTES:10485760}
   # CORS 缺省关闭：DATAPOLY_CORS_ALLOWED_ORIGINS 未设置或为空时来源列表为空，跨源请求一律 403（与 manager / gateway 同一口径，
   # 见 AGENTS.md）；逗号分隔的精确 origin 才放开，显式白名单时才允许凭据
   cors:

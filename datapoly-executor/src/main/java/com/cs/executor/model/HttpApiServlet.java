@@ -65,12 +65,22 @@ public class HttpApiServlet extends HttpServlet {
     /**
      * A raw body or a redirect in place of the serialized result. A redirect carries a Location header and no
      * body; a text body goes out with the content type the script named (UTF-8 otherwise). The status of a
-     * redirect is the script's (302 by default); the one of a text is the script's or 200.
+     * redirect is the script's (302 by default); the one of a text is the script's or 200. A download carries the
+     * safe {@code Content-Disposition} the override composed and its bytes whole.
      */
     private void writeRaw(ScriptResponseOverride override, HttpServletResponse response) throws IOException {
         if (ScriptResponseOverride.Kind.REDIRECT == override.getKind()) {
             response.setHeader("Location", override.getRedirectLocation());
             response.setContentLength(0);
+            return;
+        }
+        if (ScriptResponseOverride.Kind.DOWNLOAD == override.getKind()) {
+            byte[] content = override.getDownloadContent();
+            response.setHeader("Content-Disposition", override.contentDisposition());
+            String downloadType = override.getContentType();
+            response.setContentType(null == downloadType ? "application/octet-stream" : downloadType);
+            response.setContentLength(content.length);
+            response.getOutputStream().write(content);
             return;
         }
         String body = null == override.getTextBody() ? "" : override.getTextBody();

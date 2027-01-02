@@ -182,6 +182,33 @@ public class HttpApiServletTest {
         assertFalse(ServletTestSupport.body(response).contains("code"));
     }
 
+    /** A download: the safe Content-Disposition, the content type, the bytes whole — never the ResultEntity. */
+    @Test
+    public void aDownloadAnswersTheBytesWithASafeContentDisposition() throws Exception {
+        com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();
+        override.download(new byte[]{1, 2, 3, (byte) 0xff}, "..\\x/rep\"ort.bin", "application/octet-stream");
+        override.header("Cache-Control", "no-store");
+        apiExecuteService.executed = executed(ResultEntity.success("never written"), override);
+        new HttpApiServlet(apiExecuteService, false).service(request("POST"), response);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("attachment; filename=\"report.bin\"", response.getHeader("Content-Disposition"));
+        assertTrue("octet-stream, the mock appends the response's charset: " + response.getContentType(),
+                response.getContentType().startsWith("application/octet-stream"));
+        assertEquals("no-store", response.getHeader("Cache-Control"));
+        assertEquals(4, response.getContentLength());
+        assertArrayEquals(new byte[]{1, 2, 3, (byte) 0xff}, response.getContentAsByteArray());
+
+        // a download that named no content type: octet-stream
+        com.cs.core.exec.module.ScriptResponseOverride plain = new com.cs.core.exec.module.ScriptResponseOverride();
+        plain.download("x".getBytes(java.nio.charset.StandardCharsets.UTF_8), "x.txt", null);
+        apiExecuteService.executed = executed(ResultEntity.success("never written"), plain);
+        MockHttpServletResponse second = ServletTestSupport.response();
+        new HttpApiServlet(apiExecuteService, false).service(request("POST"), second);
+        assertTrue("octet-stream, the mock appends the response's charset: " + second.getContentType(),
+                second.getContentType().startsWith("application/octet-stream"));
+        assertEquals("attachment; filename=\"x.txt\"", second.getHeader("Content-Disposition"));
+    }
     @Test
     public void aRedirectAnswersALocationAndNoBody() throws Exception {
         com.cs.core.exec.module.ScriptResponseOverride override = new com.cs.core.exec.module.ScriptResponseOverride();

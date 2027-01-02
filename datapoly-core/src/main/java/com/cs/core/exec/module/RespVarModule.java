@@ -8,7 +8,12 @@ import com.cs.common.exception.ResponseErrorCode;
 import com.cs.common.service.VarModuleInterface;
 import com.cs.core.exec.annotation.*;
 import com.cs.core.exec.annotation.Module;
+import cn.hutool.extra.spring.SpringUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.env.Environment;
+
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The response as a script shapes it. Not a Spring bean: the executor news one instance per execution with
@@ -22,6 +27,36 @@ import lombok.extern.slf4j.Slf4j;
 public class RespVarModule implements VarModuleInterface {
 
     protected static final String VAR_NAME = "resp";
+
+    /** Configuration key of the download size cap; {@link #DEFAULT_MAX_DOWNLOAD_BYTES} applies when it is not set. */
+    public static final String MAX_DOWNLOAD_BYTES_KEY = "datapoly.script.resp.max-download-bytes";
+    /** The bytes one {@code resp.download} may answer altogether; the content lives in memory until it is written. */
+    public static final long DEFAULT_MAX_DOWNLOAD_BYTES = 10L * 1024 * 1024;
+    private static volatile long maxDownloadBytes = DEFAULT_MAX_DOWNLOAD_BYTES;
+    /** The configured cap is read once, on the first download of the JVM. */
+    private static final AtomicBoolean LIMIT_LOADED = new AtomicBoolean(false);
+
+    /** The download size cap in bytes; 0 or less means no limit. */
+    static long maxDownloadBytes() {
+        if (LIMIT_LOADED.compareAndSet(false, true)) {
+            try {
+                Environment environment = SpringUtil.getBean(Environment.class);
+                String configured = null == environment ? null : environment.getProperty(MAX_DOWNLOAD_BYTES_KEY);
+                if (null != configured && !configured.trim().isEmpty()) {
+                    maxDownloadBytes = Long.parseLong(configured.trim());
+                }
+            } catch (Exception e) {
+                // no container (a unit test), or a value that is not a number: the default stands
+            }
+        }
+        return maxDownloadBytes;
+    }
+
+    /** For the tests: forgets the configured cap so the next download asks the Environment again. */
+    static void reloadMaxDownloadBytes() {
+        LIMIT_LOADED.set(false);
+        maxDownloadBytes = DEFAULT_MAX_DOWNLOAD_BYTES;
+    }
 
     private final ScriptResponseOverride override;
 
@@ -128,5 +163,48 @@ public class RespVarModule implements VarModuleInterface {
     public void exit(@Comment("comment.param.statusCode") int code,
                      @Comment("comment.param.message") String message) {
         exit(code, message, null);
+    }
+
+    /**
+     * Answers the bytes as a file download in place of the serialized result: {@code Content-Disposition:
+     * attachment} with the filename made safe (path separators, control characters and quotes dropped), the
+     * content type as given ({@code application/octet-stream} when null). The whole content is in memory, so
+     * one download may be at most {@value #MAX_DOWNLOAD_BYTES_KEY} bytes (0 or less: no limit) — more is an
+     * argument error. Not cached. The sources are what a script holds: {@code req.getFile('f').bytes()}, the
+     * {@code http} module's {@code expectBytes()} answer, a BLOB column, text it built.
+     */
+    @Comment("comment.resp.download")
+    public void download(@Comment("comment.param.bodyValue") byte[] content,
+                         @Comment("comment.param.filename") String filename,
+                         @Comment("comment.param.contentType") String contentType) {
+        long limit = maxDownloadBytes();
+        if (limit > 0 && null != content && content.length > limit) {
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT,
+                    "resp.download: the content is " + content.length + " bytes, over the limit of " + limit
+                            + " (" + MAX_DOWNLOAD_BYTES_KEY + ")");
+        }
+        override.download(content, filename, contentType);
+    }
+
+    /** Same with the content type the servlet picks ({@code application/octet-stream}). */
+    @Comment("comment.resp.download")
+    public void download(@Comment("comment.param.bodyValue") byte[] content,
+                         @Comment("comment.param.filename") String filename) {
+        download(content, filename, null);
+    }
+
+    /** The text (UTF-8) as a file download with the given content type. */
+    @Comment("comment.resp.download")
+    public void download(@Comment("comment.param.bodyValue") String text,
+                         @Comment("comment.param.filename") String filename,
+                         @Comment("comment.param.contentType") String contentType) {
+        download(null == text ? new byte[0] : text.getBytes(StandardCharsets.UTF_8), filename, contentType);
+    }
+
+    /** The text (UTF-8) as a {@code text/plain; charset=UTF-8} file download. */
+    @Comment("comment.resp.download")
+    public void download(@Comment("comment.param.bodyValue") String text,
+                         @Comment("comment.param.filename") String filename) {
+        download(text, filename, "text/plain; charset=UTF-8");
     }
 }

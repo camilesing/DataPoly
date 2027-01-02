@@ -230,6 +230,7 @@ curl -X POST "$GATEWAY/api/demo" -H "Authorization: Bearer <APP_TOKEN>" -F 'name
 | `resp.exit(code, message[, data])` | 以脚本自定义的**业务码**结束响应：响应体为 `{code, message, data}`，HTTP 状态码不变（200，除非 `resp.status` 设过）。**不抛异常**——服务端日志不记 ERROR 堆栈、不计失败告警。系统自己的码是 0（成功）与 1xxx（`ResponseErrorCode`），脚本的业务码建议从 **4000** 起。调用后脚本继续执行，通常紧跟 `return` |
 | `resp.text(body[, contentType])` | 用原始文本体替代序列化结果（缺省 `text/plain; charset=UTF-8`）。**不进接口的响应缓存** |
 | `resp.redirect(url[, status=302])` | 重定向替代序列化结果，状态码只能 300–308。**不进响应缓存** |
+| `resp.download(bytes \| text, filename[, contentType])` | 以**文件下载**替代序列化结果：`Content-Disposition: attachment`，文件名只取最后一段路径、去掉控制字符与引号（空则为 `download`），非 ASCII 名另按 RFC 5987 给 `filename*`；内容类型缺省 `application/octet-stream`（两参的文本写法为 `text/plain; charset=UTF-8`）。内容整体在内存里，一次最多 `DATAPOLY_SCRIPT_RESP_MAX_DOWNLOAD_BYTES`（缺省 10MB，≤0 不限），超出报参数错误。**不进响应缓存**。来源都是脚本拿得到的：`req.getFile('f').bytes()`、`http…expectBytes()` 的二进制体、BLOB 列、拼出来的文本/CSV |
 | `resp.status(code)` | HTTP 状态码（100–599，最后一次生效）。脚本自设的非 2xx **是脚本自己的回答**：访问记录带该状态码，但**不触发失败告警**（异常逃出脚本才会） |
 | `resp.header(name, value)` | 加响应头（同名第二个值替换第一个）；容器管的 `Content-Length` / `Transfer-Encoding` / `Host` / `Connection` 被拒绝（返回 `false`、WARN 一次） |
 
@@ -395,6 +396,7 @@ return result.collect { row -> row + [phone: String.valueOf(row.phone).replaceAl
 | 上传上限（容器级） | 10MB / 20MB | executor `spring.servlet.multipart.max-file-size` / `max-request-size`（env `DATAPOLY_UPLOAD_MAX_FILE_SIZE` / `DATAPOLY_UPLOAD_MAX_REQUEST_SIZE`）；超出由容器拒绝、接口回 400 |
 | 上传上限（脚本级） | 10MB 总量 | `DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES`：一次请求里全部文件读进内存的总量，超出回 400 且在接口逻辑之前拒绝；≤0 不设脚本侧上限 |
 | 后置脚本 | 无 | SQL/GraphQL 接口「接口配置」页签的「后置脚本」：引擎出结果后、写缓存前运行，非 null 返回值替换结果 |
+| 下载上限 | 10MB | `DATAPOLY_SCRIPT_RESP_MAX_DOWNLOAD_BYTES`：一次 `resp.download` 在内存里的字节上限，超出报参数错误；≤0 不限（executor 缺省 10MB，env `DATAPOLY_SCRIPT_RESP_MAX_DOWNLOAD_BYTES`） |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`、`datapoly.script.debug.session{result=done\|stopped\|failed}`、`datapoly.script.debug.steps`；标签里没有脚本文本、参数值、接口名或会话 id |
 
 脚本按文本只编译一次：之后的执行直接用缓存的编译产物，改了脚本文本就是另一个条目，回滚到旧版本无需任何失效处理。脚本在独立线程池里执行，超时取消、事务清理都在线程池线程上完成；trace id 随请求带进日志。
