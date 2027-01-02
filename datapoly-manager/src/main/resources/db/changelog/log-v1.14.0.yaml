@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.14.0-script-function-ddl
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: db/migration/V1_14_0__script-function-ddl.sql

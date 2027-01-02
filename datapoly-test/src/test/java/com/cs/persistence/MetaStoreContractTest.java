@@ -21,6 +21,7 @@ import com.cs.persistence.dao.DataTaskDefDao;
 import com.cs.persistence.dao.DataTaskJobDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.dao.FirewallRulesDao;
+import com.cs.persistence.dao.ScriptFunctionDao;
 import com.cs.persistence.dao.VersionCommitDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiGroupEntity;
@@ -32,6 +33,7 @@ import com.cs.persistence.entity.DataSourceEntity;
 import com.cs.persistence.entity.DataTaskDefEntity;
 import com.cs.persistence.entity.DataTaskJobEntity;
 import com.cs.persistence.entity.FirewallRulesEntity;
+import com.cs.persistence.entity.ScriptFunctionEntity;
 import com.cs.persistence.entity.VersionCommitEntity;
 import com.cs.persistence.mapper.AccessRecordMapper;
 import com.cs.persistence.util.PageUtils;
@@ -140,9 +142,81 @@ public abstract class MetaStoreContractTest {
                 "DATAPOLY_APP_CLIENT", "DATAPOLY_CLIENT_GROUP", "DATAPOLY_FIREWALL_RULES", "DATAPOLY_UNIFY_ALARM",
                 "DATAPOLY_MCP_CLIENT", "DATAPOLY_MCP_TOOL", "DATAPOLY_VERSION_COMMIT", "DATAPOLY_SYSTEM_PARAM",
                 "DATAPOLY_DATA_TASK_DEF", "DATAPOLY_DATA_TASK_JOB", "DATAPOLY_DATA_TASK_PARAM_ENUM",
-                "DATAPOLY_LOGIN_TOKEN", "DATAPOLY_USER_PERMISSION"}) {
+                "DATAPOLY_LOGIN_TOKEN", "DATAPOLY_USER_PERMISSION", "DATAPOLY_SCRIPT_FUNCTION"}) {
             assertTrue("table " + table, tableExists(table));
         }
+    }
+
+    /**
+     * The shared script functions (V1_14_0) on both engines: a row goes in through the DAO with its nullable
+     * columns, comes back by id and by name, is listed among the enabled only while enabled, is replaced whole
+     * on update (a nullable column the request left out comes back null), and its update_time follows a real
+     * change — the PostgreSQL trigger of V1_14_0 doing what MySQL's ON UPDATE does. The name is unique on both.
+     */
+    @Test
+    public void scriptFunctionRowsRoundTripOnBothEngines() throws Exception {
+        ScriptFunctionDao dao = store.dao(ScriptFunctionDao.class);
+        ScriptFunctionEntity function = new ScriptFunctionEntity();
+        function.setName("double_it");
+        function.setDescription("doubles its argument");
+        function.setReturnType("Integer");
+        function.setParameters("[{\"name\":\"n\",\"type\":\"LONG\",\"required\":true}]");
+        function.setScript("return n * 2");
+        function.setEnabled(true);
+        function.setCreateBy("alice");
+        function.setUpdateBy("alice");
+        dao.insert(function);
+        assertNotNull(function.getId());
+
+        ScriptFunctionEntity byId = dao.getById(function.getId());
+        assertEquals("double_it", byId.getName());
+        assertEquals("return n * 2", byId.getScript());
+        assertEquals(Boolean.TRUE, byId.getEnabled());
+        assertEquals("alice", byId.getCreateBy());
+        assertNotNull(byId.getCreateTime());
+        assertNotNull(byId.getUpdateTime());
+        assertEquals("by name too", "double_it", dao.getByName("double_it").getName());
+        assertTrue(dao.existsByName("double_it"));
+        assertFalse(dao.existsByName("triple_it"));
+        assertEquals("listed among the enabled", 1, dao.listEnabled().size());
+
+        // a second row with the same name: the unique key refuses it on both engines
+        ScriptFunctionEntity clash = new ScriptFunctionEntity();
+        clash.setName("double_it");
+        clash.setParameters("[]");
+        clash.setScript("return 1");
+        clash.setEnabled(true);
+        try {
+            dao.insert(clash);
+            org.junit.Assert.fail("the name is unique");
+        } catch (org.springframework.dao.DataIntegrityViolationException expected) {
+            // the translated failure of either engine
+        }
+
+        // whole-row replacement: the description left out comes back null
+        Thread.sleep(1100); // second precision on both engines
+        Timestamp inserted = byId.getUpdateTime();
+        ScriptFunctionEntity replaced = new ScriptFunctionEntity();
+        replaced.setId(function.getId());
+        replaced.setName("double_it");
+        replaced.setParameters("[{\"name\":\"n\",\"type\":\"LONG\",\"required\":true}]");
+        replaced.setScript("return n * 2 + 1");
+        replaced.setEnabled(false);
+        replaced.setUpdateBy("bob");
+        dao.updateById(replaced);
+        ScriptFunctionEntity after = dao.getById(function.getId());
+        assertEquals("return n * 2 + 1", after.getScript());
+        assertNull("a nullable column the replacement left out is cleared, not kept", after.getDescription());
+        assertNull("create_by is not touched by an update that does not name it", after.getCreateBy());
+        assertEquals("bob", after.getUpdateBy());
+        assertEquals(Boolean.FALSE, after.getEnabled());
+        assertEquals("a disabled function leaves the enabled list", 0, dao.listEnabled().size());
+        assertEquals("but stays in the management list", 1, dao.listAll(null).size());
+        assertTrue("a real change refreshes update_time", after.getUpdateTime().after(inserted));
+
+        dao.deleteById(function.getId());
+        assertNull(dao.getById(function.getId()));
+        assertFalse(dao.existsByName("double_it"));
     }
 
     /**
@@ -188,7 +262,7 @@ public abstract class MetaStoreContractTest {
     public void updateTimeAdvancesOnlyWhenTheRowReallyChanges() throws Exception {
         if (MetaStore.Dialect.POSTGRES == dialect()) {
             assertEquals("one trigger per table that has an update path",
-                    13, count("SELECT COUNT(*) FROM information_schema.triggers"
+                    14, count("SELECT COUNT(*) FROM information_schema.triggers"
                             + " WHERE trigger_name LIKE '%touch_update_time_trg'"));
         }
 
