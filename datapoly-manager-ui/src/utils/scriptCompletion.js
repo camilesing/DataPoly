@@ -96,14 +96,39 @@ export function paramRefBefore (text) {
 /** The catalog as the source reads it: an older plain array is the flat list alone. */
 export function normalizeCatalog (catalog) {
   if (Array.isArray(catalog)) {
-    return { items: catalog, modules: [], snippets: [], chains: [] }
+    return { items: catalog, modules: [], snippets: [], chains: [], functions: [] }
   }
   return {
     items: (catalog && catalog.items) || [],
     modules: (catalog && catalog.modules) || [],
     snippets: (catalog && catalog.snippets) || [],
-    chains: (catalog && catalog.chains) || []
+    chains: (catalog && catalog.chains) || [],
+    functions: (catalog && catalog.functions) || []
   }
+}
+
+/** `fn.double(LONG n, STRING who = 'x') -> Integer`: the shared function's signature as the tooltip shows it. */
+export function functionSignature (fn) {
+  const params = (fn.parameters || []).map(param => {
+    const type = param.type ? param.type + ' ' : ''
+    const name = param.name + (param.defaultValue ? " = '" + param.defaultValue + "'" : '')
+    // an optional parameter in brackets, type included: [LONG times = '2']
+    return param.required ? type + name : '[' + type + name + ']'
+  }).join(', ')
+  return 'fn.' + fn.name + '(' + params + ')' + (fn.returns ? ' -> ' + fn.returns : '')
+}
+
+/** The documentation of a shared function for the completion's info: signature, description, the link to its page. */
+export function functionInfo (fn) {
+  let text = functionSignature(fn)
+  if (fn.description) {
+    text += '\n\n' + fn.description
+  }
+  if (fn.id) {
+    // the function's page is behind SCRIPT_FUNCTION R — the USER's default, so the link is always honest
+    text += '\n\n#open:/interface/function/detail?id=' + fn.id + '\n'
+  }
+  return text
 }
 
 /** The dotted word before the cursor: 'db.sel' in 'return db.sel|', '' after a space. */
@@ -268,6 +293,13 @@ export function hoverInfoFor (target, catalog, classDoc) {
     return classMarkdown(classDoc)
   }
   if (target.kind === 'member') {
+    // a shared function: fn.name( documents from the functions the registry holds
+    if (target.receiver === 'fn' && normalized.functions.length) {
+      const fn = normalized.functions.find(item => item.name === target.name)
+      if (fn) {
+        return functionInfo(fn).replace('#open:', 'open: ')
+      }
+    }
     const module = normalized.modules.find(item => item.name === target.receiver)
     if (module) {
       const method = (module.methods || []).find(item => item.name === target.name)
@@ -491,6 +523,29 @@ export function buildGroovyCompletionSource (readCatalog, options) {
     const lastDot = prefix.lastIndexOf('.')
     const member = lastDot < 0 ? '' : prefix.slice(0, lastDot)
     const typed = prefix.slice(lastDot + 1)
+    if (member === 'fn' && catalog.functions.length) {
+      // the shared functions: fn. proposes what the registry holds, each with its signature and doc (D5)
+      return result(cursor, typed.length, catalog.functions
+        .map(fn => {
+          const score = matchScore(fn.name, typed)
+          return score ? {
+            label: fn.name,
+            detail: fn.returns || 'function',
+            type: 'function',
+            info: functionInfo(fn),
+            boost: 3 * score,
+            apply: (view, completion, from, to) => {
+              view.dispatch({
+                changes: { from, to, insert: fn.name + '()' },
+                selection: { anchor: from + fn.name.length + 1 },
+                scrollIntoView: true
+              })
+            }
+          } : null
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.boost - a.boost))
+    }
     if (member) {
       // a module's member, as before; a lowercase receiver that is no module proposes nothing (no type inference)
       if (catalog.modules.length) {

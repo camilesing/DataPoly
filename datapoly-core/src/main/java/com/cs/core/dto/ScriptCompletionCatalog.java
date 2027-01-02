@@ -30,4 +30,7 @@ public class ScriptCompletionCatalog {
 
     @Schema(description = "链式对象及其方法（db.table 的 DbWhere / DbTable）：不是绑定变量，方法在链上任意位置可调，供悬停与成员补全用")
     private List<ScriptModuleDoc> chains;
+
+    @Schema(description = "共享脚本函数：fn. 后提议；空列表 = 没有可调用的函数（或服务未接注册表）")
+    private List<ScriptFunctionDoc> functions;
 }

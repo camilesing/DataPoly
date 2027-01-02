@@ -64,7 +64,7 @@ describe('scriptCompletion: the hover (C2)', () => {
     expect(hoverInfoFor(hoverTargetAt('return db', 8), catalog)).toContain('db.selectAll(')
     expect(hoverInfoFor(hoverTargetAt('return x', 7), catalog)).toBeNull()
     // an older catalog without chains still answers the module methods
-    expect(hoverInfoFor(hoverTargetAt("db.selectAll('x')", 8), { items: [], modules: catalog.modules })).toContain('`db.selectAll(')
+    expect(hoverInfoFor(hoverTargetAt("db.selectAll('x')", 8), { items: [], modules: catalog.modules, functions: [] })).toContain('`db.selectAll(')
     // a class needs the lookup's answer
     expect(hoverInfoFor(hoverTargetAt('new BigDecimal(1)', 10), catalog, { fullName: 'java.math.BigDecimal', constructors: [], methods: [], fields: [] })).toContain('`java.math.BigDecimal`')
   })

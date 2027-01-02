@@ -277,6 +277,34 @@ public class ApiAssignmentServiceTest {
     }
 
     /** The structured half of the catalog: what a completion needs to answer after a module's dot. */
+    /** D5: the catalog carries the shared functions the registry holds, broken ones left out, with their id for the link. */
+    @Test
+    public void completionsCarryTheSharedFunctionsOfTheRegistry() {
+        List<com.cs.persistence.entity.ScriptFunctionEntity> rows = new ArrayList<>();
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().id(7L).name("double").description("doubles")
+                .returnType("Integer").parameters("[{\"name\":\"n\",\"type\":\"LONG\",\"required\":true}]").script("return n * 2").enabled(true).build());
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().id(8L).name("broken").parameters("[]")
+                .script("return System.exit(0)").enabled(true).build());
+        com.cs.core.exec.module.ScriptFunctionRegistry registry = new com.cs.core.exec.module.ScriptFunctionRegistry(() -> rows);
+        ApiAssignmentService service = new ApiAssignmentService();
+        DataTaskTestSupport.setField(service, "functionRegistry", registry);
+        ScriptCompletionCatalog catalog = service.completions();
+        Assert.assertEquals("only the callable one", 1, catalog.getFunctions().size());
+        com.cs.core.dto.ScriptFunctionDoc doc = catalog.getFunctions().get(0);
+        Assert.assertEquals(Long.valueOf(7), doc.getId());
+        Assert.assertEquals("double", doc.getName());
+        Assert.assertEquals("Integer", doc.getReturns());
+        Assert.assertEquals(1, doc.getParameters().size());
+        Assert.assertEquals("n", doc.getParameters().get(0).getName());
+        // without a registry: an empty list, never null
+        ScriptCompletionCatalog plain = new ApiAssignmentService().completions();
+        Assert.assertNotNull(plain.getFunctions());
+        Assert.assertTrue(plain.getFunctions().isEmpty());
+        // fn is a module of the catalog, so the flat list offers its methods like any module's
+        Assert.assertTrue(plain.getModules().stream().anyMatch(module -> "fn".equals(module.getName())));
+        Assert.assertTrue(plain.getItems().stream().anyMatch(item -> item.getValue().startsWith("fn.names(")));
+    }
+
     /** C2: the catalog carries the chain objects of db.table, their self-typed methods rendered as the chain. */
     @Test
     public void completionsCarryTheChainObjectsOfTheTableDsl() {

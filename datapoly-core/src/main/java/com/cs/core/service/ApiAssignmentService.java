@@ -75,7 +75,7 @@ public class ApiAssignmentService {
     private DriverLoadService driverLoadService;
     @Autowired(required = false)
     private ApiAssignmentPostProcessors postProcessors = ApiAssignmentPostProcessors.empty();
-    /** The manager's registry of the shared script functions: the debug path executes {@code fn.*} through it. */
+    /** The manager's registry of the shared script functions: the debug path executes {@code fn.*} through it, and the completion lists what it holds (D5). */
     @Autowired(required = false)
     private com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
 
@@ -107,11 +107,28 @@ public class ApiAssignmentService {
         List<ScriptModuleDoc> chains = new ArrayList<>();
         chains.add(moduleDoc("DbWhere", com.cs.core.exec.module.DbWhere.class));
         chains.add(moduleDoc("DbTable", com.cs.core.exec.module.DbTable.class));
+        // the shared functions (D5): what the registry holds, broken ones left out; empty without a registry
+        List<ScriptFunctionDoc> functions = new ArrayList<>();
+        if (null != functionRegistry) {
+            for (com.cs.core.exec.module.ScriptFunctionRegistry.CompiledFunction function : functionRegistry.all().values()) {
+                if (function.isBroken()) {
+                    continue;
+                }
+                functions.add(ScriptFunctionDoc.builder()
+                        .id(function.getEntity().getId())
+                        .name(function.getName())
+                        .description(function.getEntity().getDescription())
+                        .returns(function.getEntity().getReturnType())
+                        .parameters(function.getParameters())
+                        .build());
+            }
+        }
         return ScriptCompletionCatalog.builder()
                 .items(items)
                 .modules(modules)
                 .snippets(new ArrayList<>(ScriptExecutorService.syntax))
                 .chains(chains)
+                .functions(functions)
                 .build();
     }
 
