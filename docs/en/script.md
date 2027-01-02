@@ -16,6 +16,7 @@ def orders = db.selectAll('select * from t_order where user_id = #{id} order by 
 return [user: user, orders: orders]
 ```
 
+3. Completion and hover: `db.` lists the module's methods (the signature in the tooltip); after `import ` the allowed packages, then the public classes of one; after `Math.` / `BigDecimal.` a class's public members; after `#{` inside a SQL string the API's declared input parameters; a bare word proposes the script's own local variables first (`def`, assignments, loop variables, closure parameters), then the modules and Groovy's keywords. **No type inference** — the members of a `def x = …` variable are not proposed. The hover on a module method, a `db.table` chain method (`.eq(` and friends) or an allowed class name shows the signature, the return type and the doc.
 3. Press **Validate** (or save): the script is **compiled under the sandbox without running**; a syntax error or something outside the allowlist is reported with its line, column and reason (the editor validates as you type and draws the answer as diagnostics 500 ms after a pause). The tag row above the editor has two groups that insert at the cursor — **SQL snippets** (the MyBatis tags, for the `db.*` SQL strings) and **Groovy snippets** (the transaction template, an http call, log/json usage, a paged query); **Zoom** covers the viewport with the editor, Escape or **Restore** gives it back.
 4. Debug → save → publish → bring online, like a SQL API.
 
