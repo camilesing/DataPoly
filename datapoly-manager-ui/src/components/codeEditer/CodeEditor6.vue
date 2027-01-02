@@ -9,13 +9,34 @@
 // A Vue 2 wrapper around a CodeMirror 6 EditorView (the published CodeMirror-Vue integration only supports Vue 3).
 // Everything the three editors share lives here: the setup, the Tab/Enter keys, the darcula
 // look and the language; an editor passes what is its own through `extensions`.
-import { EditorView, keymap } from '@codemirror/view'
-import { Compartment, EditorState } from '@codemirror/state'
+import { EditorView, keymap, Decoration } from '@codemirror/view'
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { basicSetup } from 'codemirror'
 import { acceptCompletion } from '@codemirror/autocomplete'
 import { indentWithTab } from '@codemirror/commands'
 import { languageExtension } from './languages/index.js'
 import { darcula, zoomLayout } from './languages/theme.js'
+
+// The one line the page marks (a debug trace's step): a line decoration with a class the theme colours;
+// the effect sets it (null clears it), the field keeps it. Read by a test through the DOM.
+const setDebugLine = StateEffect.define()
+const debugLineField = StateField.define({
+  create () {
+    return Decoration.none
+  },
+  update (decorations, tr) {
+    decorations = decorations.map(tr.changes)
+    for (const effect of tr.effects) {
+      if (effect.is(setDebugLine)) {
+        decorations = effect.value === null
+          ? Decoration.none
+          : Decoration.set([Decoration.line({ attributes: { class: 'cm-debug-line' } }).range(effect.value)])
+      }
+    }
+    return decorations
+  },
+  provide: field => EditorView.decorations.from(field)
+})
 
 export default {
   name: 'CodeEditor6',
@@ -101,6 +122,7 @@ export default {
         this.languageCompartment.of(languageExtension(this.language)),
         this.extensionCompartment.of(this.extensions),
         this.zoomCompartment.of(this.zoomExtensions(this.zoomed)),
+        debugLineField,
         EditorView.updateListener.of(update => {
           if (update.docChanged && !this.applying) {
             this.$emit('input', update.state.doc.toString())
@@ -140,6 +162,41 @@ export default {
       })
       this.view.focus()
     },
+    /**
+     * Marks one line of the document (1-based, the numbering the script author reads) — a debug trace's
+     * step, or the line a run failed on — and scrolls it into view; null clears the mark. A line past the
+     * end marks the last one, 0 and negatives clear it.
+     */
+    highlightLine (line) {
+      if (!this.view) {
+        return
+      }
+      const doc = this.view.state.doc
+      const number = Number(line)
+      const at = number > 0 ? Math.min(number, doc.lines) : null
+      if (null === at) {
+        this.view.dispatch({ effects: setDebugLine.of(null) })
+        return
+      }
+      const pos = doc.line(at).from
+      this.view.dispatch({ effects: [setDebugLine.of(pos), EditorView.scrollIntoView(pos, { y: 'center' })] })
+    },
+
+    /** The 1-based number of the marked line, 0 when none. */
+    highlightedLine () {
+      if (!this.view) {
+        return 0
+      }
+      const marked = this.view.state.field(debugLineField)
+      let found = 0
+      const iter = marked.iter()
+      while (iter.value) {
+        found = this.view.state.doc.lineAt(iter.from).number
+        iter.next()
+      }
+      return found
+    },
+
     /** Replaces the whole document without emitting input, like CodeMirror 5's setValue. */
     setContent (text) {
       if (!this.view) {
@@ -164,6 +221,12 @@ export default {
 }
 
 /* while zoomed the editor is fixed over the viewport: its place in the page stays as a dashed outline */
+/* the line a debug trace's step (or a run-time failure) is on: a tinted band, the same in and out of zoom */
+::v-deep .cm-debug-line {
+  background: rgba(45, 140, 240, 0.18);
+  box-shadow: inset 3px 0 0 #2d8cf0;
+}
+
 .code-editor-6-zoomed {
   border-style: dashed;
   border-color: #555555;

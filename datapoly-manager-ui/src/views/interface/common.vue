@@ -704,7 +704,8 @@
                :visible.sync="showDebugDrawer"
                direction="ltr"
                size="65%"
-               :with-header="true">
+               :with-header="true"
+               @close="handleDebugDrawerClose">
       <el-card>
         <el-row>
           <el-col :span="24">
@@ -805,12 +806,85 @@
                          @click="handleExecuteDebug">
                 {{ $t('common2.executeDebug') }}
               </el-button>
+              <!-- The debug session (SCRIPT only): the run's state while it goes, and the way to stop it -->
+              <span v-if="debugSessionId && traceState"
+                    class="debug-trace-state"
+                    :class="'debug-trace-state-' + traceState.toLowerCase()">{{ traceStateText }}</span>
+              <el-button v-if="debugSessionId && traceState === 'RUNNING'"
+                         type="danger"
+                         size="mini"
+                         plain
+                         icon="el-icon-video-pause"
+                         @click="handleStopDebug">
+                {{ $t('common2.traceStop') }}
+              </el-button>
             </div>
           </el-col>
         </el-row>
         <el-row>
           <el-col :span="24">
             <el-tabs type="border-card">
+              <!-- The trace of the run (SCRIPT with a session): the lines it executed, in order, loops folded -->
+              <el-tab-pane v-if="debugSessionId"
+                           :label="$t('common2.traceTab')">
+                <div class="debug-trace-toolbar">
+                  <el-radio-group v-model="traceView"
+                                  size="mini">
+                    <el-radio-button label="trace">{{ $t('common2.traceViewTrace') }}</el-radio-button>
+                    <el-radio-button label="log">{{ $t('common2.traceViewLog') }}</el-radio-button>
+                  </el-radio-group>
+                  <el-select v-if="traceView === 'log'"
+                             v-model="logFilter"
+                             size="mini"
+                             class="debug-trace-filter">
+                    <el-option value="all" :label="$t('common2.traceFilterAll')"></el-option>
+                    <el-option value="sql" label="SQL"></el-option>
+                    <el-option value="print" :label="$t('common2.traceFilterPrint')"></el-option>
+                    <el-option value="log" label="log"></el-option>
+                    <el-option value="error" :label="$t('common2.traceFilterError')"></el-option>
+                  </el-select>
+                </div>
+                <div v-if="traceTruncated"
+                     class="debug-trace-truncated">{{ $t('common2.traceTruncated') }}</div>
+                <div v-if="traceView === 'trace'"
+                     class="debug-trace-list">
+                  <div v-for="row in traceRows"
+                       :key="row.key"
+                       class="debug-trace-row"
+                       :class="{ 'debug-trace-row-active': row.line === traceActiveLine }"
+                       @click="handleTraceRowClick(row)">
+                    <span class="debug-trace-line">{{ row.line > 0 ? $t('common2.traceLine', { n: row.line }) : '—' }}</span>
+                    <span v-if="row.count > 1"
+                          class="debug-trace-count">×{{ row.count }}</span>
+                    <span v-for="did in row.did"
+                          :key="did.seq"
+                          class="debug-trace-did"
+                          :class="'debug-trace-did-' + did.kind"
+                          :title="did.text || did.message">{{ did.kind }}</span>
+                  </div>
+                  <div v-if="!traceRows.length"
+                       class="debug-trace-empty">{{ $t('common2.traceEmpty') }}</div>
+                </div>
+                <div v-else
+                     class="debug-trace-list">
+                  <div v-for="entry in traceLog"
+                       :key="entry.key"
+                       class="debug-trace-log"
+                       :class="'debug-trace-did-' + entry.kind">
+                    <span class="debug-trace-kind">{{ entry.kind }}</span>
+                    <span v-if="entry.kind === 'sql'"
+                          class="debug-trace-sql">{{ entry.text }}</span>
+                    <span v-if="entry.kind === 'sql'"
+                          class="debug-trace-params">[{{ paramsText(entry.params) }}] · {{ entry.costs }} ms</span>
+                    <span v-if="entry.kind === 'log'"
+                          class="debug-trace-level">{{ entry.level }}</span>
+                    <span v-if="entry.kind !== 'sql'"
+                          class="debug-trace-text">{{ entry.text }}</span>
+                  </div>
+                  <div v-if="!traceLog.length"
+                       class="debug-trace-empty">{{ $t('common2.traceEmpty') }}</div>
+                </div>
+              </el-tab-pane>
               <el-tab-pane :label="$t('common2.executeResult')">
                 <json-viewer :value="debugResponse"
                              :expand-depth=5
@@ -912,6 +986,7 @@ import graphqlEditer from '@/components/codeEditer/graphqlEditer'
 import urlencode from "urlencode";
 import qs from "qs";
 import JsonViewer from 'vue-json-viewer';
+import { traceRows, logEntries, paramsText, mergeEvents, isTerminal, POLL_INTERVAL_MS } from '../../utils/debugSession.js'
 import { fetchAllPages } from '@/utils/pagedFetch';
 import Vue from "vue";
 
@@ -980,6 +1055,16 @@ export default {
       // what the script decided about the response through resp (status / headers / kind / body head);
       // null until a SCRIPT debug run that touched resp answered
       debugHttpResponse: null,
+      // the debug session of a SCRIPT run (B2/B3): its events as polled, the cursor, the state, the timer
+      debugSessionId: null,
+      traceEvents: [],
+      traceSeq: 0,
+      traceState: null,
+      traceTruncated: false,
+      traceTimer: null,
+      traceView: 'trace',
+      logFilter: 'all',
+      traceActiveLine: 0,
       outputParams: [],
       responseNamingStrategy: [],
       responseTypeFormat: [],
@@ -1048,6 +1133,25 @@ export default {
     }
   },
   computed: {
+    traceRows: function () {
+      return traceRows(this.traceEvents)
+    },
+    traceLog: function () {
+      return logEntries(this.traceEvents, this.logFilter)
+    },
+    paramsText: function () {
+      return paramsText
+    },
+    /** The run's state in the page's language; the keys are named here so the lang contract sees them. */
+    traceStateText: function () {
+      const key = {
+        RUNNING: 'common2.traceState_RUNNING',
+        DONE: 'common2.traceState_DONE',
+        STOPPED: 'common2.traceState_STOPPED',
+        FAILED: 'common2.traceState_FAILED'
+      }[this.traceState]
+      return key ? this.$t(key) : ''
+    },
     /**
      * The path can only be typed while creating an interface; on the detail page and once
      * the interface exists (update) it is fixed, so it is shown as a wrapping read-only
@@ -2084,6 +2188,160 @@ export default {
         + now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate())
         + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
     },
+    // ---------------------------------------------------------------- debug session (B2/B3)
+    /**
+     * A fresh session for the next SCRIPT debug run: opened when the drawer opens, fed by the run, read by the
+     * poll while the run goes. One session per run — the server refuses a second run into one — so every
+     * execution of the drawer gets its own.
+     */
+    openDebugSession: function () {
+      if (this.createParam.engine !== 'SCRIPT') {
+        this.debugSessionId = null
+        return Promise.resolve()
+      }
+      return this.$http({
+        method: 'POST',
+        url: '/datapoly/manager/api/v1/assignment/debug/session'
+      }).then(res => {
+        if (0 === res.data.code && res.data.data && res.data.data.sessionId) {
+          this.debugSessionId = res.data.data.sessionId
+          this.traceEvents = []
+          this.traceSeq = 0
+          this.traceState = null
+          this.traceTruncated = false
+          this.traceActiveLine = 0
+        } else {
+          this.debugSessionId = null
+        }
+      }).catch(() => {
+        // no session: the run is a plain debug run, the trace tab stays empty
+        this.debugSessionId = null
+      })
+    },
+    /**
+     * The poll: every 500 ms (decision ⑤) while the drawer is open and the run is not over, the events
+     * after the cursor are merged in; a terminal state ends it. A request that fails ends it too — a poll
+     * that keeps failing is not worth the noise.
+     */
+    pollTrace: function () {
+      this.stopTracePoll()
+      if (!this.debugSessionId || this.showDebugDrawer === false) {
+        return
+      }
+      const sessionId = this.debugSessionId
+      const tick = () => {
+        if (this.debugSessionId !== sessionId) {
+          return
+        }
+        this.$http({
+          method: 'GET',
+          url: '/datapoly/manager/api/v1/assignment/debug/session/' + sessionId + '/events',
+          params: { seq: this.traceSeq, limit: 500 }
+        }).then(res => {
+          if (this.debugSessionId !== sessionId) {
+            return
+          }
+          if (0 === res.data.code && res.data.data) {
+            const merged = mergeEvents(this.traceEvents, res.data.data)
+            this.traceEvents = merged.events
+            this.traceSeq = merged.seq
+            this.traceState = merged.state
+            this.traceTruncated = this.traceTruncated || merged.truncated
+            // the trace follows the run: the last step heard is the line on screen while it runs; when the
+            // run is over the failure's line (if any) stays marked, else the last step
+            this.markTraceEnd()
+            if (isTerminal(this.traceState)) {
+              this.stopTracePoll()
+              return
+            }
+          } else {
+            this.stopTracePoll()
+            return
+          }
+          this.traceTimer = setTimeout(tick, POLL_INTERVAL_MS)
+        }).catch(() => {
+          this.stopTracePoll()
+        })
+      }
+      this.traceTimer = setTimeout(tick, 0)
+    },
+    stopTracePoll: function () {
+      if (this.traceTimer) {
+        clearTimeout(this.traceTimer)
+        this.traceTimer = null
+      }
+    },
+    /** Marks the line in the script editor (the trace's step, or a row the user clicked). */
+    highlightTraceLine: function (line) {
+      if (this.$refs.scriptEditer && this.$refs.scriptEditer.highlightLine) {
+        this.$refs.scriptEditer.highlightLine(line)
+        this.traceActiveLine = line > 0 ? line : 0
+      }
+    },
+    handleTraceRowClick: function (row) {
+      this.highlightTraceLine(row.line)
+    },
+    /** The line on screen: the run's failure if it failed, else the last step it took (0 when none). */
+    markTraceEnd: function () {
+      const lastError = this.traceEvents.filter(e => e.kind === 'error').pop()
+      const lastStep = this.traceEvents.filter(e => e.kind === 'step').pop()
+      const line = lastError ? lastError.line : (lastStep ? lastStep.line : 0)
+      if (line > 0) {
+        this.highlightTraceLine(line)
+      }
+    },
+    /** The stop button: the session cancels the run; the poll then sees STOPPED and ends. */
+    /** The run answered: the trace is read once more right away so the last events are in, then the poll ends on the terminal state. */
+    pollTraceFinal: function () {
+      this.stopTracePoll()
+      if (!this.debugSessionId) {
+        return
+      }
+      const sessionId = this.debugSessionId
+      this.$http({
+        method: 'GET',
+        url: '/datapoly/manager/api/v1/assignment/debug/session/' + sessionId + '/events',
+        params: { seq: this.traceSeq, limit: 2000 }
+      }).then(res => {
+        if (this.debugSessionId !== sessionId) {
+          return
+        }
+        if (0 === res.data.code && res.data.data) {
+          const merged = mergeEvents(this.traceEvents, res.data.data)
+          this.traceEvents = merged.events
+          this.traceSeq = merged.seq
+          this.traceState = merged.state
+          this.traceTruncated = this.traceTruncated || merged.truncated
+          this.markTraceEnd()
+          if (!isTerminal(this.traceState)) {
+            // the server has not ended it yet (the run's answer came first): keep reading a little
+            this.pollTrace()
+          }
+        }
+      }).catch(() => {
+        // the trace stays what it is
+      })
+    },
+    handleStopDebug: function () {
+      if (!this.debugSessionId) {
+        return
+      }
+      this.$http({
+        method: 'POST',
+        url: '/datapoly/manager/api/v1/assignment/debug/session/' + this.debugSessionId + '/stop'
+      }).catch(() => {
+        // the run may be over already: the poll tells
+      })
+    },
+    /** Closing the drawer: a run still going is stopped, the poll ends, the mark goes. */
+    handleDebugDrawerClose: function () {
+      if (this.debugSessionId && this.traceState === 'RUNNING') {
+        this.handleStopDebug()
+      }
+      this.stopTracePoll()
+      this.highlightTraceLine(0)
+      this.debugSessionId = null
+    },
     handleDebug: function () {
       this.debugResponse = {}
       this.debugConsoleLog = ""
@@ -2173,6 +2431,8 @@ export default {
           })
         }
         this.showDebugDrawer = true
+        // a session for this run (SCRIPT only), opened now so the run can feed it
+        this.openDebugSession()
       }
     },
     addArrayValuesItem: function (row) {
@@ -2191,6 +2451,11 @@ export default {
         sqls = this.$refs.graphqlEditer.queryContent()
       }
 
+      // the trace is read while the run goes (a session that is still fresh: one run per session, so a
+      // second execution of the drawer gets a new one first)
+      const startRun = () => {
+      this.traceState = this.debugSessionId ? 'RUNNING' : null
+      this.pollTrace()
       this.$http({
         method: "POST",
         headers: {
@@ -2205,10 +2470,14 @@ export default {
           contextList: sqls,
           dollarAllowed: this.createParam.dollarAllowed,
           scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
-          paramValues: this.debugParams
+          paramValues: this.debugParams,
+          // the debug session of this run (SCRIPT only): fed by the run, read by the poll
+          debugSessionId: this.debugSessionId
         })
       }).then(
         res => {
+          // the run is over: whatever the poll has not read yet, the final page has — one last read, then stop
+          this.pollTraceFinal()
           if (0 === res.data.code) {
             this.debugResponse = res.data.data.answer;
             this.debugConsoleLog = res.data.data.logs;
@@ -2275,6 +2544,13 @@ export default {
           }
         }
       );
+      }
+      // a session is for one run: the drawer's second execution opens a fresh one first
+      if (this.debugSessionId && this.traceState) {
+        this.openDebugSession().then(startRun)
+      } else {
+        startRun()
+      }
     },
     handleAddOutputParams: function () {
       this.outputParams.push(
@@ -2562,6 +2838,100 @@ export default {
   background-color: var(--dp-primary);
   border-color: var(--dp-border-strong);
 }
+.debug-trace-state {
+  margin: 0 10px;
+  line-height: 28px;
+  font-size: 12px;
+}
+
+.debug-trace-state-running { color: var(--dp-text-secondary); }
+.debug-trace-state-done { color: #19be6b; }
+.debug-trace-state-stopped { color: #e6a23c; }
+.debug-trace-state-failed { color: #ed4014; }
+
+.debug-trace-toolbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.debug-trace-filter {
+  margin-left: 10px;
+  width: 140px;
+}
+
+.debug-trace-truncated {
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 3px;
+  color: #e6a23c;
+  background: rgba(230, 162, 60, 0.12);
+}
+
+.debug-trace-list {
+  max-height: 420px;
+  overflow: auto;
+  font-family: var(--dp-font-code, monospace);
+  font-size: 12px;
+}
+
+.debug-trace-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.debug-trace-row:hover,
+.debug-trace-row-active {
+  background: var(--dp-bg-inset);
+}
+
+.debug-trace-line {
+  min-width: 64px;
+  color: var(--dp-text-primary);
+}
+
+.debug-trace-count {
+  color: #2d8cf0;
+  font-weight: 600;
+}
+
+.debug-trace-did {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--dp-text-secondary);
+  background: var(--dp-bg-inset);
+}
+
+.debug-trace-did-sql { color: #2d8cf0; }
+.debug-trace-did-print { color: #19be6b; }
+.debug-trace-did-log { color: #e6a23c; }
+.debug-trace-did-error { color: #ed4014; }
+
+.debug-trace-log {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--dp-border, rgba(127, 127, 127, 0.15));
+}
+
+.debug-trace-kind {
+  min-width: 44px;
+  color: var(--dp-text-secondary);
+}
+
+.debug-trace-level { min-width: 40px; }
+.debug-trace-sql { flex: 1; white-space: pre-wrap; word-break: break-all; }
+.debug-trace-params { color: var(--dp-text-secondary); white-space: nowrap; }
+.debug-trace-text { flex: 1; white-space: pre-wrap; word-break: break-all; }
+.debug-trace-empty { padding: 8px; color: var(--dp-text-secondary); }
+
 .debug-response-summary {
   font-family: var(--dp-font-code, monospace);
   font-size: 12px;

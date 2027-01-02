@@ -148,4 +148,40 @@ describe('CodeEditor6: the Vue 2 wrapper around CodeMirror 6', () => {
     mounted.parent.$destroy()
     expect(mounted.editor.getView()).toBeNull()
   })
+
+  it('marks one line for a debug trace step, moves the mark, and clears it', () => {
+    const mounted = mountWith({ value: 'def a = 1\ndef b = 2\nreturn a' })
+    const editor = mounted.editor
+    const markedLines = () => Array.from(editor.$el.querySelectorAll('.cm-debug-line'))
+    expect(markedLines().length).toBe(0)
+    expect(editor.highlightedLine()).toBe(0)
+
+    editor.highlightLine(2)
+    expect(markedLines().length).toBe(1)
+    expect(markedLines()[0].textContent).toBe('def b = 2')
+    expect(editor.highlightedLine()).toBe(2)
+
+    // another line: the mark moves, one line is ever marked
+    editor.highlightLine(3)
+    expect(markedLines().length).toBe(1)
+    expect(markedLines()[0].textContent).toBe('return a')
+    expect(editor.highlightedLine()).toBe(3)
+
+    // the mark follows the text when a line is inserted before it
+    editor.getView().dispatch({ changes: { from: 0, insert: '// header\n' } })
+    expect(editor.highlightedLine()).toBe(4)
+    expect(markedLines()[0].textContent).toBe('return a')
+
+    // null, 0 and a negative clear it; a line past the end marks the last one
+    editor.highlightLine(null)
+    expect(markedLines().length).toBe(0)
+    expect(editor.highlightedLine()).toBe(0)
+    editor.highlightLine(0)
+    expect(markedLines().length).toBe(0)
+    editor.highlightLine(99)
+    expect(editor.highlightedLine()).toBe(editor.getView().state.doc.lines)
+    editor.highlightLine(-1)
+    expect(markedLines().length).toBe(0)
+    mounted.parent.$destroy()
+  })
 })

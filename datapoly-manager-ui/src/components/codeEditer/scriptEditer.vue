@@ -101,6 +101,15 @@ export default {
     markRuntimeError: function (errorLine, message) {
       return markRuntimeError(this.$refs.editor && this.$refs.editor.getView(), errorLine, message, this.value)
     },
+    /** Marks one line of the script (a debug trace's step): the wrapper draws the band; 0 / null clears it. */
+    highlightLine: function (line) {
+      if (this.$refs.editor && this.$refs.editor.highlightLine) {
+        this.$refs.editor.highlightLine(line)
+      }
+    },
+    highlightedLine: function () {
+      return this.$refs.editor && this.$refs.editor.highlightedLine ? this.$refs.editor.highlightedLine() : 0
+    },
     /** A MyBatis tag (the SQL group): its text goes in at the cursor — it is for the db.* SQL strings. */
     addSqlTag: function (tag) {
       this.insertInto('sqlSnippets', tag)
