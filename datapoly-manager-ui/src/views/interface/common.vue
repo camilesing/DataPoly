@@ -2370,6 +2370,18 @@ export default {
         // the run may be over already: the poll tells
       })
     },
+    /**
+     * Cmd/Ctrl-Enter runs the debug when the drawer is open (C4). Nothing while it is closed: the keys keep
+     * their meaning elsewhere (a new line in a textarea, a submit in a form). Breakpoints' keys come with
+     * the breakpoints, a later version.
+     */
+    handleDebugShortcut: function (event) {
+      if (!this.showDebugDrawer || !event.metaKey && !event.ctrlKey || event.key !== 'Enter' || event.shiftKey || event.altKey) {
+        return
+      }
+      event.preventDefault()
+      this.handleExecuteDebug()
+    },
     /** A history entry as the dropdown reads: when, how long, how it ended (and where, when it failed). */
     historyLabel: function (entry) {
       const when = new Date(entry.at)
@@ -2853,6 +2865,11 @@ export default {
     this.loadKeywordHints();
     this.loadTreeData();
     this.loadResponseNamingStrategy();
+    // Cmd/Ctrl-Enter runs the debug while the drawer is open (C4); Cmd/Ctrl-S validates in the script editor
+    document.addEventListener('keydown', this.handleDebugShortcut)
+  },
+  beforeDestroy () {
+    document.removeEventListener('keydown', this.handleDebugShortcut)
   },
 }
 </script>
