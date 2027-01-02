@@ -299,7 +299,7 @@ SSE 客户端使用 `http://<manager>:8090/mcp/admin/sse?token=<manage令牌明�
 SCRIPT 引擎的接口在创建、更新、导入、发布时即编译脚本并过沙箱检查：`dp_api_create` /
 `dp_api_update` / `dp_api_publish` 会以参数错误返回第一条错误的行号、列号与原因。
 `dp_api_validate_script` 与 `POST {V1}/assignment/script/validate` 相同，只做这一检查、不保存，
-返回 `ok` 与诊断列表，且不执行脚本。脚本接口的模块参考、沙箱边界与错误读法见 [Groovy 脚本接口指南](script.md)。SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，
+返回 `ok` 与诊断列表，且不执行脚本。脚本函数（第三轮 C2）有五个管理工具：`dp_script_function_list`（分页/关键字）、`dp_script_function_get`（按 ID 取函数体与参数声明）、`dp_script_function_create` / `dp_script_function_update`（与页面同一套校验：名字、参数、函数体编译；创建后不可改名，审计列记 `mcp-admin`）、`dp_script_function_delete`（被接口脚本调用时先返回引用数 `{deleted:false, usages:N}` 不删，确认后带 `force=true` 再调）。脚本接口的模块参考、沙箱边界与错误读法见 [Groovy 脚本接口指南](script.md)。SCRIPT 引擎的接口可单独设置脚本超时秒数（「接口配置」页签，
 1~86400；留空用全局 `DATAPOLY_SCRIPT_TIMEOUT_SECONDS`），落在新列
 `DATAPOLY_API_ASSIGNMENT.script_timeout_seconds`（Liquibase `V1_13_0`，仅加列）。编译后的脚本类会缓存
 （`DATAPOLY_SCRIPT_CACHE_SIZE`，缺省 256，0 关闭），脚本线程池由 `DATAPOLY_SCRIPT_POOL_CORE_SIZE` /

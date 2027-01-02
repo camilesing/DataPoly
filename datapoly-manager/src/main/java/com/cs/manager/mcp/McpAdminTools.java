@@ -57,6 +57,11 @@ public class McpAdminTools {
     AppClientService appClientService;
     @Resource
     McpManageService mcpManageService;
+    @Resource
+    com.cs.core.service.ScriptFunctionService scriptFunctionService;
+
+    /** What the audit columns of a function created or changed through the admin MCP say: the manage token is an administrator without a username. */
+    static final String MCP_ACTOR = "mcp-admin";
 
     @EventListener(ApplicationReadyEvent.class)
     public void registerAdminTools() {
@@ -67,7 +72,7 @@ public class McpAdminTools {
 
     List<SyncToolSpecification> buildToolSpecifications() {
         return Stream.of(buildDataSourceTools(), buildModuleTools(), buildGroupTools(),
-                        buildApiTools(), buildClientTools(), buildMcpConfigTools())
+                        buildApiTools(), buildScriptFunctionTools(), buildClientTools(), buildMcpConfigTools())
                 .flatMap(List::stream)
                 .collect(Collectors.toList());
     }
@@ -211,6 +216,66 @@ public class McpAdminTools {
                         }));
     }
 
+    // ------------------------------------------------------------------
+    // 脚本函数（第三轮 C2，决策 ⑤ A）
+    // ------------------------------------------------------------------
+
+    private List<SyncToolSpecification> buildScriptFunctionTools() {
+        Schema parameter = Schema.object()
+                .property("name", T_STRING, "参数名(标识符)", true)
+                .property("type", T_STRING, "参数类型,枚举: LONG, DOUBLE, STRING, DATE, TIME, BOOLEAN", true)
+                .property("required", T_BOOLEAN, "是否必填(缺省 false)", false)
+                .property("defaultValue", T_STRING, "默认值(按声明的类型转换)", false)
+                .property("remark", T_STRING, "参数说明", false);
+        Schema saveSchema = Schema.object()
+                .property("name", T_STRING, "函数名(唯一;小写字母开头,字母/数字/下划线,<=64;创建后不可改)", true)
+                .property("description", T_STRING, "说明", false)
+                .property("returnType", T_STRING, "返回类型(只作文档)", false)
+                .arrayProperty("parameters", parameter, "参数声明(按调用顺序)", false)
+                .property("script", T_STRING, "函数体(Groovy;在沙箱下编译校验,不合法拒绝;只能看自己的参数、模块与 fn)", true)
+                .property("enabled", T_BOOLEAN, "是否启用(缺省 true)", false);
+        Schema updateSchema = saveSchema.copy().property("id", T_INTEGER, "函数ID(先用dp_script_function_list查询)", true);
+        return Lists.newArrayList(
+                tool("dp_script_function_list", "分页查询脚本函数(接口脚本经fn.name(...)调用的共享Groovy函数)",
+                        pageSchema(),
+                        args -> scriptFunctionService.list(search(args, EntitySearchRequest.class))),
+                tool("dp_script_function_get", "按ID查询脚本函数详情(含函数体与参数声明)",
+                        Schema.object().property("id", T_INTEGER, "函数ID", true),
+                        args -> scriptFunctionService.detail(McpAdminToolSupport.getLong(args, "id"))),
+                tool("dp_script_function_create", "创建脚本函数(名字/参数/函数体经页面的同一套校验);返回新函数ID",
+                        saveSchema,
+                        args -> {
+                            Long id = scriptFunctionService.create(search(args, com.cs.core.dto.ScriptFunctionSaveRequest.class), MCP_ACTOR);
+                            return java.util.Collections.singletonMap("id", id);
+                        }),
+                tool("dp_script_function_update", "更新脚本函数(不可改名);调用它的接口在各自服务10秒内重载生效",
+                        updateSchema,
+                        args -> {
+                            scriptFunctionService.update(search(args, com.cs.core.dto.ScriptFunctionSaveRequest.class), MCP_ACTOR);
+                            return null;
+                        }),
+                tool("dp_script_function_delete",
+                        "删除脚本函数;被接口脚本调用时先返回引用数而不删,确认后带force=true再调用",
+                        Schema.object().property("id", T_INTEGER, "函数ID", true)
+                                .property("force", T_BOOLEAN, "有引用时也删除(缺省 false:只返回引用数)", false),
+                        args -> {
+                            Long id = McpAdminToolSupport.getLong(args, "id");
+                            int usages = scriptFunctionService.usages(id).size();
+                            boolean force = Boolean.TRUE.equals(args.get("force"));
+                            if (usages > 0 && !force) {
+                                Map<String, Object> answer = new java.util.LinkedHashMap<>();
+                                answer.put("deleted", false);
+                                answer.put("usages", usages);
+                                answer.put("hint", "called by " + usages + " API script context(s); call again with force=true to delete anyway");
+                                return answer;
+                            }
+                            scriptFunctionService.delete(id);
+                            Map<String, Object> answer = new java.util.LinkedHashMap<>();
+                            answer.put("deleted", true);
+                            answer.put("usages", usages);
+                            return answer;
+                        }));
+    }
     private List<SyncToolSpecification> buildGroupTools() {
         return Lists.newArrayList(
                 tool("dp_group_list", "分页查询API授权分组列表(API按分组授权给应用客户端)",

@@ -348,6 +348,54 @@ public class McpAdminToolsTest {
         }
     }
 
+    private static class FakeScriptFunctionService extends com.cs.core.service.ScriptFunctionService {
+        EntitySearchRequest listedRequest;
+        Long detailedId;
+        com.cs.core.dto.ScriptFunctionSaveRequest created;
+        String createdUser;
+        com.cs.core.dto.ScriptFunctionSaveRequest updated;
+        Long deletedId;
+        Long usagesOf;
+        final List<com.cs.core.dto.ScriptFunctionUsageResponse> usages = new ArrayList<>();
+
+        @Override
+        public PageResult<com.cs.core.dto.ScriptFunctionResponse> list(EntitySearchRequest request) {
+            listedRequest = request;
+            return new PageResult<>();
+        }
+
+        @Override
+        public com.cs.core.dto.ScriptFunctionResponse detail(Long id) {
+            detailedId = id;
+            com.cs.core.dto.ScriptFunctionResponse response = new com.cs.core.dto.ScriptFunctionResponse();
+            response.setId(id);
+            response.setName("double");
+            return response;
+        }
+
+        @Override
+        public Long create(com.cs.core.dto.ScriptFunctionSaveRequest request, String user) {
+            created = request;
+            createdUser = user;
+            return 88L;
+        }
+
+        @Override
+        public void update(com.cs.core.dto.ScriptFunctionSaveRequest request, String user) {
+            updated = request;
+        }
+
+        @Override
+        public void delete(Long id) {
+            deletedId = id;
+        }
+
+        @Override
+        public List<com.cs.core.dto.ScriptFunctionUsageResponse> usages(Long id) {
+            usagesOf = id;
+            return usages;
+        }
+    }
     private static class FakeMcpManageService extends McpManageService {
         String clientName;
         boolean clientManage;
@@ -468,6 +516,64 @@ public class McpAdminToolsTest {
         return tools;
     }
 
+    /** Round 3, C2: the five function tools go through ScriptFunctionService, and a referenced function is not deleted without force. */
+    @Test
+    public void scriptFunctionToolsListGetCreateUpdateAndDeleteWithAUsageCheckFirst() {
+        FakeScriptFunctionService functions = new FakeScriptFunctionService();
+        McpAdminTools tools = newTools(new FakeApiModuleService(), new FakeApiGroupService(), new FakeApiAssignmentService(),
+                new FakeDataSourceService(), new FakeAppClientService(), new FakeMcpManageService());
+        tools.scriptFunctionService = functions;
+        List<SyncToolSpecification> specs = tools.buildToolSpecifications();
+
+        Map<String, Object> page = new HashMap<>();
+        page.put("page", 1);
+        page.put("size", 20);
+        page.put("searchText", "dou");
+        assertFalse(call(findTool(specs, "dp_script_function_list"), page).getIsError());
+        assertEquals("dou", functions.listedRequest.getSearchText());
+
+        Map<String, Object> byId = new HashMap<>();
+        byId.put("id", 7);
+        CallToolResult got = callTool(tools, "dp_script_function_get", byId);
+        assertFalse(got.getIsError());
+        assertEquals(Long.valueOf(7), functions.detailedId);
+        assertTrue(textOf(got).contains("double"));
+
+        Map<String, Object> parameter = new HashMap<>();
+        parameter.put("name", "n");
+        parameter.put("type", "LONG");
+        parameter.put("required", true);
+        Map<String, Object> function = new HashMap<>();
+        function.put("name", "double");
+        function.put("returnType", "Integer");
+        function.put("parameters", Collections.singletonList(parameter));
+        function.put("script", "return n * 2");
+        function.put("enabled", true);
+        CallToolResult created = callTool(tools, "dp_script_function_create", function);
+        assertFalse(created.getIsError());
+        assertTrue("the new id is the answer", textOf(created).contains("88"));
+        assertEquals("double", functions.created.getName());
+        assertEquals("the parameters convert to the typed declaration", "LONG", functions.created.getParameters().get(0).getType());
+        assertEquals(Boolean.TRUE, functions.created.getParameters().get(0).getRequired());
+        assertEquals("the manage token has no username: the audit column names the MCP", McpAdminTools.MCP_ACTOR, functions.createdUser);
+
+        function.put("id", 88);
+        assertFalse(callTool(tools, "dp_script_function_update", function).getIsError());
+        assertEquals(Long.valueOf(88), functions.updated.getId());
+
+        functions.usages.add(null);
+        Map<String, Object> delete = new HashMap<>();
+        delete.put("id", 88);
+        CallToolResult refused = callTool(tools, "dp_script_function_delete", delete);
+        assertFalse(refused.getIsError());
+        assertTrue("a referenced function is reported, not deleted, without force", textOf(refused).contains("\"deleted\":false") && textOf(refused).contains("\"usages\":1"));
+        assertNull(functions.deletedId);
+        delete.put("force", true);
+        CallToolResult forced = callTool(tools, "dp_script_function_delete", delete);
+        assertFalse(forced.getIsError());
+        assertEquals(Long.valueOf(88), functions.deletedId);
+        assertTrue(textOf(forced).contains("\"deleted\":true"));
+    }
     private SyncToolSpecification findTool(List<SyncToolSpecification> tools, String name) {
         return tools.stream()
                 .filter(t -> name.equals(t.getTool().getName()))
