@@ -355,6 +355,8 @@ export default {
     offlineSuccess: '下线成功',
     offlineFailed: '下线失败,',
     importSuccess: '导入成功',
+    importReportFunctions: '脚本函数：新建 {imported}，同名不同体跳过 {skipped}（不覆盖），脚本引用但缺失 {missing}',
+    importMissingFunctions: '缺失的函数：{names}',
     importFailed: '导入失败,',
     exportFailed: '导出失败,',
     on: '开',

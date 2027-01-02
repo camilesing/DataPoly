@@ -62,4 +62,8 @@ public class ExpImpAssignmentModel {
     private Long cacheExpireSeconds;
 
     private List<String> contextList;
+
+    /** The shared functions the API's script (or its post script) calls, so the file imports on its own; absent when none (round 3, C1). */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private List<ExpImpScriptFunctionModel> functions;
 }

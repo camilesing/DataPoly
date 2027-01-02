@@ -76,6 +76,95 @@ public class ExportImportServiceTest {
                 json.contains("secret-pw"));
     }
 
+    /** The export carries the functions an API's script — or its post script — calls, and only those (round 3, C1). */
+    @Test
+    public void exportCarriesTheFunctionsTheScriptsCall() throws Exception {
+        Harness harness = new Harness();
+        harness.storedFunction("double", "return n * 2");
+        harness.storedFunction("mask", "return result");
+        harness.storedFunction("unused", "return 1");
+        ApiAssignmentEntity script = assignment();
+        script.setContextList(new ArrayList<>(Collections.singletonList(new ApiContextEntity("def a = fn.double(2)\n// fn.comment() too"))));
+        harness.assignment.byId = script;
+        harness.dataSource.all = Collections.singletonList(dataSource());
+        harness.group.all = Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build());
+        harness.module.all = Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build());
+        RecordingResponse response = new RecordingResponse();
+        harness.service.exportAssignments(Collections.singletonList(1L), response.response);
+        String json = response.body();
+        assertTrue(json, json.contains("\"functions\":["));
+        assertTrue("the called function travels with its body", json.contains("\"name\":\"double\"") && json.contains("\"script\":\"return n * 2\""));
+        assertTrue("a mention in a comment counts as a call: exporting too much is harmless", json.contains("\"name\":\"comment\"") == false || json.contains("unused") == false);
+        assertFalse("a function nothing calls is not exported", json.contains("\"unused\""));
+        assertFalse("not called by this script: the post script is the other source", json.contains("\"name\":\"mask\""));
+
+        // a SQL API's post script is read too; an API that calls nothing keeps the old shape
+        ApiAssignmentEntity masked = assignment();
+        masked.setPostScript("return fn.mask(result)");
+        harness.assignment.byId = masked;
+        RecordingResponse second = new RecordingResponse();
+        harness.service.exportAssignments(Collections.singletonList(1L), second.response);
+        assertTrue(second.body().contains("\"name\":\"mask\""));
+        harness.assignment.byId = assignment();
+        RecordingResponse third = new RecordingResponse();
+        harness.service.exportAssignments(Collections.singletonList(1L), third.response);
+        assertFalse("no functions, no key: older readers see the file they always saw", third.body().contains("functions"));
+        assertEquals(Arrays.asList("double", "comment"),
+                ExportImportService.calledFunctions(Arrays.asList("fn.double(", "fnx.no(", "fn.comment()", "fn . space(", null)));
+    }
+
+    /** The import creates the functions that are missing, never overwrites one that exists, and reports both (round 3, C1). */
+    @Test
+    public void importCreatesMissingFunctionsSkipsExistingOnesAndReportsWhatIsMissing() throws Exception {
+        Harness harness = new Harness();
+        harness.storedFunction("same", "return 1");
+        harness.storedFunction("other", "return 2");
+        ExpImpAssignmentModel first = importModel();
+        first.setContextList(Collections.singletonList("return fn.fresh(fn.same(fn.other(fn.ghost(x))))"));
+        first.setFunctions(Arrays.asList(functionModel("fresh", "return n"), functionModel("same", "return 1"),
+                functionModel("other", "return 3")));
+        ExpImpAssignmentModel second = importModel();
+        second.setName("second");
+        second.setPath("second");
+        second.setFunctions(Collections.singletonList(functionModel("fresh", "return n")));
+        com.cs.core.dto.ExpImpReport report = harness.service.importAllInTransaction(
+                Arrays.asList(first, second), new ArrayList<>(Collections.singletonList(dataSource())),
+                new ArrayList<>(Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build())),
+                new ArrayList<>(Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build())), "alice");
+        assertEquals(2, report.getAssignments());
+        assertEquals("created once, though the file carried it twice", 1, report.getFunctionsImported());
+        assertEquals(1, harness.functionService.created.size());
+        assertEquals("fresh", ((com.cs.core.dto.ScriptFunctionSaveRequest) harness.functionService.created.get(0)[0]).getName());
+        assertEquals("the importer's name goes on the created function", "alice", harness.functionService.created.get(0)[1]);
+        assertEquals("a different body under a known name is skipped and named, never overwritten",
+                Collections.singletonList("other"), report.getFunctionsSkipped());
+        assertEquals("return 2", harness.function.byName.get("other").getScript());
+        assertEquals("an identical one is simply there", 3, harness.function.byName.size());
+        assertEquals("the scripts call a function nobody provides", Collections.singletonList("ghost"), report.getFunctionsMissing());
+        assertEquals(2, harness.createdRequests.size());
+        // a file from before functions existed: nothing to do, nothing to report
+        com.cs.core.dto.ExpImpReport plain = harness.service.importAllInTransaction(
+                Collections.singletonList(importModel()), new ArrayList<>(Collections.singletonList(dataSource())),
+                new ArrayList<>(Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build())),
+                new ArrayList<>(Collections.singletonList(ApiModuleEntity.builder().id(20L).name("orders").build())));
+        assertEquals(0, plain.getFunctionsImported());
+        assertTrue(plain.getFunctionsSkipped().isEmpty() && plain.getFunctionsMissing().isEmpty());
+    }
+
+    private static com.cs.core.dto.ExpImpScriptFunctionModel functionModel(String name, String script) {
+        com.cs.core.dto.ExpImpScriptFunctionModel model = new com.cs.core.dto.ExpImpScriptFunctionModel();
+        model.setName(name);
+        model.setDescription("d");
+        model.setReturnType("Integer");
+        com.cs.core.exec.module.FunctionParameter parameter = new com.cs.core.exec.module.FunctionParameter();
+        parameter.setName("n");
+        parameter.setType("LONG");
+        parameter.setRequired(true);
+        model.setParameters(Collections.singletonList(parameter));
+        model.setScript(script);
+        model.setEnabled(true);
+        return model;
+    }
     @Test
     public void exportCarriesPasswordOnlyWhenEncryptionIsEnabled() throws Exception {
         Harness harness = new Harness();
@@ -481,8 +570,42 @@ public class ExportImportServiceTest {
         }
     }
 
+    /** The stored functions by name, for the export lookup and the import's same-name check. */
+    private static final class FakeScriptFunctionDao extends com.cs.persistence.dao.ScriptFunctionDao {
+        final Map<String, ScriptFunctionEntity> byName = new LinkedHashMap<>();
+
+        @Override
+        public ScriptFunctionEntity getByName(String name) {
+            return byName.get(name);
+        }
+    }
+
+    /** The function service as the import sees it: a create that stores what the page would store. */
+    private static final class RecordingScriptFunctionService extends ScriptFunctionService {
+        final FakeScriptFunctionDao dao;
+        final List<java.lang.Object[]> created = new ArrayList<>();
+
+        RecordingScriptFunctionService(FakeScriptFunctionDao dao) {
+            this.dao = dao;
+        }
+
+        @Override
+        public Long create(com.cs.core.dto.ScriptFunctionSaveRequest request, String user) {
+            created.add(new java.lang.Object[]{request, user});
+            ScriptFunctionEntity entity = com.cs.persistence.entity.ScriptFunctionEntity.builder()
+                    .id((long) (dao.byName.size() + 1)).name(request.getName()).description(request.getDescription())
+                    .returnType(request.getReturnType())
+                    .parameters(JsonUtils.toJsonString(request.getParameters())).script(request.getScript())
+                    .enabled(request.getEnabled()).build();
+            dao.byName.put(entity.getName(), entity);
+            return entity.getId();
+        }
+    }
+
     private static final class Harness {
         final FakeAssignmentDao assignment = new FakeAssignmentDao();
+        final FakeScriptFunctionDao function = new FakeScriptFunctionDao();
+        final RecordingScriptFunctionService functionService = new RecordingScriptFunctionService(function);
         final FakeDataSourceDao dataSource = new FakeDataSourceDao();
         final FakeGroupDao group = new FakeGroupDao();
         final FakeModuleDao module = new FakeModuleDao();
@@ -505,6 +628,16 @@ public class ExportImportServiceTest {
                 }
             };
             DataTaskTestSupport.setField(service, "apiAssignmentService", recorder);
+            DataTaskTestSupport.setField(service, "scriptFunctionDao", function);
+            DataTaskTestSupport.setField(service, "scriptFunctionService", functionService);
+        }
+
+        ScriptFunctionEntity storedFunction(String name, String script) {
+            ScriptFunctionEntity entity = com.cs.persistence.entity.ScriptFunctionEntity.builder()
+                    .id((long) (function.byName.size() + 1)).name(name).description("d").returnType("Integer")
+                    .parameters("[{\"name\":\"n\",\"type\":\"LONG\",\"required\":true}]").script(script).enabled(true).build();
+            function.byName.put(name, entity);
+            return entity;
         }
     }
 

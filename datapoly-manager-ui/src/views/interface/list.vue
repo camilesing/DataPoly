@@ -1146,6 +1146,19 @@ export default {
         .then(res => {
           if (0 === res.data.code) {
             this.$message.success(this.$t('interface.importSuccess'));
+            // the report (round 3, C1): the functions the file created, skipped and lacks — only when there are any
+            const report = res.data.data || {}
+            const skipped = (report.functionsSkipped || []).length
+            const missing = report.functionsMissing || []
+            if (report.functionsImported || skipped || missing.length) {
+              this.$message({
+                message: this.$t('interface.importReportFunctions', { imported: report.functionsImported || 0, skipped: skipped, missing: missing.length })
+                  + (missing.length ? ' — ' + this.$t('interface.importMissingFunctions', { names: missing.join(', ') }) : ''),
+                type: 'warning',
+                duration: 8000,
+                showClose: true
+              })
+            }
             this.loadData();
           } else {
             if (res.data.message) {

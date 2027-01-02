@@ -355,6 +355,8 @@ export default {
     offlineSuccess: 'Offline successfully',
     offlineFailed: 'Offline failed,',
     importSuccess: 'Import successfully',
+    importReportFunctions: 'Script functions: {imported} created, {skipped} skipped (same name, different body — never overwritten), {missing} called but missing',
+    importMissingFunctions: 'Missing functions: {names}',
     importFailed: 'Import failed,',
     exportFailed: 'Export failed,',
     on: 'On',

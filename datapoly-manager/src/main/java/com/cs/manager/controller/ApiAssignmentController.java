@@ -274,8 +274,9 @@ public class ApiAssignmentController {
     @Operation(summary = "批量导入API配置")
     @RequirePermission(module = PermissionModule.API, action = PermissionAction.C)
     @PostMapping(value = "/import", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResultEntity<String> importAssignments(@RequestPart(value = "file") MultipartFile file) throws IOException {
-        exportImportService.importAssignments(file);
-        return ResultEntity.success();
+    public ResultEntity<com.cs.core.dto.ExpImpReport> importAssignments(@RequestPart(value = "file") MultipartFile file,
+                                                                        HttpServletRequest request) throws IOException {
+        Object username = request.getAttribute("username");
+        return ResultEntity.success(exportImportService.importAssignments(file, null == username ? null : username.toString()));
     }
 }

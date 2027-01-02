@@ -287,11 +287,16 @@ public class ApiAssignmentControllerTest {
     }
 
     @Test
-    public void importDelegatesFile() throws IOException {
+    public void importDelegatesFileAndAnswersTheReport() throws IOException {
         MultipartFile upload = file();
-        ResultEntity<String> result = controller.importAssignments(upload);
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute("username", "alice");
+        ResultEntity<com.cs.core.dto.ExpImpReport> result = controller.importAssignments(upload, request);
         assertSame(upload, exportImportService.importFile);
+        assertEquals("the importer's name reaches the functions the file creates", "alice", exportImportService.importUser);
         assertEquals(Integer.valueOf(0), result.getCode());
+        assertEquals("the report is the answer: what was created, skipped and missing", 3, result.getData().getAssignments());
+        assertEquals(1, result.getData().getFunctionsImported());
     }
 
     private static class StubAssignmentService extends ApiAssignmentService {
@@ -412,6 +417,8 @@ public class ApiAssignmentControllerTest {
         HttpServletResponse exportResponse;
         MultipartFile importFile;
 
+        String importUser;
+
         @Override
         public void exportAssignments(List<Long> ids, HttpServletResponse response) {
             exportIds = ids;
@@ -419,8 +426,10 @@ public class ApiAssignmentControllerTest {
         }
 
         @Override
-        public void importAssignments(MultipartFile file) {
+        public com.cs.core.dto.ExpImpReport importAssignments(MultipartFile file, String user) {
             importFile = file;
+            importUser = user;
+            return com.cs.core.dto.ExpImpReport.builder().assignments(3).functionsImported(1).build();
         }
     }
 }
