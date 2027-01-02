@@ -27,11 +27,11 @@ Boot 3.5.x/Cloud 2025.0.x（jakarta）；执行引擎三选一 SQL/SCRIPT/GRAPHQ
 
 ## 二、脚本沙箱
 
-Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler（调试用 `compile(text,true)`）、产物只经 ScriptClassCache；后置脚本语义只经 `PostScriptRunner`、multipart 解析只经 `MultipartRequestBody`（容器级 + 脚本级两级上限）。
+Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler（调试用 `compile(text,true)`）、产物只经 ScriptClassCache；后置脚本语义只经 `PostScriptRunner`、multipart 解析只经 `MultipartRequestBody`（容器级 + 脚本级两级上限）、入参校验只经 `ParamValidator`（表达式同 `cacheKeyExpr`：只读上下文、不支持方法调用）。
 
 ## 三、凭据外部化
 
-真实值一律环境变量注入，禁止写回仓库 yaml：`DATAPOLY_ADMIN_PASSWORD`、`DATAPOLY_REDIS_PASSWORD`、`DATAPOLY_DS_AES_KEY`、`DATAPOLY_CORS_ALLOWED_ORIGINS`、compose 的 `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD`。演示凭据 admin/DataPoly@123456、test/test 正式部署必须修改。CORS 缺省关闭；`DATAPOLY_TRUSTED_PROXY_CIDRS` 声明 manager 锁定键的可信代理网段。Linux 启动器只导出 config.ini 里白名单内的键，凭据类变量必须由 shell 环境注入、不读 config.ini。飞书凭证 `DATAPOLY_FEISHU_APP_ID`/`DATAPOLY_FEISHU_APP_SECRET` 同样只从环境变量注入。
+真实值一律环境变量注入，禁止写回仓库 yaml：`DATAPOLY_ADMIN_PASSWORD`、`DATAPOLY_REDIS_PASSWORD`、`DATAPOLY_DS_AES_KEY`、`DATAPOLY_CORS_ALLOWED_ORIGINS`、飞书凭证 `DATAPOLY_FEISHU_APP_ID`/`DATAPOLY_FEISHU_APP_SECRET`、compose 的 `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD`。演示凭据 admin/DataPoly@123456、test/test 正式部署必须修改。CORS 缺省关闭；`DATAPOLY_TRUSTED_PROXY_CIDRS` 声明 manager 锁定键的可信代理网段。Linux 启动器只导出 config.ini 里白名单内的键，凭据类变量必须由 shell 环境注入、不读 config.ini。
 
 ## 四、端点防护
 
@@ -47,12 +47,12 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 ## 五、其他约束
 
 - 新增 JDBC 代码资源必须 try-with-resources；firewall 规则行被删时网关按"全拒绝"处理（fail-closed）。
-- PostgreSQL 的 `update_time` 由触发器 `datapoly_touch_update_time` 刷新；新表带 `update_time` 就挂同一个触发器。Liquibase：引用自增主键不要写死 id，写 `INSERT ... SELECT id FROM … WHERE name = …`；已执行过的 changeSet 不能改；PL/pgSQL 迁移标 `splitStatements: false`。
+- PostgreSQL 的 `update_time` 由触发器 `datapoly_touch_update_time` 刷新；新表带 `update_time` 就挂同一个触发器。Liquibase：引用自增主键不要写死 id，写 `INSERT ... SELECT id FROM … WHERE name = …`；已执行过的 changeSet 不能改；PL/pgSQL 迁移标 `splitStatements: false`。内置脚本模板只从 manager resources 的 `script-templates.json` 启动按名 upsert，不走种子数据。
 - `ApiAssignmentEntity` / `DataTaskDefEntity` 的更新是**整行替换**（可空列 `updateStrategy = ALWAYS`，null 即清空）：调 `updateById` 必须回传完整行。
 - 模板表达式（`${}`/OGNL）里属性**只能按字面量名读取**（`x.name`、`x['name']`、`x[0]`），`x[someVar]`、`x['a'+'bs']` 这类非常量属性名在保存时即拒绝，误伤 `map[key]` 属已知取舍；字面量里的 `</` 要写成 `&lt;/`。
 - 模板 SQL 的**书写**对 XML 无色：比较符与 `&` 直接写（`amount <= 100`），不要求 `&lt;`/CDATA。用户 SQL 唯一进 XML 的地方是 `XmlSqlTemplate.parseXml`，转义判据只有 `SqlXmlTexts` 一份，**别在别处再写一套**；动态标签名单唯一来源是 `XmlScriptBuilder.DYNAMIC_TAGS`。
 - Redis 缓存后端的值经 `RedisCodec`（Java 序列化 + 类白名单）存取，保留 Timestamp/BigDecimal/Long 等类型；连接池 `max-wait` 缺省 2s，`connect-timeout` 未配置时跟随 `timeout`。
-- 告警：失败告警按接口路径节流（同路径 60s 内只发一条）；webhook 在**连接层**再判一次——`AlarmHttpRequestFactory.forWebhook()` 把 DNS 解析出的每个地址过 `AlarmEndpointGuard`，回环/私网/链路本地直接拒绝。
+- 告警：失败告警按接口路径节流（同路径 60s 内只发一条）；webhook 在**连接层**再判一次——DNS 解析出的每个地址过 `AlarmEndpointGuard`，回环/私网/链路本地直接拒绝。
 - 访问记录的日清理是分批删除（批大小 `access.log.clean.batch-size`）；别改回单条无界 DELETE。
 - 数据源凭据加密失败即拒绝保存（`DataSourceUtils.encrypt` 抛错）；解密仍容忍失败（兼容明文行）。
 - 接口调试恒把 SQL 与参数明文写进 manager 日志（不读 `print-sql-log`），日志按敏感数据对待。
@@ -60,5 +60,5 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 - 宿主扩展：顶层 `datapoly-extension/`（独立 git 仓库，被 .gitignore 排除）下 `backend/` 放 Maven 扩展模块（`build-extension.sh` 宿主机 JDK 25 构建后投放 `lib-extra/`，jar 不入库）、`front/` 放扩展 UI。API 扩展点 `ApiAssignmentPostProcessor` 须同步执行且保持轻量。
 - 用户角色见 `DATAPOLY_SYSTEM_USER.user_role`（`ADMIN`/`USER`，新行默认 `USER`）；角色判定只认**数据库行**，前端传的任何值不作数。`datapoly-manager-ui/src/utils/permissions.js` 是前端**唯一**判据；后端 `@RequireAdmin` 的入口同时要求 `$isAdmin()`——勿在页面里散写角色字符串比较。
 - 对外网关/Manager 地址的判据只有 manager 的 `ServiceUrlResolver` 一份：系统参数 `gatewayUrl`/`managerUrl`（`GET/POST {V1}/node/url-config`）> 环境变量 `DATAPOLY_GATEWAY_URL`/`DATAPOLY_MANAGER_URL` > Nacos 注册地址。`/node/gateway`、`/node/prefix` 与 MCP 地址展示都取这一份。
-- 前端：登录态存 localStorage，键与清空范围只在 `src/utils/authStorage.js`；错误弹窗去重**只由 `src/utils/popupGate.js` 决定**（仅登录页豁免），勿在页面里另写一套；前端扩展目录 `datapoly-extension/front` 经 webpack `@extension` 别名编译期装配，五处钩子（build/webpack.base.conf.js、src/extension-stub、src/router、src/main.js、src/views/login/index.vue 的 loginExtras 挂载点）勿移除或改名。
+- 前端：登录态存 localStorage，键与清空范围只在 `src/utils/authStorage.js`；错误弹窗去重**只由 `src/utils/popupGate.js` 决定**（仅登录页豁免），勿在页面里另写一套；前端扩展目录 `datapoly-extension/front` 经 webpack `@extension` 别名编译期装配，五处钩子（清单见 agents-notes）勿移除或改名。
 - DataTask（详见 docs/*/data-task.md）：投递 Sink 内置零实现，外部经 SPI `DataTaskSink`；**预览只读**（`DataTaskPreviewGuard` 只放行单条 SELECT/WITH）；参数声明不允许「OBJECT + 数组」。导出参数枚举：`params[].isEnum` 标记，判据只有 core 的 `DataTaskEnumConfig` 一份；取值只经 SPI `DataTaskEnumValueProvider`，非默认 provider **恰好一个**命中才解析；枚举刷新入口 `POST {V1}/data-task/enum/refresh` 与带枚举内容的保存**都是管理员专属**。
