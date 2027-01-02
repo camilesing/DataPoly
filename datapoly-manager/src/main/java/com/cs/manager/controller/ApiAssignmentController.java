@@ -54,6 +54,21 @@ public class ApiAssignmentController {
         return ResultEntity.success(apiAssignmentService.completions());
     }
 
+    @Operation(summary = "脚本补全:白名单包的 public 类")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.R)
+    @GetMapping(value = "/script/classes", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity scriptClasses(@RequestParam(value = "package", required = false) String packageName) {
+        // the names the sandbox admits and nothing else: no script text travels
+        return ResultEntity.success(com.cs.core.exec.engine.impl.ScriptClassCatalog.classesIn(packageName));
+    }
+
+    @Operation(summary = "脚本补全:一个类的 public 成员")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.R)
+    @GetMapping(value = "/script/class", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity scriptClass(@RequestParam("name") String name) {
+        return ResultEntity.success(com.cs.core.exec.engine.impl.ScriptClassCatalog.membersOf(name));
+    }
+
     @Operation(summary = "响应属性命名策略")
     @RequirePermission(module = PermissionModule.API, action = PermissionAction.R)
     @GetMapping(value = "/response-naming-strategy", produces = MediaType.APPLICATION_JSON_VALUE)

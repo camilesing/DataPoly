@@ -818,6 +818,21 @@ public final class ScriptSandboxConfiguration {
         }
     }
 
+    /** The packages a script may name, for the editor's class completion (ScriptClassCatalog): the one list. */
+    static Set<String> allowedPackages() {
+        return ALLOWED_PACKAGES;
+    }
+
+    /** Whether a type is on the deny list (matched by name, inner classes included), for the completion's filter. */
+    static boolean isTypeNameDenied(String className) {
+        return isDenyListed(className);
+    }
+
+    /** Whether a method name is refused whatever the receiver, for the completion's member filter. */
+    static boolean isMethodNameRefused(String methodName) {
+        return DISALLOWED_METHOD_NAMES.contains(methodName);
+    }
+
     private static boolean isDenyListed(String className) {
         for (String denied : DISALLOWED_CLASS_TYPES) {
             if (className.equals(denied) || className.startsWith(denied + "$")) {

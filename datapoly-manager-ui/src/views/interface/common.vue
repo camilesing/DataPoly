@@ -164,6 +164,7 @@
                         </el-tooltip>
                       </span>
                       <script-editer ref="scriptEditer"
+                               :input-params="inputParams"
                                      :editorHeightNum="editorHeightNum"
                                      :content="createParam.script"></script-editer>
                     </el-form-item>

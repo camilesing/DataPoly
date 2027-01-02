@@ -57,7 +57,12 @@ export default {
       // the source reads it at call time, so setTableHints only replaces the data
       keywordHints: [],
       completionCatalog: null,
-      completionSource: buildGroovyCompletionSource(() => this.completionCatalog),
+      // the module members, the script's own variables, the keywords, the allowed packages' classes and
+      // members (through the manager), and the API's input parameters after #{} (C1)
+      completionSource: buildGroovyCompletionSource(() => this.completionCatalog, {
+        http: this.$http,
+        paramNames: () => (this.inputParams || []).map(param => param.name).filter(Boolean)
+      }),
       // the script is compiled under the sandbox (never run) 500 ms after the typing paused; the
       // answer is drawn as diagnostics, and heard here for the status line
       lintStatus: null,
@@ -77,7 +82,16 @@ export default {
     editorHeightNum: {
       type: Number,
       default: 300
+    },
+    // the API's input parameters: their names complete after #{} in a SQL string
+    inputParams: {
+      type: Array,
+      default: () => []
     }
+  },
+  watch: {
+    // the source reads the names at call time through the closure; nothing to rebuild
+    inputParams () {}
   },
   computed: {
     lintStatusText: function () {
