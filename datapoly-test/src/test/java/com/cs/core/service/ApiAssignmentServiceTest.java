@@ -359,6 +359,94 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /** The declared validations are checked at save (round 3, B): a regex that does not compile, an expression that does not parse, a default that fails its own validation. */
+    @Test
+    public void theValidationDeclarationsAreCheckedAtSaveAndUpdate() {
+        CreateHarness harness = wireCreateService();
+        ApiAssignmentSaveRequest request = validCreateRequest();
+        ItemParam name = ItemParams.of("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_FORM, false, false);
+        name.setValidationRegex("([a-z+");
+        request.setParams(Collections.singletonList(name));
+        try {
+            harness.service.createAssignment(request);
+            Assert.fail("a regex that does not compile");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.param.validation.invalid"));
+        }
+        name.setValidationRegex("[a-z]+");
+        name.setValidationExpr("#value >");
+        try {
+            harness.service.createAssignment(request);
+            Assert.fail("an expression that does not parse");
+        } catch (CommonException e) {
+            Assert.assertEquals("the reason is a message argument, not visible without a message source",
+                    "api.param.validation.invalid", e.getMessage());
+        }
+        name.setValidationExpr("#value == 'ab'");
+        name.setDefaultValue("A");
+        try {
+            harness.service.createAssignment(request);
+            Assert.fail("a default that fails its own validation");
+        } catch (CommonException e) {
+            Assert.assertEquals("api.param.validation.invalid", e.getMessage());
+        }
+        name.setDefaultValue("ab");
+        harness.service.createAssignment(request);
+        Assert.assertEquals("saved once the declaration is usable", 1, harness.inserted.size());
+        Assert.assertEquals("ab", harness.inserted.get(0).getParams().get(0).getDefaultValue());
+        // the update path checks the same way
+        ApiAssignmentEntity stored = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        UpdateHarness update = wireUpdateService(stored);
+        ApiAssignmentSaveRequest change = validUpdateRequest();
+        ItemParam bad = ItemParams.of("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_FORM, false, false);
+        bad.setValidationExpr("T(java.lang.Runtime)"); // parses, but no type reference is ever usable here
+        change.setParams(Collections.singletonList(bad));
+        try {
+            update.service.updateAssignment(change);
+            Assert.fail();
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        Assert.assertTrue(update.updated.isEmpty());
+    }
+
+    /** The debug run refuses a value the declared validation declines before anything runs (round 3, B). */
+    @Test
+    public void debugExecuteRefusesAValueTheValidationDeclinesBeforeRunning() throws Exception {
+        Harness harness = new Harness();
+        ApiDebugExecuteRequest request = debugRequest();
+        com.cs.common.dto.ParamValue name = new com.cs.common.dto.ParamValue();
+        name.setName("name");
+        name.setType(com.cs.common.enums.ParamTypeEnum.STRING);
+        name.setRequired(true);
+        name.setValue("ABC");
+        name.setValidationRegex("[a-z]+");
+        request.setParamValues(new ArrayList<>(Collections.singletonList(name)));
+        try {
+            harness.service.debugExecute(request, response().response);
+            Assert.fail();
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.param.validation.failed"));
+        }
+        Assert.assertTrue("nothing ran", harness.debugHooks.isEmpty());
+        name.setValue("abc");
+        harness.dataSource.byId = DataSources.h2(4264L, "h2-validation", "1", "jdbc:h2:mem:assignmentValidation;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(harness.dataSource.byId.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(harness.dataSource.byId.getId(), org.apache.commons.lang3.tuple.Pair.of((Object) harness.dataSource.byId, (Object) h2));
+        try (Registration ignored = environmentOnly()) {
+            harness.service.debugExecute(request, response().response);
+            Assert.assertEquals("the passing value reaches the run", 1, harness.debugHooks.size());
+        } finally {
+            datasourceMap.remove(harness.dataSource.byId.getId());
+            h2.close();
+        }
+    }
     /** D5: the catalog carries the shared functions the registry holds, broken ones left out, with their id for the link. */
     @Test
     public void completionsCarryTheSharedFunctionsOfTheRegistry() {

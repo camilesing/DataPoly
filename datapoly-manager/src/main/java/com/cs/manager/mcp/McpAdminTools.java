@@ -252,7 +252,9 @@ public class McpAdminTools {
                 .property("isArray", T_BOOLEAN, "是否数组", false)
                 .property("required", T_BOOLEAN, "是否必填", false)
                 .property("defaultValue", T_STRING, "默认值", false)
-                .property("remark", T_STRING, "参数说明", false);
+                .property("remark", T_STRING, "参数说明", false)
+                .property("validationRegex", T_STRING, "校验正则(STRING 或 STRING 数组的每个元素须全匹配;Java 正则)", false)
+                .property("validationExpr", T_STRING, "校验表达式(SpEL,#value 为转换后的参数值,须为 true;仅标量)", false);
         Schema itemParam = baseParam.copy()
                 .arrayProperty("children", baseParam, "OBJECT类型参数的子参数", false);
         Schema outParam = Schema.object()

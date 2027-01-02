@@ -299,6 +299,27 @@
                                     :disabled="isOnlyShowDetail"></el-input>
                         </template>
                       </el-table-column>
+                      <!-- The declared validations (round 3, B): a regex the value (every element of an array) must
+                           fully match, and a SpEL expression over #value that must answer true — scalars only -->
+                      <el-table-column :label="$t('common2.validationRegex')"
+                                       min-width="20%">
+                        <template slot-scope="scope">
+                          <el-input v-model="scope.row.validationRegex"
+                                    type="string"
+                                    :placeholder="$t('common2.validationRegexPlaceholder')"
+                                    :disabled="isOnlyShowDetail"></el-input>
+                        </template>
+                      </el-table-column>
+                      <el-table-column :label="$t('common2.validationExpr')"
+                                       min-width="20%">
+                        <template slot-scope="scope">
+                          <el-input v-model="scope.row.validationExpr"
+                                    type="string"
+                                    :placeholder="$t('common2.validationExprPlaceholder')"
+                                    :disabled="isOnlyShowDetail || scope.row.isArray"
+                                    :title="scope.row.isArray ? $t('common2.validationExprArrays') : ''"></el-input>
+                        </template>
+                      </el-table-column>
                       <el-table-column :label="$t('common2.operation')"
                                        v-if="!isOnlyShowDetail"
                                        min-width="25%">
@@ -2584,6 +2605,9 @@ export default {
                 required: item.required,
                 defaultValue: item.defaultValue,
                 remark: item.remark,
+                // the declared validations travel with the row: the debug run refuses what the gateway would
+                validationRegex: item.validationRegex || null,
+                validationExpr: item.validationExpr || null,
                 value: null,
                 arrayValues: [],
                 children: item.children
@@ -2625,7 +2649,8 @@ export default {
       const runStartedAt = Date.now()
       const runParams = JSON.parse(JSON.stringify(this.debugParams.map(row => ({
         id: row.id, name: row.name, type: row.type, isArray: row.isArray, required: row.required,
-        defaultValue: row.defaultValue, remark: row.remark, value: row.value, arrayValues: row.arrayValues, children: row.children
+        defaultValue: row.defaultValue, remark: row.remark, validationRegex: row.validationRegex, validationExpr: row.validationExpr,
+        value: row.value, arrayValues: row.arrayValues, children: row.children
       }))))
       rememberDebugRun(this.debugParams, this.createParam.id)
       this.$http({

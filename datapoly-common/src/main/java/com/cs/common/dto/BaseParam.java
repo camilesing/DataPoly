@@ -37,4 +37,17 @@ public class BaseParam implements Serializable {
 
     @Schema(description = "参数描述")
     private String remark;
+
+    /**
+     * The parameter's validation as declared (round 3, B): a Java regex the (string) value must fully match — on an
+     * array, every element — and a SpEL expression over {@code #value} that must answer true (scalars only). Null
+     * means none; left out of the JSON while null, so snapshots and export files keep their shape.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "校验正则(STRING 或 STRING 数组的每个元素;全匹配)")
+    private String validationRegex;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "校验表达式(SpEL,#value 为转换后的参数值,须为 true;仅标量)")
+    private String validationExpr;
 }

@@ -316,6 +316,8 @@ public class ApiExecuteService {
             return Collections.emptyMap();
         }
 
+        // the values the declared validations refuse (round 3, B): the same 400 as a type failure, named by reason
+        List<ItemParam> refusedByValidation = new ArrayList<>();
         Map<String, Object> map = new HashMap<>(params.size());
         for (ItemParam param : params) {
             String name = param.getName();
@@ -331,7 +333,7 @@ public class ApiExecuteService {
                 boolean accepted = true;
                 for (String headerValue : headerValues) {
                     // short-circuit: one rejected value is enough, the request is answered 400 anyway
-                    accepted = accepted && convert(param, headerValue, hv, invalidArgs);
+                    accepted = accepted && convert(param, headerValue, hv, invalidArgs, refusedByValidation);
                 }
                 if (isArray) {
                     if (headerValues.isEmpty()) {
@@ -346,7 +348,7 @@ public class ApiExecuteService {
                         if (required) {
                             invalidArgs.add(param);
                         } else {
-                            putConverted(map, name, param, defaultValue, invalidArgs);
+                            putConverted(map, name, param, defaultValue, invalidArgs, refusedByValidation);
                         }
                     } else if (accepted) {
                         map.put(name, hv.get(0));
@@ -365,7 +367,7 @@ public class ApiExecuteService {
                         invalidArgs.add(param);
                     } else {
                         if (!isArray) {
-                            putConverted(map, name, param, defaultValue, invalidArgs);
+                            putConverted(map, name, param, defaultValue, invalidArgs, refusedByValidation);
                         }
                     }
                 } else {
@@ -380,7 +382,7 @@ public class ApiExecuteService {
                             boolean accepted = true;
                             for (Object v : values) {
                                 // a null element ([null]) reads as the empty string a form submits
-                                accepted = accepted && convert(param, null == v ? "" : v.toString(), hv, invalidArgs);
+                                accepted = accepted && convert(param, null == v ? "" : v.toString(), hv, invalidArgs, refusedByValidation);
                             }
                             if (accepted) {
                                 map.put(name, hv);
@@ -393,7 +395,7 @@ public class ApiExecuteService {
                                     : new HashMap<>();
                             map.put(name, objectMap);
                         } else {
-                            putConverted(map, name, param, paramValue.toString(), invalidArgs);
+                            putConverted(map, name, param, paramValue.toString(), invalidArgs, refusedByValidation);
                         }
                     }
                 }
@@ -404,7 +406,7 @@ public class ApiExecuteService {
                         List<Object> list = new ArrayList<>(values.length);
                         boolean accepted = true;
                         for (String value : values) {
-                            accepted = accepted && convert(param, value, list, invalidArgs);
+                            accepted = accepted && convert(param, value, list, invalidArgs, refusedByValidation);
                         }
                         if (accepted) {
                             map.put(name, list);
@@ -420,13 +422,18 @@ public class ApiExecuteService {
                         if (required) {
                             invalidArgs.add(param);
                         } else {
-                            putConverted(map, name, param, defaultValue, invalidArgs);
+                            putConverted(map, name, param, defaultValue, invalidArgs, refusedByValidation);
                         }
                     } else {
-                        putConverted(map, name, param, value, invalidArgs);
+                        putConverted(map, name, param, value, invalidArgs, refusedByValidation);
                     }
                 }
             }
+        }
+        if (!refusedByValidation.isEmpty() && invalidArgs.isEmpty()) {
+            // a type failure (invalidArgs) is the caller's to report first; the validation one names the parameters
+            throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.param.validation.failed",
+                    refusedByValidation.stream().map(ItemParam::getName).collect(Collectors.joining(";")));
         }
         return map;
     }
@@ -435,14 +442,22 @@ public class ApiExecuteService {
      * Runs the declared converter on one raw value and appends the result. A value the type cannot
      * hold ("abc" for LONG, unparsable JSON for OBJECT) is reported as an invalid argument, so the
      * request is answered 400 — the raw converter exception used to end in a 500 plus a failure alarm.
-     * The converter itself is resolved outside the try: a declaration without a type stays an
-     * internal error rather than being blamed on the caller. Callers feed at most one rejected
-     * value per parameter in (they stop at the first false), so a parameter is listed once.
+     * A value the type holds but the declared validation refuses (regex, expression; round 3, B) goes
+     * to the validation list instead, so the answer can name the reason. The converter itself is
+     * resolved outside the try: a declaration without a type stays an internal error rather than
+     * being blamed on the caller. Callers feed at most one rejected value per parameter in (they stop
+     * at the first false), so a parameter is listed once.
      */
-    private boolean convert(ItemParam param, String raw, List<Object> converted, List<ItemParam> invalidArgs) {
+    private boolean convert(ItemParam param, String raw, List<Object> converted, List<ItemParam> invalidArgs,
+                            List<ItemParam> refusedByValidation) {
         Function<String, Object> converter = param.getType().getConverter();
         try {
-            converted.add(converter.apply(raw));
+            Object value = converter.apply(raw);
+            if (null != refusedByValidation && !ParamValidator.isValid(param, value)) {
+                refusedByValidation.add(param);
+                return false;
+            }
+            converted.add(value);
             return true;
         } catch (RuntimeException e) {
             // no contains() here: ItemParam.equals only compares its own fields, two different
@@ -452,11 +467,20 @@ public class ApiExecuteService {
         }
     }
 
+    private boolean convert(ItemParam param, String raw, List<Object> converted, List<ItemParam> invalidArgs) {
+        return convert(param, raw, converted, invalidArgs, null);
+    }
+
     /** Converts a single value and binds it, unless it was reported invalid. */
     private void putConverted(Map<String, Object> map, String name, ItemParam param, String raw,
                               List<ItemParam> invalidArgs) {
+        putConverted(map, name, param, raw, invalidArgs, null);
+    }
+
+    private void putConverted(Map<String, Object> map, String name, ItemParam param, String raw,
+                              List<ItemParam> invalidArgs, List<ItemParam> refusedByValidation) {
         List<Object> converted = new ArrayList<>(1);
-        if (convert(param, raw, converted, invalidArgs)) {
+        if (convert(param, raw, converted, invalidArgs, refusedByValidation)) {
             map.put(name, converted.get(0));
         }
     }

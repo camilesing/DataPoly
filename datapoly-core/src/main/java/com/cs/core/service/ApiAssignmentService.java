@@ -405,6 +405,21 @@ public class ApiAssignmentService {
         // the script's line a run-time failure came from, for the editor's error mark; 0 = none
         int errorLine = 0;
         // the message of a failure, for the session's end: a stopped run reads differently from a failed one
+        // the declared validations (round 3, B): a value the regex or the expression refuses is an argument error
+        // before anything runs, the same one the gateway path answers
+        if (!CollectionUtils.isEmpty(request.getParamValues())) {
+            List<String> refused = new ArrayList<>();
+            for (ParamValue paramValue : request.getParamValues()) {
+                if (null != paramValue.getType() && !paramValue.getType().isObject()
+                        && !com.cs.core.util.ParamValidator.isValid(paramValue, params.get(paramValue.getName()))) {
+                    refused.add(paramValue.getName());
+                }
+            }
+            if (!refused.isEmpty()) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.param.validation.failed",
+                        String.join(";", refused));
+            }
+        }
         String lastMessage = null;
         long startedAt = System.currentTimeMillis();
         try {
@@ -553,6 +568,8 @@ public class ApiAssignmentService {
             if (ExecuteEngineEnum.GRAPHQL != request.getEngine()) {
                 for (ItemParam itemParam : request.getParams()) {
                     itemParam.checkValid(request.getMethod());
+                    // the declared validations must be usable: a regex that compiles, an expression that parses, a default that passes
+                    com.cs.core.util.ParamValidator.checkDeclaration(itemParam);
                 }
             }
         }
@@ -665,6 +682,7 @@ public class ApiAssignmentService {
             if (ExecuteEngineEnum.GRAPHQL != request.getEngine()) {
                 for (ItemParam itemParam : request.getParams()) {
                     itemParam.checkValid(exists.getMethod());
+                    com.cs.core.util.ParamValidator.checkDeclaration(itemParam);
                 }
             }
         }

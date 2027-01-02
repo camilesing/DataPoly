@@ -971,6 +971,58 @@ public class ApiExecuteServiceTest {
         FakeDistributedCache cache = cacheFactory.caches.get(Constants.CACHE_NAME_API_RESPONSE);
         Assert.assertTrue("a download never enters the response cache", cache == null || cache.store.isEmpty());
     }
+    /** A value the declared validation refuses is a 400 naming the parameter; a type failure is still reported first (round 3, B). */
+    @Test
+    public void aValueTheDeclaredValidationRefusesIsA400NamingTheParameter() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        ItemParam name = param("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_FORM, false, true, null);
+        name.setValidationRegex("[a-z]+");
+        ItemParam amount = param("amount", ParamTypeEnum.LONG, ParamLocationEnum.REQUEST_FORM, false, true, null);
+        amount.setValidationExpr("#value > 0 && #value < 100");
+        config.setParams(Arrays.asList(name, amount));
+        // passes: the converted values reach the engine
+        service.executeWithResponse(config, request("POST", null, null,
+                query("name", "abc", "amount", "5"), Collections.emptyMap(), false), false);
+        Map<String, Object> bound = recordingEngine.paramCalls.get(0);
+        Assert.assertEquals("abc", bound.get("name"));
+        Assert.assertEquals(5L, bound.get("amount"));
+        // the regex refuses
+        try {
+            service.executeWithResponse(config, request("POST", null, null,
+                    query("name", "ABC", "amount", "5"), Collections.emptyMap(), false), false);
+            Assert.fail("a value the regex refuses");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue("in a test the message is the key: the names are its arguments", e.getMessage().contains("api.param.validation.failed"));
+        }
+        // the expression refuses
+        try {
+            service.executeWithResponse(config, request("POST", null, null,
+                    query("name", "abc", "amount", "500"), Collections.emptyMap(), false), false);
+            Assert.fail("a value the expression refuses");
+        } catch (CommonException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.param.validation.failed"));
+        }
+        // a type failure is the type failure's message, even when a validation would refuse too
+        try {
+            service.executeWithResponse(config, request("POST", null, null,
+                    query("name", "ABC", "amount", "abc"), Collections.emptyMap(), false), false);
+            Assert.fail();
+        } catch (CommonException e) {
+            Assert.assertTrue("the type failure's own message, names and all", e.getMessage().contains("api.invalid.param"));
+            Assert.assertFalse(e.getMessage(), e.getMessage().contains("api.param.validation.failed"));
+        }
+        Assert.assertEquals("nothing beyond the passing run reached the engine", 1, recordingEngine.paramCalls.size());
+    }
+
+    private static Map<String, String[]> query(String... namesAndValues) {
+        Map<String, String[]> query = new HashMap<>();
+        for (int i = 0; i < namesAndValues.length; i += 2) {
+            query.put(namesAndValues[i], new String[]{namesAndValues[i + 1]});
+        }
+        return query;
+    }
     @Test
     public void multipartIsRecognizedByTheMediaTypeAlone() throws Exception {
         Assert.assertTrue(MultipartRequestBody.isMultipart(

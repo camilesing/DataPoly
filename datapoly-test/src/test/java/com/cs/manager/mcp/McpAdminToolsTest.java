@@ -704,6 +704,7 @@ public class McpAdminToolsTest {
         objectParam.put("type", "OBJECT");
         objectParam.put("location", "REQUEST_BODY");
         objectParam.put("children", Collections.singletonList(child));
+        objectParam.put("validationRegex", "[a-z]+");
         Map<String, Object> format = new HashMap<>();
         format.put("key", "DATE");
         format.put("value", "yyyy-MM-dd");
@@ -738,6 +739,7 @@ public class McpAdminToolsTest {
         assertEquals(1, request.getContextList().size());
         assertEquals(2, request.getParams().size());
         assertEquals(com.cs.common.enums.ParamTypeEnum.OBJECT, request.getParams().get(1).getType());
+        assertEquals("the declared validation travels with the parameter", "[a-z]+", request.getParams().get(1).getValidationRegex());
         assertEquals(1, request.getParams().get(1).getChildren().size());
         assertEquals(com.cs.common.enums.NamingStrategyEnum.CAMEL_CASE, request.getNamingStrategy());
         assertEquals(com.cs.common.enums.DataTypeFormatEnum.DATE, request.getFormatMap().get(0).getKey());
