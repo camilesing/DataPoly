@@ -275,6 +275,17 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | `log.print(message)` / `log.print(message, args…)` | a record in the **debug panel**; does nothing in an online request |
 | `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | the **server log** (never the panel) with `{}` placeholders; the line starts with `[script <api id/name>]` and the request's trace id is in the log too. A trailing Throwable is attached as the exception, not formatted into the text. Do not write password-like parameters here in passing |
 
+## Execution trace (debug)
+
+The debug drawer of a SCRIPT API has a **Trace** tab: while the script runs, every statement reports a `step{line}` just before it executes, and the SQL/`print`/`log` records sit between those steps — so the drawer shows which lines ran, how many times each, and what SQL each step ran. **The script does not pause** (no breakpoints, no variable snapshots — a later version's feature); it runs to the API's timeout as always.
+
+- **How it starts**: opening the drawer opens a debug session (`POST {V1}/assignment/debug/session`), the run request carries its `debugSessionId`, and the drawer reads `GET …/debug/session/{id}/events?seq=N` every 500 ms. A debug run without an id is exactly what it always was (no session, no hook). A session is for one run and answers to the user who opened it only.
+- **What you see**: the lines in execution order, **consecutive steps on one line folded into "line N ×M"** (a loop's iterations at a glance); a click marks the line in the editor (a tinted line mark that follows the text through edits); while the run goes the editor follows the last step, when it ends the mark stays on the last step (or the failing line); a Log view of the same events filterable by SQL / print / log / error, SQL with its parameters and cost. The ring holds 2000 events; beyond, the oldest are overwritten and the tab says so at the top.
+- **Stop**: the Stop button cancels the run (the script thread is interrupted at its next loop or sleep), the answer is `Script execute stopped`, the state reads Stopped. Closing the drawer does the same.
+- **What it is**: the hook lives in the **debug compilation** only — `ScriptCompiler.compile(text, true)` puts `__dp.step(line)` in front of every statement, and the classes go to their own cache (`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`, 32, key prefix `D`), the production compilation and cache untouched; the sandbox refuses under the debug compilation exactly what it refuses in production (the same checks see the AST the step calls leave). The classes a script declares are not instrumented (they cannot see the script's binding; they run outside the trace like a module call). The trace shows the text the debug run executes (the editor's), events carry no script text, SQL parameters and `print` text carry the same sensitivity as the debug log, and **none of it reaches the server log**.
+- **Metrics and logs**: `datapoly.script.debug.session{result=done|stopped|failed}` and `datapoly.script.debug.steps` (the hook's calls); one DEBUG line when a session starts and one when it ends (the session id, the state, the event count, the elapsed time — no user, no content).
+
+
 ## The sandbox boundary
 
 The sandbox is an **allowlist**: a type, method or property not listed here is refused at compile time whatever it comes from — JDK, Spring or a third-party library — and a new library on the classpath does not widen it.
@@ -320,6 +331,6 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | debug compile cache | 32 entries | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`: the scripts a debug session compiles (every statement preceded by `__dp.step(line)`) live in their own cache, key prefix `D`, never served from or to the production cache |
 | script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
 | `req` denylist | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated, `name` or `prefix*`), added to the default |
-| metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`; no script text, parameter value or API name in a tag |
+| metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`, `datapoly.script.debug.session{result=done\|stopped\|failed}`, `datapoly.script.debug.steps`; no script text, parameter value, API name or session id in a tag |
 
 A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.

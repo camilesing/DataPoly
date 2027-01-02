@@ -275,6 +275,17 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | `log.print(message)` / `log.print(message, args…)` | 写进**调试面板**的输出记录；线上请求里不做任何事 |
 | `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | 写**服务端日志**（不进调试面板），`{}` 占位；行首带 `[script <接口id/名称>]`，日志里同时有请求的 trace id。末尾的 Throwable 作为异常附上、不进消息文本。口令类入参不要顺手写进去 |
 
+## 执行轨迹（调试）
+
+调试抽屉对 SCRIPT 接口多一个「轨迹」页签：执行时脚本**每条语句执行前**都会记一条 `step{行号}`，SQL/`print`/`log` 记录按顺序夹在其中，所以能看到脚本走了哪些行、每行几次、每一步跑了什么 SQL——**脚本不会暂停**（没有断点、没有变量快照，那是下个版本的事），按接口超时跑完。
+
+- **怎么开**：打开调试抽屉时自动建一个调试会话（`POST {V1}/assignment/debug/session`），执行请求带上 `debugSessionId`，抽屉每 500 ms 读一次 `GET …/debug/session/{id}/events?seq=N`；不传 id 的调试与现状完全一致（不建会话、不注入钩子）。一个会话只服务一次运行；会话只对打开它的用户可见。
+- **能看什么**：按时间顺序的行号列表，**连续同一行聚合为「第 N 行 ×M」**（循环次数一眼可见）；点一条在编辑器里高亮该行（带底色的行标记，随文本编辑移动）；运行中编辑器跟着最后一步走，结束后停在最后一步（失败则停在出错行）；日志视图按 SQL / 输出 / log / 错误筛选，SQL 带参数与耗时。事件环缓冲 2000 条，超出时最早的被覆盖、顶部提示。
+- **停止**：运行中点「停止」取消该次执行（脚本线程在下个循环/休眠处被中断），响应是 `Script execute stopped`，状态显示「已停止」。关闭抽屉等同停止。
+- **它是什么**：钩子只在**调试编译**里——`ScriptCompiler.compile(text, true)` 在每条语句前注入 `__dp.step(line)`，产物进独立缓存（`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`，缺省 32，key 前缀 `D`），生产编译与生产缓存不受影响；沙箱对调试编译的拒绝与生产完全一致（同一套检查看到注入后的 AST）。脚本声明的类内部不注入（它们看不到脚本的 binding，在轨迹里如模块调用一样不可见）。轨迹跑的是调试执行的那份文本（编辑器里的），事件不含脚本文本，SQL 参数与 `print` 内容与调试日志同一敏感级别，**不落服务端日志**。
+- **指标与日志**：`datapoly.script.debug.session{result=done|stopped|failed}`、`datapoly.script.debug.steps`（钩子触发次数）；会话开始/结束各一行 DEBUG（会话 id、状态、事件数、耗时，不含用户与内容）。
+
+
 ## 沙箱边界
 
 沙箱是**白名单**：下面没有列出的类型、方法、属性，不管来自 JDK、Spring 还是第三方库，都在编译期拒绝，不会因为 classpath 上多了什么而放宽。
@@ -320,6 +331,6 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 调试编译缓存 | 32 条 | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`：调试会话编译的脚本（每条语句前带 `__dp.step(line)`）单独缓存，key 前缀 `D`，与生产缓存互不可见 |
 | 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
 | `req` 拒绝名单 | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔，`name` 或 `prefix*`），在缺省之上追加 |
-| 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`；标签里没有脚本文本、参数值或接口名 |
+| 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`、`datapoly.script.debug.session{result=done\|stopped\|failed}`、`datapoly.script.debug.steps`；标签里没有脚本文本、参数值、接口名或会话 id |
 
 脚本按文本只编译一次：之后的执行直接用缓存的编译产物，改了脚本文本就是另一个条目，回滚到旧版本无需任何失效处理。脚本在独立线程池里执行，超时取消、事务清理都在线程池线程上完成；trace id 随请求带进日志。

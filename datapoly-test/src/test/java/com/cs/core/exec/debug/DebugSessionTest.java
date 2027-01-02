@@ -138,6 +138,40 @@ public class DebugSessionTest {
         Assert.assertFalse(running.stop());
     }
 
+    /** B4: the metrics count the steps and the end by result; the DEBUG lines name the id and nothing else. */
+    @Test
+    public void theMetricsAndTheLogLinesCarryTheIdAndTheResultAlone() {
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        DebugSessionMetrics.registry(registry);
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(DebugSession.class);
+        ch.qos.logback.classic.Level previous = logger.getLevel();
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines = new ch.qos.logback.core.read.ListAppender<>();
+        logger.addAppender(lines);
+        logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        lines.start();
+        try {
+            DebugSession session = new DebugSession("metrics-1", "alice-the-secret");
+            session.install();
+            session.step(1);
+            session.step(2);
+            session.step(2);
+            session.end(true, false, System.currentTimeMillis() - 12);
+            Assert.assertEquals(3D, registry.counter("datapoly.script.debug.steps").count(), 0D);
+            Assert.assertEquals(1D, registry.counter("datapoly.script.debug.session", "result", "stopped").count(), 0D);
+            Assert.assertEquals(0D, registry.counter("datapoly.script.debug.session", "result", "done").count(), 0D);
+            Assert.assertEquals("a start line and an end line", 2, lines.list.size());
+            String all = lines.list.get(0).getFormattedMessage() + lines.list.get(1).getFormattedMessage();
+            Assert.assertTrue(all, all.contains("metrics-1") && all.contains("STOPPED"));
+            Assert.assertFalse("the user never reaches the log", all.contains("alice-the-secret"));
+            Assert.assertFalse("no event text", all.contains("step"));
+        } finally {
+            logger.detachAppender(lines);
+            logger.setLevel(previous);
+            DebugSessionMetrics.registry(null);
+            registry.close();
+        }
+    }
+
     @Test
     public void noScriptTextIsEverKeptAndToStringIsDiscreet() {
         DebugSession session = new DebugSession("s8", "alice");

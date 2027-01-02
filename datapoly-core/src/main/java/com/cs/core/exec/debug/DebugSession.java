@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Not a cache entry and not keyed by a token: {@link DebugSessionRegistry} holds the sessions of the JVM,
  * and the endpoints hand one out only to the user who opened it.
  */
+@lombok.extern.slf4j.Slf4j
 public final class DebugSession implements DebugHook, com.cs.core.exec.logger.DebugExecuteLogger.Listener,
         com.cs.core.exec.logger.DebugExecuteLogger.DebugSessionAware {
 
@@ -98,6 +99,7 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
 
     @Override
     public void step(int line) {
+        DebugSessionMetrics.step();
         add(DebugEvent.builder().kind(DebugEvent.STEP).line(line).build());
     }
 
@@ -147,11 +149,11 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
     public void log(String level, String text) {
         add(DebugEvent.builder().kind(DebugEvent.LOG).level(level).text(text).build());
     }
-
-    /** The session is fed by the logger from now on, until {@link DebugExecuteLogger#unfeed}. */
+    /** The session starts listening: the trace's first event, and one DEBUG line (the id, never the user). */
     public void install() {
         DebugExecuteLogger.feed(this);
         add(DebugEvent.builder().kind(DebugEvent.START).build());
+        log.debug("Debug session {} started", id);
     }
 
     void uninstall() {
@@ -166,6 +168,10 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
         this.endedAt = System.currentTimeMillis();
         this.state = stopped ? State.STOPPED : failed ? State.FAILED : State.DONE;
         add(DebugEvent.builder().kind(DebugEvent.DONE).stopped(stopped).elapsedMs(endedAt - startedAt).build());
+        DebugSessionMetrics.ended(state.name().toLowerCase(java.util.Locale.ROOT));
+        // the id, how it ended, how much it traced: no user, no script, no event text
+        log.debug("Debug session {} ended: {} events={} elapsed={}ms truncated={}", id, state, size(),
+                endedAt - startedAt, truncated);
     }
 
     private void add(DebugEvent event) {

@@ -27,7 +27,7 @@ Boot 3.5.x/Cloud 2025.0.x（jakarta）；执行引擎三选一 SQL/SCRIPT/GRAPHQ
 
 ## 二、脚本沙箱
 
-Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler、产物只经 ScriptClassCache；独立有界线程池，超时取消、池满 429。
+Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler（调试用 `compile(text,true)`）、产物只经 ScriptClassCache。
 
 ## 三、凭据外部化
 
