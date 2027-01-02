@@ -48,7 +48,8 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             ReqVarModule.class,
             CacheVarModule.class,
             JsonVarModule.class,
-            RespVarModule.class);
+            RespVarModule.class,
+            FnVarModule.class);
 
     static {
         syntax.add(
@@ -204,6 +205,13 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
         // what the script decides about the response: one per execution, read by the executor after the run
         responseOverride = new ScriptResponseOverride();
         moduleList.add(new RespVarModule(responseOverride));
+        // the shared functions: fn.name(...) runs a body in this thread with the very module instances above —
+        // same transaction, same connection, same debug records; null registry = no functions wired (fn.names is empty)
+        Map<String, Object> callerModules = new LinkedHashMap<>();
+        for (VarModuleInterface module : moduleList) {
+            callerModules.put(module.getVarModuleName(), module);
+        }
+        moduleList.add(new FnVarModule(functionRegistry, callerModules));
         return moduleList;
     }
 

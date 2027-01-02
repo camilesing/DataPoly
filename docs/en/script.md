@@ -152,6 +152,25 @@ def r = db.call('{call dp_double(#{n}, ?)}', [n: 21], [registerOut: [[index: 2, 
 
 The answer is `{out, updateCounts, results}`: `out` the declared OUT parameters by position (the driver's object), `updateCounts` one count per statement the procedure ran (-1 where it answered a result set), `results` every result set it answered (rows like the select methods'). **The spelling is the driver's**: MySQL `{call proc(?, ?)}`, PostgreSQL `call proc(?, ?)` or `select func(?, ?)` — nothing is translated. A mismatch between the IN placeholders and the bound values is an argument error; a ? inside quotes is text and is not counted, a ? inside a comment counts (the drivers parse no comments, and neither does the `#{}` template). Any key in the options other than `registerOut` is an argument error.
 
+
+### `fn` — shared functions
+
+An API's script may call the shared Groovy functions the admin registers under **Script Functions** (calling needs R; creating or changing them needs C/U/D on `SCRIPT_FUNCTION` in the permission matrix):
+
+```groovy
+def doubled = fn.double(3)          // positional, in the declared order
+def total   = fn.sum([a: 1, b: 2])  // or by name, as one Map
+def names   = fn.names()           // what may be called
+```
+
+| Method | Description |
+|---|---|
+| `fn.<name>(args...)` | Calls a shared function; the arguments bind in the declared order, or by name as one Map. A required parameter left out — or null — is an argument error; an optional one without a value takes its declared default (converted by its declared type), or null; too many arguments, a name the declaration lacks, or a value the type cannot hold is an argument error naming the function |
+| `fn.names()` | The callable functions (enabled and compiling) |
+| `fn.all()` | Every function's declaration `{name, description, returns, parameters[]}` |
+
+**A function runs inline in the calling thread** with **the caller's very module instances** (`db`/`tx`/`http`/`req`/`log`…): its `db.*` joins the caller's transaction and connection, and its SQL and `print` land in the same debug records and trace. A function sees **its own parameters + the modules + `fn`** only — never the caller's request parameters or locals (it reads the request through `req`). Recursion, mutual included, is bounded by a call depth of 8, past which the error names the chain. A body that does not compile (refused at save; a stored one gone bad) is refused by name and line when called and is not in `fn.names()`; a disabled function does not exist. Each service reloads every 10 seconds (`DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`), so a change lands within that.
+
 ### `ds` — another datasource
 
 | Method | Parameter | Returns | Description |
@@ -331,6 +350,7 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | compile cache | 256 entries | `DATAPOLY_SCRIPT_CACHE_SIZE`, 0 = compile on every execution |
 | debug compile cache | 32 entries | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`: the scripts a debug session compiles (every statement preceded by `__dp.step(line)`) live in their own cache, key prefix `D`, never served from or to the production cache |
 | script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
+| function reload interval | 10 s | `DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`: how long the manager's and the executor's function registries (`fn`) stand before reloading |
 | `req` denylist | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated, `name` or `prefix*`), added to the default |
 | metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`, `datapoly.script.debug.session{result=done\|stopped\|failed}`, `datapoly.script.debug.steps`; no script text, parameter value, API name or session id in a tag |
 

@@ -23,6 +23,13 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected com.cs.core.exec.module.ScriptResponseOverride responseOverride;
     /** The debug run's step hook; null for an ordinary execution. Read by the script engine only. */
     protected com.cs.core.exec.engine.impl.DebugHook debugHook;
+    /** The shared script functions ({@code fn}); null where the service wired none. Read by the script engine only. */
+    protected com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
+
+    @Override
+    public void setFunctionRegistry(com.cs.core.exec.module.ScriptFunctionRegistry registry) {
+        this.functionRegistry = registry;
+    }
 
     @Override
     public void setDebugHook(com.cs.core.exec.engine.impl.DebugHook hook) {

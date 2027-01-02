@@ -126,8 +126,8 @@ public final class ScriptCompiler {
         }
     }
 
-    /** Every error of the failed compilation as a diagnostic, in the compiler's order. */
-    static List<ScriptDiagnostic> diagnostics(CompilationFailedException failure) {
+    /** Every error of the failed compilation as a diagnostic, in the compiler's order (public: the script function registry reads a broken body's line). */
+    public static List<ScriptDiagnostic> diagnostics(CompilationFailedException failure) {
         if (!(failure instanceof MultipleCompilationErrorsException)) {
             return Collections.singletonList(diagnostic(0, 0, String.valueOf(failure.getMessage()), false));
         }

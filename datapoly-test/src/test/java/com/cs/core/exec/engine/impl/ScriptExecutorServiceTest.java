@@ -464,6 +464,72 @@ public class ScriptExecutorServiceTest {
         Assert.assertTrue("the steps were heard before the stop", session.lastSeq() >= 3);
     }
 
+    /** D2: fn.name(args) from a sandboxed script — the body runs in the calling thread with the caller's db. */
+    @Test
+    public void aSharedFunctionRunsInTheCallingThreadWithTheCallersModules() throws SQLException {
+        List<com.cs.persistence.entity.ScriptFunctionEntity> rows = new ArrayList<>();
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().name("double").parameters(
+                "[{\"name\":\"n\",\"type\":\"LONG\",\"required\":true}]").script("return n * 2").enabled(true).build());
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().name("count_users").parameters("[]")
+                .script("return db.selectInt('select count(*) from t_user')").enabled(true).build());
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().name("add_user").parameters(
+                "[{\"name\":\"name\",\"type\":\"STRING\",\"required\":true}]")
+                .script("return db.update(\"insert into t_user(name, age) values (#{name}, 1)\")").enabled(true).build());
+        rows.add(com.cs.persistence.entity.ScriptFunctionEntity.builder().name("broken").parameters("[]")
+                .script("return System.exit(0)").enabled(true).build());
+        com.cs.core.exec.module.ScriptFunctionRegistry registry = new com.cs.core.exec.module.ScriptFunctionRegistry(() -> rows);
+        engine.setFunctionRegistry(registry);
+
+        // the module is bound, the names are listed, a broken body is not among them
+        Map<?, ?> listed = (Map<?, ?>) run("return [names: fn.names(), all: fn.all().collect { it.name }]");
+        Assert.assertEquals(Arrays.asList("add_user", "count_users", "double"), listed.get("names"));
+        Assert.assertEquals(Arrays.asList("double", "count_users", "add_user"), listed.get("all"));
+
+        // positional and by-name calls; a Long argument as the script writes it
+        Assert.assertEquals(6, ((Number) run("return fn.double(3)")).intValue());
+        Assert.assertEquals(10, ((Number) run("return fn.double([n: 5])")).intValue());
+        Assert.assertEquals(3, ((Number) run("return fn.count_users()")).intValue());
+
+        // the function's db is the caller's: its SQL lands in the same debug records, and inside the caller's
+        // transaction — rolled back with it
+        DebugExecuteLogger.init();
+        try {
+            Object answer = run("def tx = db.beginTx(); def n = fn.add_user('ghost'); return [n: n, total: fn.count_users()]; tx.rollback()");
+            Map<?, ?> result = (Map<?, ?>) answer;
+            Assert.assertEquals(1, result.get("n"));
+            Assert.assertEquals("seen inside the transaction", 4, ((Number) result.get("total")).intValue());
+            List<String> texts = new ArrayList<>();
+            for (DisplayRecord record : DebugExecuteLogger.get()) {
+                texts.add(record.getDisplayText());
+            }
+            Assert.assertTrue("the function's insert is in the records: " + texts,
+                    texts.stream().anyMatch(t -> t.contains("insert into t_user")));
+        } finally {
+            DebugExecuteLogger.clear();
+        }
+        Assert.assertEquals("rolled back with the caller's transaction", 3, count());
+
+        // a broken function names itself; a missing one too; nothing runs
+        try {
+            run("return fn.broken()");
+            Assert.fail("a broken body is refused");
+        } catch (RuntimeException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("script.function.broken: broken"));
+        }
+        try {
+            run("return fn.no_such(1)");
+            Assert.fail("a missing function is refused");
+        } catch (RuntimeException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("script.function.not.found: no_such"));
+        }
+        Assert.assertEquals(3, count());
+
+        // without a registry the module is still there and simply has nothing: a script that never calls fn runs as before
+        engine.setFunctionRegistry(null);
+        Assert.assertEquals("plain", run("return 'plain'"));
+        Assert.assertEquals(Arrays.asList(), run("return fn.names()"));
+    }
+
     /** A3: the resp module records into the engine's response override; exit throws nothing. */
     @Test
     public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {

@@ -922,7 +922,8 @@ public final class ScriptSandboxConfiguration {
         }
     }
 
-    static String getProperty(String key, String defaultValue) {
+    /** A configuration value of the Environment, or the default: the one reader the script engine's settings share (public for the registry of the script functions, outside this package). */
+    public static String getProperty(String key, String defaultValue) {
         try {
             Environment environment = SpringUtil.getBean(Environment.class);
             String value = environment.getProperty(key);

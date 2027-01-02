@@ -151,6 +151,25 @@ def r = db.call('{call dp_double(#{n}, ?)}', [n: 21], [registerOut: [[index: 2, 
 
 返回 `{out, updateCounts, results}`：`out` 是声明的 OUT 参数按序号取值（驱动原生对象）；`updateCounts` 是过程执行的每条语句的影响行数（返回结果集的那条记 -1）；`results` 是它回答的每个结果集（与 `selectAll` 同款行）。调用的**写法随驱动**：MySQL 是 `{call proc(?, ?)}`，PostgreSQL 是 `call proc(?, ?)` 或 `select func(?, ?)`，不做方言翻译。IN 占位符数与 `#{}` 给出的值数不一致时报参数错误；`?` 在引号里是文本不算占位符，在注释里则算（驱动不解析注释，`#{}` 模板也不解析）。options 里除 `registerOut` 外的键报参数错误。
 
+
+### `fn`——共享函数
+
+接口脚本可以调用管理员在「脚本函数」里登记的共享 Groovy 函数（有 R 权限即可调用；创建/修改要在权限矩阵里授予 `SCRIPT_FUNCTION` 的 C/U/D）：
+
+```groovy
+def doubled = fn.double(3)          // 按声明的顺序传参
+def total   = fn.sum([a: 1, b: 2])  // 或按名传参（一个 Map）
+def names   = fn.names()           // 可调用的函数名
+```
+
+| 方法 | 说明 |
+|---|---|
+| `fn.<name>(args...)` | 调用共享函数；参数按声明顺序绑定，或用一个 Map 按名绑定。必填参数缺失（或传 `null`）报参数错误；可选参数缺省取声明的默认值（按声明的类型转换），没有默认值为 `null`；多传、传了未声明的名字、类型装不下的值都报参数错误并点名函数 |
+| `fn.names()` | 可调用的函数名（已启用且编译通过的） |
+| `fn.all()` | 每个函数的声明 `{name, description, returns, parameters[]}` |
+
+**函数在当前线程内联运行**，拿到的是**调用方的同一组模块实例**（`db`/`tx`/`http`/`req`/`log`…）：函数里的 `db.*` 与调用方同一事务、同一连接，SQL 与 `print` 进同一份调试记录与执行轨迹。函数**只看自己的参数 + 模块 + `fn`**——调用方的请求参数与局部变量不继承（函数读请求用 `req`）。递归（含互相递归）受调用深度上限 8 约束，超过报错并点名调用链。编译不过的函数（保存时会被拒；存量数据被改坏时）调用时报错点名函数与行号，不在 `fn.names()` 里；被禁用的函数等同不存在。服务里每 10 秒（`DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`）重载一次，改完最多 10 秒生效。
+
 ### `ds`——其它数据源
 
 | 方法 | 参数 | 返回 | 说明 |
@@ -330,6 +349,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 编译缓存 | 256 条 | `DATAPOLY_SCRIPT_CACHE_SIZE`，0 = 每次执行都重新编译 |
 | 调试编译缓存 | 32 条 | `DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`：调试会话编译的脚本（每条语句前带 `__dp.step(line)`）单独缓存，key 前缀 `D`，与生产缓存互不可见 |
 | 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
+| 函数重载间隔 | 10 秒 | `DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`：manager/executor 各自重载共享函数（`fn` 模块）的间隔 |
 | `req` 拒绝名单 | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔，`name` 或 `prefix*`），在缺省之上追加 |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`、`datapoly.script.debug.session{result=done\|stopped\|failed}`、`datapoly.script.debug.steps`；标签里没有脚本文本、参数值、接口名或会话 id |
 

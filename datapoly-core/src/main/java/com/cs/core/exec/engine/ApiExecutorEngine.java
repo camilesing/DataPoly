@@ -35,6 +35,14 @@ public interface ApiExecutorEngine {
     }
 
     /**
+     * The shared script functions of the service ({@code fn.name(...)}), null where none are wired (the SQL and
+     * GraphQL engines never read it). The script engine alone uses it.
+     */
+    default void setFunctionRegistry(com.cs.core.exec.module.ScriptFunctionRegistry registry) {
+        // not a script engine
+    }
+
+    /**
      * The hook a debug run's compilation calls in front of every statement ({@code __dp.step(line)}); null for
      * an ordinary execution, which compiles and runs the production way. The script engine alone uses it.
      */
