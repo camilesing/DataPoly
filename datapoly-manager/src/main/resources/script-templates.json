@@ -1,0 +1,57 @@
+[
+  {
+    "name": "paged-query",
+    "description": "SQL：按声明入参分页查询（apiPageNum/apiPageSize 由框架识别），结果直接返回",
+    "engine": "SQL",
+    "script": "select id, name, amount, created_at\nfrom t_order\n<where>\n  <if test='status != null'> and status = #{status} </if>\n  <if test='minAmount != null'> and amount &gt;= #{minAmount} </if>\n</where>\norder by id desc",
+    "params": [
+      {"name": "status", "type": "STRING", "location": "REQUEST_FORM", "isArray": false, "required": false},
+      {"name": "minAmount", "type": "LONG", "location": "REQUEST_FORM", "isArray": false, "required": false, "validationExpr": "#value >= 0"}
+    ],
+    "enabled": true
+  },
+  {
+    "name": "tx-multi-write",
+    "description": "SCRIPT：一个事务里写两张表，任一失败整体回滚；返回新建订单号",
+    "engine": "SCRIPT",
+    "script": "def keys = db.table('t_order').insert([user_id: userId, amount: amount, status: 'created'])\norderNo = 'O' + keys.values().iterator().next()\ndb.table('t_order_item').batchInsert(items.collect { it + [order_id: orderNo] })\nreturn [orderNo: orderNo, items: items.size()]",
+    "params": [
+      {"name": "userId", "type": "LONG", "location": "REQUEST_BODY", "isArray": false, "required": true, "validationExpr": "#value > 0"},
+      {"name": "amount", "type": "DOUBLE", "location": "REQUEST_BODY", "isArray": false, "required": true, "validationExpr": "#value >= 0"},
+      {"name": "items", "type": "STRING", "location": "REQUEST_BODY", "isArray": true, "required": true},
+      {"name": "orderNo", "type": "STRING", "location": "REQUEST_BODY", "isArray": false, "required": false}
+    ],
+    "enabled": true
+  },
+  {
+    "name": "http-aggregate",
+    "description": "SCRIPT：并发不是本模板的事——顺序调用两个 HTTP 接口并合并字段后返回",
+    "engine": "SCRIPT",
+    "script": "def user = http.connect(env.get('user.api') + '/' + userId).get().body\ndef orders = http.connect(env.get('order.api')).param('userId', userId).get().body\nreturn [user: user, orders: orders]",
+    "params": [
+      {"name": "userId", "type": "LONG", "location": "REQUEST_FORM", "isArray": false, "required": true, "validationExpr": "#value > 0"}
+    ],
+    "enabled": true
+  },
+  {
+    "name": "masked-post-script",
+    "description": "SQL：查询 + 后置脚本脱敏手机号与金额格式化；缓存里存的是脱敏后的值",
+    "engine": "SQL",
+    "script": "select id, name, phone, amount from t_customer where id = #{id}",
+    "postScript": "return result.collect { row -> row + [phone: String.valueOf(row.phone).replaceAll('(\\d{3})\\d{4}(\\d{4})', '$1****$2'), amount: String.valueOf(row.amount)] }",
+    "params": [
+      {"name": "id", "type": "LONG", "location": "REQUEST_FORM", "isArray": false, "required": true, "validationExpr": "#value > 0"}
+    ],
+    "enabled": true
+  },
+  {
+    "name": "upload-to-table",
+    "description": "SCRIPT：multipart 上传 CSV（contentType 选 multipart/form-data），解析后批量入库；req.getFile 读文件",
+    "engine": "SCRIPT",
+    "script": "def f = req.getFile('f')\nif (f == null) { resp.exit(4000, '缺少文件 f'); return }\ndef lines = f.text().readLines()\ndef rows = lines.tail().findAll { it.trim() }.collect { line ->\n  def c = line.split(',')\n  [name: c[0], price: c[1] as Integer]\n}\nreturn [inserted: db.table('t_item').batchInsert(rows)]",
+    "params": [
+      {"name": "f", "type": "STRING", "location": "REQUEST_BODY", "isArray": false, "required": true, "remark": "上传的文件字段"}
+    ],
+    "enabled": true
+  }
+]

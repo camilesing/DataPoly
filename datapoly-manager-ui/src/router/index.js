@@ -51,6 +51,12 @@ const constantRouter = new Router({
               component: () => import('@/views/function/list'),
             },
             {
+              path: '/interface/template',
+              name: 'menu.scriptTemplate',
+              icon: "el-icon-s-grid",
+              component: () => import('@/views/template/list'),
+            },
+            {
               path: '/service/search',
               name: 'menu.onlineInterface',
               icon: "el-icon-lightning",
@@ -180,6 +186,12 @@ const constantRouter = new Router({
           name: 'menu.scriptFunctionDetail',
           hidden: true,
           component: () => import('@/views/function/detail')
+        },
+        {
+          path: '/interface/template/detail',
+          name: 'menu.scriptTemplateDetail',
+          hidden: true,
+          component: () => import('@/views/template/detail')
         },
         {
           path: '/service/detail',

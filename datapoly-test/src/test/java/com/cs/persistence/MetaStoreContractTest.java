@@ -22,6 +22,8 @@ import com.cs.persistence.dao.DataTaskJobDao;
 import com.cs.persistence.dao.DataSourceDao;
 import com.cs.persistence.dao.FirewallRulesDao;
 import com.cs.persistence.dao.ScriptFunctionDao;
+import com.cs.persistence.dao.ScriptTemplateDao;
+import com.cs.persistence.entity.ScriptTemplateEntity;
 import com.cs.persistence.dao.VersionCommitDao;
 import com.cs.persistence.entity.ApiAssignmentEntity;
 import com.cs.persistence.entity.ApiGroupEntity;
@@ -142,7 +144,7 @@ public abstract class MetaStoreContractTest {
                 "DATAPOLY_APP_CLIENT", "DATAPOLY_CLIENT_GROUP", "DATAPOLY_FIREWALL_RULES", "DATAPOLY_UNIFY_ALARM",
                 "DATAPOLY_MCP_CLIENT", "DATAPOLY_MCP_TOOL", "DATAPOLY_VERSION_COMMIT", "DATAPOLY_SYSTEM_PARAM",
                 "DATAPOLY_DATA_TASK_DEF", "DATAPOLY_DATA_TASK_JOB", "DATAPOLY_DATA_TASK_PARAM_ENUM",
-                "DATAPOLY_LOGIN_TOKEN", "DATAPOLY_USER_PERMISSION", "DATAPOLY_SCRIPT_FUNCTION"}) {
+                "DATAPOLY_LOGIN_TOKEN", "DATAPOLY_USER_PERMISSION", "DATAPOLY_SCRIPT_FUNCTION", "DATAPOLY_SCRIPT_TEMPLATE"}) {
             assertTrue("table " + table, tableExists(table));
         }
     }
@@ -220,6 +222,72 @@ public abstract class MetaStoreContractTest {
     }
 
     /**
+     * The script templates (V1_16_0) on both engines: a row goes in through the DAO with its nullable columns, the
+     * name is unique, a whole-row replacement clears what it leaves out, the update_time follows a real change.
+     */
+    @Test
+    public void scriptTemplateRowsRoundTripOnBothEngines() throws Exception {
+        ScriptTemplateDao dao = store.dao(ScriptTemplateDao.class);
+        ScriptTemplateEntity template = new ScriptTemplateEntity();
+        template.setName("paged-query");
+        template.setDescription("a paged query");
+        template.setEngine("SQL");
+        template.setScript("select 1");
+        template.setParams("[{\"name\":\"id\",\"type\":\"LONG\"}]");
+        template.setPostScript("return result");
+        template.setBuiltin(true);
+        template.setEnabled(true);
+        template.setCreateBy("system");
+        template.setUpdateBy("system");
+        dao.insert(template);
+        assertNotNull(template.getId());
+        ScriptTemplateEntity byId = dao.getById(template.getId());
+        assertEquals("paged-query", byId.getName());
+        assertEquals("SQL", byId.getEngine());
+        assertEquals(Boolean.TRUE, byId.getBuiltin());
+        assertEquals("return result", byId.getPostScript());
+        assertNotNull(byId.getCreateTime());
+        assertEquals("by name too", "paged-query", dao.getByName("paged-query").getName());
+        assertEquals("listed among the enabled of its engine", 1, dao.listEnabled("sql").size());
+        assertEquals("not of another engine", 0, dao.listEnabled("SCRIPT").size());
+        assertEquals("the management list, by name and engine", 1, dao.listAll("paged", "SQL").size());
+
+        ScriptTemplateEntity clash = new ScriptTemplateEntity();
+        clash.setName("paged-query");
+        clash.setEngine("SQL");
+        clash.setScript("select 2");
+        clash.setBuiltin(false);
+        clash.setEnabled(true);
+        try {
+            dao.insert(clash);
+            org.junit.Assert.fail("the name is unique");
+        } catch (org.springframework.dao.DataIntegrityViolationException expected) {
+            // the translated failure of either engine
+        }
+
+        Thread.sleep(1100); // second precision on both engines
+        Timestamp inserted = byId.getUpdateTime();
+        ScriptTemplateEntity replaced = new ScriptTemplateEntity();
+        replaced.setId(template.getId());
+        replaced.setName("paged-query");
+        replaced.setEngine("SQL");
+        replaced.setScript("select 3");
+        replaced.setBuiltin(false);
+        replaced.setEnabled(false);
+        replaced.setUpdateBy("bob");
+        dao.updateById(replaced);
+        ScriptTemplateEntity after = dao.getById(template.getId());
+        assertEquals("select 3", after.getScript());
+        assertNull("the post script left out is cleared", after.getPostScript());
+        assertNull("the params left out are cleared", after.getParams());
+        assertEquals("bob", after.getUpdateBy());
+        assertEquals(Boolean.FALSE, after.getEnabled());
+        assertEquals("a disabled template leaves the enabled list", 0, dao.listEnabled(null).size());
+        assertTrue("a real change refreshes update_time", after.getUpdateTime().after(inserted));
+        dao.deleteById(template.getId());
+        assertNull(dao.getById(template.getId()));
+    }
+    /**
      * The V1_0_0 seeds give the demo client its DefaultGroup grant by literal ids (1, 1), assuming the
      * sequences start at 1 — a baseline changeset that cannot be edited any more. On a fresh install the
      * grant must really bind the two seeded rows, and the sequences of the tables seeded with an explicit
@@ -262,7 +330,7 @@ public abstract class MetaStoreContractTest {
     public void updateTimeAdvancesOnlyWhenTheRowReallyChanges() throws Exception {
         if (MetaStore.Dialect.POSTGRES == dialect()) {
             assertEquals("one trigger per table that has an update path",
-                    14, count("SELECT COUNT(*) FROM information_schema.triggers"
+                    15, count("SELECT COUNT(*) FROM information_schema.triggers"
                             + " WHERE trigger_name LIKE '%touch_update_time_trg'"));
         }
 

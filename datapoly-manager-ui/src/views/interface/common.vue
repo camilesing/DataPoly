@@ -151,6 +151,32 @@
                     </el-form-item>
                   </el-col>
                 </el-row>
+                <!-- The templates' group of the editor (round 3, D3): fill the body from a SCRIPT template, or save
+                     the page's recipe as one -->
+                <el-row v-if="createParam.engine==='SCRIPT' && scriptTemplates.length">
+                  <el-col :span="24">
+                    <el-form-item label-width="65px">
+                      <span slot="label"
+                            style="display:inline-block;">&nbsp;</span>
+                      <el-select v-model="scriptTemplateChoice"
+                                 size="mini"
+                                 clearable
+                                 :placeholder="$t('tpl.fillScriptPlaceholder')"
+                                 style="width:300px"
+                                 @change="fillScriptFromTemplate">
+                        <el-option v-for="t in scriptTemplates"
+                                   :key="t.id"
+                                   :label="t.name"
+                                   :value="t.id"></el-option>
+                      </el-select>
+                      <el-button v-if="$can('SCRIPT_FUNCTION','C')"
+                                 size="mini"
+                                 icon="el-icon-document-add"
+                                 style="margin-left:12px"
+                                 @click="saveAsTemplate">{{ $t('tpl.saveAsTemplate') }}</el-button>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
                 <el-row v-if="createParam.engine==='SCRIPT'">
                   <el-col :span="24">
                     <el-form-item label-width="65px">
@@ -399,6 +425,29 @@
               </el-tab-pane>
               <el-tab-pane :label="$t('common2.interfaceConfig')"
                            name="detail">
+                <!-- Start from a template (round 3, D3): fills the engine, the body, the parameters and the post
+                     script of a new API; nothing is saved until the page is -->
+                <el-row v-if="!isUpdatePage() && templateChoices.length">
+                  <el-col :span="24">
+                    <el-form-item label-width="120px">
+                      <span slot="label"
+                            style="display:inline-block;">
+                        {{ $t('tpl.startFrom') }}
+                      </span>
+                      <el-select v-model="templateChoice"
+                                 size="small"
+                                 clearable
+                                 :placeholder="$t('tpl.startFromPlaceholder')"
+                                 style="width:420px"
+                                 @change="applyTemplate">
+                        <el-option v-for="t in templateChoices"
+                                   :key="t.id"
+                                   :label="'[' + t.engine + '] ' + t.name"
+                                   :value="t.id"></el-option>
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
                 <el-row>
                   <!-- The path is the longest value on this tab and the first thing a narrow
                        screen loses: a single-line input (with the prefix taking a fixed slice)
@@ -1147,6 +1196,11 @@ export default {
       traceSeq: 0,
       traceState: null,
       traceTruncated: false,
+      // the script templates (round 3, D3): every enabled one for a new API's start, the SCRIPT ones for the editor
+      templateChoices: [],
+      scriptTemplates: [],
+      templateChoice: null,
+      scriptTemplateChoice: null,
       traceTimer: null,
       // the trace's SSE stream (round 3, C3): open when a ticket could be had, closed on the terminal state;
       // two failures in a row hand the reading back to the poll
@@ -1329,6 +1383,114 @@ export default {
         return true;
       }
       return false;
+    },
+    /**
+     * The templates (round 3, D3): a new API may start from any enabled one; the editor fills from the SCRIPT ones.
+     * Reading needs SCRIPT_FUNCTION R — the USER's default — so the choices load for everyone who can see the page.
+     */
+    loadTemplateChoices: function () {
+      this.$http({ method: 'GET', url: '/datapoly/manager/api/v1/script-template/enabled' }).then(res => {
+        if (0 === res.data.code && Array.isArray(res.data.data)) {
+          this.templateChoices = res.data.data
+          this.scriptTemplates = res.data.data.filter(t => t.engine === 'SCRIPT')
+        }
+      }).catch(() => {
+        // no templates reachable: the selects stay empty
+      })
+    },
+    templateParams: function (template) {
+      let params = template.params
+      if (typeof params === 'string') {
+        try {
+          params = JSON.parse(params)
+        } catch (e) {
+          params = []
+        }
+      }
+      return (params || []).map(p => Object.assign({ id: this.uuid() }, p))
+    },
+    /** Start from a template: the engine, the body, the parameter table and the post script; nothing is saved. */
+    applyTemplate: function (id) {
+      const template = this.templateChoices.find(t => t.id === id)
+      if (!template) {
+        return
+      }
+      this.createParam.engine = template.engine
+      this.inputParams = this.templateParams(template)
+      this.inputParamsAreGraphqlFixed = false
+      this.createParam.postScript = template.postScript || null
+      this.$nextTick(() => {
+        if (template.engine === 'SCRIPT') {
+          this.createParam.script = template.script
+          if (this.$refs.scriptEditer) {
+            this.$refs.scriptEditer.resetEditor(template.script)
+          }
+        } else if (template.engine === 'SQL') {
+          this.createParam.sqls = [template.script]
+          if (this.$refs.sqlEditors) {
+            this.$refs.sqlEditors.resetEditor()
+          }
+        } else {
+          this.createParam.script = template.script
+          if (this.$refs.graphqlEditer) {
+            this.$refs.graphqlEditer.resetEditor(template.script)
+          }
+        }
+        if (this.$refs.postScriptEditer) {
+          this.$refs.postScriptEditer.resetEditor(this.createParam.postScript || '')
+        }
+      })
+    },
+    /** Fill the script editor's body from a SCRIPT template, asking first when the editor is not empty. */
+    fillScriptFromTemplate: function (id) {
+      const template = this.scriptTemplates.find(t => t.id === id)
+      if (!template) {
+        return
+      }
+      const fill = () => {
+        this.createParam.script = template.script
+        if (this.$refs.scriptEditer) {
+          this.$refs.scriptEditer.resetEditor(template.script)
+        }
+      }
+      const current = this.$refs.scriptEditer ? (this.$refs.scriptEditer.queryContent()[0] || '') : ''
+      if (current.trim()) {
+        this.$confirm(this.$t('tpl.fillConfirm'), this.$t('tpl.fillScript'), {
+          confirmButtonText: this.$t('common.confirm'),
+          cancelButtonText: this.$t('common.cancel'),
+          type: 'warning'
+        }).then(fill).catch(() => {
+          this.scriptTemplateChoice = null
+        })
+      } else {
+        fill()
+      }
+    },
+    /** The page's recipe as a new template (D3): stashed for the template page, which opens on it. */
+    saveAsTemplate: function () {
+      let script = ''
+      if (this.createParam.engine === 'SCRIPT') {
+        script = this.$refs.scriptEditer ? (this.$refs.scriptEditer.queryContent()[0] || '') : this.createParam.script
+      } else if (this.createParam.engine === 'SQL') {
+        script = this.$refs.sqlEditors ? this.$refs.sqlEditors.queryContent().join('\n;\n') : (this.createParam.sqls || []).join('\n;\n')
+      } else {
+        script = this.$refs.graphqlEditer ? (this.$refs.graphqlEditer.queryContent()[0] || '') : this.createParam.script
+      }
+      let postScript = null
+      if (this.createParam.engine !== 'SCRIPT' && this.$refs.postScriptEditer) {
+        postScript = this.$refs.postScriptEditer.queryContent()[0] || null
+      }
+      window.sessionStorage.setItem('dp.template.prefill', JSON.stringify({
+        engine: this.createParam.engine,
+        script: script,
+        params: this.inputParams.map(p => ({
+          name: p.name, type: p.type, location: p.location, isArray: p.isArray, required: p.required,
+          defaultValue: p.defaultValue, remark: p.remark, validationRegex: p.validationRegex || null, validationExpr: p.validationExpr || null
+        })),
+        postScript: postScript
+      }))
+      this.$message(this.$t('tpl.saved'))
+      this.$router.push({ path: '/interface/template/detail', query: { prefill: '1' } })
     },
     applyAssignmentDetail: function (detail) {
       let mergedFormatMap = this.mergeFormatMap(detail.formatMap);
@@ -3038,6 +3200,7 @@ export default {
     this.loadKeywordHints();
     this.loadTreeData();
     this.loadResponseNamingStrategy();
+    this.loadTemplateChoices();
     // Cmd/Ctrl-Enter runs the debug while the drawer is open (C4); Cmd/Ctrl-S validates in the script editor
     document.addEventListener('keydown', this.handleDebugShortcut)
   },

@@ -86,6 +86,7 @@ public class ControllerPermissionContractTest {
             McpToolController.class,
             NodeController.class,
             ScriptFunctionController.class,
+            ScriptTemplateController.class,
             OverviewController.class,
             SystemParamController.class,
             SystemUserController.class,

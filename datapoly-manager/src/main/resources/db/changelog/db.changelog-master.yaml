@@ -33,3 +33,5 @@ databaseChangeLog:
       file: classpath:db/changelog/log-v1.14.0.yaml
   - include:
       file: classpath:db/changelog/log-v1.15.0.yaml
+  - include:
+      file: classpath:db/changelog/log-v1.16.0.yaml
