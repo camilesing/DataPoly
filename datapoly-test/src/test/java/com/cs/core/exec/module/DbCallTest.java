@@ -206,8 +206,9 @@ public class DbCallTest {
             com.cs.core.exec.logger.DebugExecuteLogger.init();
             try {
                 mysqlDb.call("{call DP_DOUBLE(#{n}, ?)}", bindings, options);
+                // the record carries the statement as the driver saw it (the template's #{} resolved) and the IN value
                 String text = com.cs.core.exec.logger.DebugExecuteLogger.get().get(0).getDisplayText();
-                Assert.assertTrue(text, text.contains("{call DP_DOUBLE(#{n}, ?)}") && text.contains("21(Integer)"));
+                Assert.assertTrue(text, text.contains("{call DP_DOUBLE(?, ?)}") && text.contains("21(Integer)"));
             } finally {
                 com.cs.core.exec.logger.DebugExecuteLogger.clear();
             }
