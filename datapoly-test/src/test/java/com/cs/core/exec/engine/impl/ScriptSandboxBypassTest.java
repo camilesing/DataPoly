@@ -136,6 +136,8 @@ public class ScriptSandboxBypassTest {
             // ---- javax.xml.stream stays off the allowlist too: scripts read XML through the xml module only (XmlVarModule) ----
             {"raw StAX XMLInputFactory", "return javax.xml.stream.XMLInputFactory.newInstance()"},
             {"StAX via import", "import javax.xml.stream.XMLInputFactory; return XMLInputFactory.newInstance()"},
+            {"raw snakeyaml Yaml type", "return new org.yaml.snakeyaml.Yaml().load('a: 1')"},
+            {"snakeyaml via import", "import org.yaml.snakeyaml.Yaml; return new Yaml().load('a: 1')"},
             // ---- groovy.json stays off the allowlist: scripts parse JSON through the json module only (JsonVarModule) ----
             {"groovy.json.JsonSlurper", "return new groovy.json.JsonSlurper().parseText('{\"a\":1}')"},
             {"groovy.json.JsonSlurper parse(File)", "return new groovy.json.JsonSlurper().parse(new java.io.File('/etc/passwd'))"},

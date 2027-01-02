@@ -304,6 +304,17 @@ return json.stringify([price: payload.price, count: payload.tags.size()])
 
 | `xml.parse(text)` | Map / List |
 
+### `yaml` — YAML
+
+`yaml.parse(text)` reads YAML into Maps / Lists in document order: integers as Integer / Long / BigInteger, decimals as BigDecimal from their text (never a Double), timestamps as Date, `yes/no/on/off` as booleans (YAML 1.1), quoted scalars as strings; several documents as a List; `null` text answers `null`. `yaml.stringify(obj)` writes one-line flow YAML (GStrings become strings, BigDecimal keeps its scale).
+
+| Method | Description |
+|---|---|
+| `yaml.parse(text)` | YAML text → Map / List |
+| `yaml.stringify(obj)` | Map / List / scalar → one-line YAML |
+
+**Safety**: snakeyaml's `SafeConstructor` — duplicate keys, global tags (`!!com.x.Class`), more than 50 collection aliases (the anchor bomb), deeper than 50 levels and over 10 MB are argument errors; an alias is a copy, never a shared container. `org.yaml.snakeyaml` is not on the sandbox allowlist.
+
 ### `env` — configuration
 
 | Method | Description |

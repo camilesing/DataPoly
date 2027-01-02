@@ -41,6 +41,12 @@
             <artifactId>groovy-json</artifactId>
         </dependency>
 
+        <!-- 脚本 yaml 模块：snakeyaml 的 SafeConstructor（版本由 Spring Boot BOM 管理，与 executor 运行期同版） -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+        </dependency>
+
         <!-- ApiSwaggerService 基于 OpenAPI v3 模型（io.swagger.v3.oas.models）构建文档 -->
         <dependency>
             <groupId>io.swagger.core.v3</groupId>

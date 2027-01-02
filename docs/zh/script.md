@@ -303,6 +303,17 @@ return json.stringify([price: payload.price, count: payload.tags.size()])
 
 | `xml.parse(text)` | Map / List |
 
+### `yaml`——YAML 解析
+
+`yaml.parse(text)` 把 YAML 读成按文档顺序的 Map / List：整数为 Integer / Long / BigInteger，小数为 BigDecimal（按文本，不走 Double），时间戳为 Date，`yes/no/on/off` 为布尔（YAML 1.1），加引号的标量是字符串；多文档成 List；`null` 文本返回 `null`。`yaml.stringify(obj)` 写成单行流式 YAML（GString 转字符串、BigDecimal 保留 scale）。
+
+| 方法 | 说明 |
+|---|---|
+| `yaml.parse(text)` | YAML 文本 → Map / List |
+| `yaml.stringify(obj)` | Map / List / 标量 → 单行 YAML |
+
+**安全**：snakeyaml 的 `SafeConstructor`——重复键、全局 tag（`!!com.x.Class`）、超过 50 个集合别名（锚点炸弹）、深于 50 层、超过 10 MB 均报参数错误；别名是副本而非共享容器。`org.yaml.snakeyaml` 不在沙箱白名单里。
+
 ### `env`——配置
 
 | 方法 | 说明 |
