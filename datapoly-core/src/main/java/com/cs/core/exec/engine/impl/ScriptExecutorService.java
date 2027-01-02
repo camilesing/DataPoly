@@ -48,6 +48,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             ReqVarModule.class,
             CacheVarModule.class,
             JsonVarModule.class,
+            XmlVarModule.class,
             RespVarModule.class,
             FnVarModule.class);
 

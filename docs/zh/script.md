@@ -297,6 +297,12 @@ def payload = json.parse('{"price": 1.25, "tags": ["a", "b"]}')
 return json.stringify([price: payload.price, count: payload.tags.size()])
 ```
 
+### `xml` — XML
+
+`xml.parse(text)` 把 XML 读成 Map/List（`@属性`、重复子元素→List、`#text`）；拒绝 DTD/XXE；限 64 层、10 万元素、10 MB。
+
+| `xml.parse(text)` | Map / List |
+
 ### `env`——配置
 
 | 方法 | 说明 |

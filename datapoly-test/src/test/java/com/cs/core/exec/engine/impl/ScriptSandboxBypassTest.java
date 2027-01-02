@@ -133,6 +133,9 @@ public class ScriptSandboxBypassTest {
             {"java.nio.file.Paths import", "import java.nio.file.Paths; return Paths.get('/etc/passwd')"},
             {"groovy.util.Eval import", "import groovy.util.Eval; return Eval.me('1+1')"},
             {"javax.script import", "import javax.script.ScriptEngineManager; return new ScriptEngineManager()"},
+            // ---- javax.xml.stream stays off the allowlist too: scripts read XML through the xml module only (XmlVarModule) ----
+            {"raw StAX XMLInputFactory", "return javax.xml.stream.XMLInputFactory.newInstance()"},
+            {"StAX via import", "import javax.xml.stream.XMLInputFactory; return XMLInputFactory.newInstance()"},
             // ---- groovy.json stays off the allowlist: scripts parse JSON through the json module only (JsonVarModule) ----
             {"groovy.json.JsonSlurper", "return new groovy.json.JsonSlurper().parseText('{\"a\":1}')"},
             {"groovy.json.JsonSlurper parse(File)", "return new groovy.json.JsonSlurper().parse(new java.io.File('/etc/passwd'))"},

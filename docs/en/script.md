@@ -298,6 +298,12 @@ def payload = json.parse('{"price": 1.25, "tags": ["a", "b"]}')
 return json.stringify([price: payload.price, count: payload.tags.size()])
 ```
 
+### `xml` — XML
+
+`xml.parse(text)` reads XML into Map/List (`@attr`, repeated child -> List, `#text`); DTD/XXE refused; max 64 deep, 100,000 elements, 10 MB.
+
+| `xml.parse(text)` | Map / List |
+
 ### `env` — configuration
 
 | Method | Description |
