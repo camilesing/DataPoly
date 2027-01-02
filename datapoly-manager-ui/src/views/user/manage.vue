@@ -257,7 +257,7 @@
 // 管理员用户台：账号 CRUD、重置口令、按「模块×操作」配置 USER 的权限矩阵。
 // 后端判据在 manager 的 PermissionService（无配置行=默认只读），这里只是它的编辑器。
 const MODULES = ["DATASOURCE", "API", "API_GROUP", "API_MODULE", "APP_CLIENT", "DATA_TASK",
-  "FIREWALL", "MCP_CLIENT", "MCP_TOOL", "NODE", "OVERVIEW", "SYSTEM_PARAM", "ALARM", "VERSION"];
+  "FIREWALL", "MCP_CLIENT", "MCP_TOOL", "NODE", "OVERVIEW", "SYSTEM_PARAM", "ALARM", "VERSION", "SCRIPT_FUNCTION"];
 // What an account without a configured row gets from the backend: read-only for a USER (an
 // ADMIN gets everything). Shown again when a row is switched back from 自定义 to 默认.
 const DEFAULT_ACTIONS = ["R"];

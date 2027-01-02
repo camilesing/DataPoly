@@ -45,6 +45,12 @@ const constantRouter = new Router({
               component: () => import('@/views/interface/list'),
             },
             {
+              path: '/interface/function',
+              name: 'menu.scriptFunction',
+              icon: "el-icon-s-opportunity",
+              component: () => import('@/views/function/list'),
+            },
+            {
               path: '/service/search',
               name: 'menu.onlineInterface',
               icon: "el-icon-lightning",
@@ -168,6 +174,12 @@ const constantRouter = new Router({
           name: 'menu.viewInterface',
           hidden: true,
           component: () => import('@/views/interface/detail')
+        },
+        {
+          path: '/interface/function/detail',
+          name: 'menu.scriptFunctionDetail',
+          hidden: true,
+          component: () => import('@/views/function/detail')
         },
         {
           path: '/service/detail',

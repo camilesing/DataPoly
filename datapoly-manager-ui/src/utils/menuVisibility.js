@@ -21,7 +21,8 @@ const ROUTE_MODULES = {
   "/setting/topology": "NODE",
   "/setting/url": "NODE",
   "/mcp/client": "MCP_CLIENT",
-  "/mcp/tool": "MCP_TOOL"
+  "/mcp/tool": "MCP_TOOL",
+  "/interface/function": "SCRIPT_FUNCTION"
 };
 const ADMIN_ONLY_ROUTES = ["/user/manage"];
 
