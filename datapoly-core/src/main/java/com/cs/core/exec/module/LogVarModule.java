@@ -55,18 +55,21 @@ public class LogVarModule implements VarModuleInterface {
     public void info(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
         FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
         log.info(line(tuple), tuple.getThrowable());
+        DebugExecuteLogger.log("INFO", tuple.getMessage());
     }
 
     @Comment("comment.log.warn")
     public void warn(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
         FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
         log.warn(line(tuple), tuple.getThrowable());
+        DebugExecuteLogger.log("WARN", tuple.getMessage());
     }
 
     @Comment("comment.log.error")
     public void error(@Comment("comment.param.message") String message, @Comment("comment.param.arguments") Object... arguments) {
         FormattingTuple tuple = MessageFormatter.arrayFormat(message, arguments);
         log.error(line(tuple), tuple.getThrowable());
+        DebugExecuteLogger.log("ERROR", tuple.getMessage());
     }
 
     private static String line(FormattingTuple tuple) {

@@ -7,6 +7,8 @@ import com.cs.common.dto.ResultEntity;
 import com.cs.common.enums.DataTypeFormatEnum;
 import com.cs.common.enums.NamingStrategyEnum;
 import com.cs.core.dto.*;
+import com.cs.core.exec.debug.DebugSession;
+import com.cs.core.exec.debug.DebugSessionRegistry;
 import com.cs.core.service.ApiAssignmentService;
 import com.cs.core.service.ExportImportService;
 import com.cs.testing.ServletTestSupport;
@@ -15,6 +17,7 @@ import jakarta.validation.constraints.NotEmpty;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -145,12 +148,47 @@ public class ApiAssignmentControllerTest {
     }
 
     @Test
-    public void debugDelegatesToService() throws IOException {
+    public void debugDelegatesToServiceWithTheCallersName() throws IOException {
         ApiDebugExecuteRequest request = new ApiDebugExecuteRequest();
         HttpServletResponse response = response();
-        controller.debug(request, response);
+        MockHttpServletRequest servletRequest = new MockHttpServletRequest();
+        servletRequest.setAttribute("username", "alice");
+        controller.debug(request, response, servletRequest);
         assertSame(request, assignmentService.debugRequest);
         assertSame(response, assignmentService.debugResponse);
+        assertEquals("the name the session is handed out to", "alice", assignmentService.debugUser);
+    }
+
+    @Test
+    public void debugSessionEndpointsHandTheSessionToItsOwnUserOnly() {
+        DebugSessionRegistry.getInstance().clear();
+        MockHttpServletRequest alice = new MockHttpServletRequest();
+        alice.setAttribute("username", "alice");
+        String id = (String) ((Map) controller.openDebugSession(alice).getData()).get("sessionId");
+        DebugSession session = DebugSessionRegistry.getInstance().get(id, "alice");
+        session.step(3);
+        Map events = (Map) controller.debugSessionEvents(id, 0L, 500, alice).getData();
+        assertEquals("RUNNING", events.get("state"));
+        assertEquals(false, events.get("truncated"));
+        assertEquals(1, ((List) events.get("events")).size());
+        assertEquals("the cursor: nothing after seq 1", 0, ((List) ((Map) controller.debugSessionEvents(id, 1L, 500, alice).getData()).get("events")).size());
+        MockHttpServletRequest mallory = new MockHttpServletRequest();
+        mallory.setAttribute("username", "mallory");
+        try {
+            controller.debugSessionEvents(id, 0L, 500, mallory);
+            fail("another user's session is not found");
+        } catch (com.cs.common.exception.CommonException expected) {
+            assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, expected.getCode());
+        }
+        try {
+            controller.stopDebugSession("no-such-id", alice);
+            fail("an unknown session is not found");
+        } catch (com.cs.common.exception.CommonException expected) {
+            assertEquals(com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, expected.getCode());
+        }
+        Map stopped = (Map) controller.stopDebugSession(id, alice).getData();
+        assertEquals("nothing running behind it: not stopping", false, stopped.get("stopping"));
+        assertEquals(id, stopped.get("sessionId"));
     }
 
     @Test
@@ -269,6 +307,7 @@ public class ApiAssignmentControllerTest {
         ScriptValidateResponse validateResult;
         ApiDebugExecuteRequest debugRequest;
         HttpServletResponse debugResponse;
+        String debugUser;
         ApiAssignmentSaveRequest createRequest;
         ApiAssignmentSaveRequest updateRequest;
         Long detailId;
@@ -301,8 +340,14 @@ public class ApiAssignmentControllerTest {
 
         @Override
         public void debugExecute(ApiDebugExecuteRequest request, HttpServletResponse response) {
+            debugExecute(request, response, null);
+        }
+
+        @Override
+        public void debugExecute(ApiDebugExecuteRequest request, HttpServletResponse response, String username) {
             debugRequest = request;
             debugResponse = response;
+            debugUser = username;
         }
 
         @Override

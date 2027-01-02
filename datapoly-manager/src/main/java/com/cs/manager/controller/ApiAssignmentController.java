@@ -18,7 +18,10 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.cs.core.exec.debug.DebugSession;
+import com.cs.core.exec.debug.DebugSessionRegistry;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
@@ -101,9 +104,64 @@ public class ApiAssignmentController {
     @Operation(summary = "调试API配置")
     @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
     @PostMapping(value = "/debug", produces = MediaType.APPLICATION_JSON_VALUE)
-    public void debug(@Valid @RequestBody ApiDebugExecuteRequest request, HttpServletResponse response)
-            throws IOException {
-        apiAssignmentService.debugExecute(request, response);
+    public void debug(@Valid @RequestBody ApiDebugExecuteRequest request, HttpServletResponse response,
+                      HttpServletRequest servletRequest) throws IOException {
+        // the caller's name reaches the service: the debug session the request names is handed out to its owner only
+        Object username = servletRequest.getAttribute("username");
+        apiAssignmentService.debugExecute(request, response, null == username ? null : username.toString());
+    }
+
+    // ------------------------------------------------------------------ debug sessions (B2)
+
+    @Operation(summary = "打开调试会话")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
+    @PostMapping(value = "/debug/session", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity openDebugSession(HttpServletRequest request) {
+        Object username = request.getAttribute("username");
+        DebugSession session = DebugSessionRegistry.getInstance().open(null == username ? null : username.toString());
+        Map<String, Object> answer = new HashMap<>();
+        answer.put("sessionId", session.getId());
+        return ResultEntity.success(answer);
+    }
+
+    @Operation(summary = "读调试会话的事件(seq之后)")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
+    @GetMapping(value = "/debug/session/{id}/events", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity debugSessionEvents(@PathVariable("id") String id,
+                                           @RequestParam(value = "seq", required = false, defaultValue = "0") long seq,
+                                           @RequestParam(value = "limit", required = false, defaultValue = "500") int limit,
+                                           HttpServletRequest request) {
+        DebugSession session = own(id, request);
+        Map<String, Object> answer = new HashMap<>();
+        answer.put("sessionId", session.getId());
+        answer.put("state", session.getState().name());
+        answer.put("seq", session.lastSeq());
+        answer.put("truncated", session.wasTruncated());
+        answer.put("events", session.eventsAfter(seq, Math.max(1, Math.min(limit, DebugSession.MAX_EVENTS))));
+        return ResultEntity.success(answer);
+    }
+
+    @Operation(summary = "停止调试会话的执行")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
+    @PostMapping(value = "/debug/session/{id}/stop", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity stopDebugSession(@PathVariable("id") String id, HttpServletRequest request) {
+        DebugSession session = own(id, request);
+        Map<String, Object> answer = new HashMap<>();
+        answer.put("sessionId", session.getId());
+        answer.put("stopping", session.stop());
+        answer.put("state", session.getState().name());
+        return ResultEntity.success(answer);
+    }
+
+    /** The session of the caller: not found, gone, or someone else's — all the same refusal. */
+    private static DebugSession own(String id, HttpServletRequest request) {
+        Object username = request.getAttribute("username");
+        DebugSession session = DebugSessionRegistry.getInstance().get(id, null == username ? null : username.toString());
+        if (null == session) {
+            throw new com.cs.common.exception.CommonException(
+                    com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.debug.session.not.found");
+        }
+        return session;
     }
 
     @Operation(summary = "添加API配置")

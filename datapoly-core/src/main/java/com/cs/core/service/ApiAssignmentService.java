@@ -170,8 +170,34 @@ public class ApiAssignmentService {
     }
 
     public void debugExecute(ApiDebugExecuteRequest request, HttpServletResponse response) throws IOException {
+        debugExecute(request, response, null);
+    }
+
+    /**
+     * Same, knowing who runs it: the debug session the request names is handed out to its own user only
+     * ({@code username} null names a caller without one, who gets no session).
+     */
+    /** What the script engine answers when its debug session stopped the run. */
+    static final String STOPPED_MESSAGE = "Script execute stopped";
+
+    public void debugExecute(ApiDebugExecuteRequest request, HttpServletResponse response, String username)
+            throws IOException {
         // Before anything is executed: a format that cannot be serialized must not run the SQL first
         validateFormatMap(request.getFormatMap());
+        // the debug session of this run (B2): only the user who opened it may feed it; an unknown id, or one of
+        // someone else's, is refused before anything runs
+        com.cs.core.exec.debug.DebugSession session = null;
+        if (null != request.getDebugSessionId() && !request.getDebugSessionId().isEmpty()) {
+            session = com.cs.core.exec.debug.DebugSessionRegistry.getInstance().get(request.getDebugSessionId(), username);
+            if (null == session) {
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.debug.session.not.found");
+            }
+            if (session.isTerminal() || session.lastSeq() > 1) {
+                // one run per session: a second debug into the same session would interleave two traces, and a
+                // finished one is a record of a run that is over
+                throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.debug.session.used");
+            }
+        }
         DataSourceEntity dataSourceEntity = dataSourceDao.getById(request.getDataSourceId());
         if (null == dataSourceEntity) {
             String message = "datasource[id=" + request.getDataSourceId() + " not exist!";
@@ -340,9 +366,15 @@ public class ApiAssignmentService {
         Map<String, Object> responseSummary = null;
         // the script's line a run-time failure came from, for the editor's error mark; 0 = none
         int errorLine = 0;
+        // the message of a failure, for the session's end: a stopped run reads differently from a failed one
+        String lastMessage = null;
         long startedAt = System.currentTimeMillis();
         try {
             DebugExecuteLogger.init();
+            if (null != session) {
+                // the trace starts now: every record and log line the run writes reaches the session as well
+                session.install();
+            }
             HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dataSourceEntity, driverPath.getAbsolutePath());
             // printSqlLog is true here on purpose, whatever the executor's print-sql-log says: debugging is
             // troubleshooting, and the switch governs the executor's day-to-day service traffic. The SQL
@@ -352,6 +384,10 @@ public class ApiAssignmentService {
             ApiExecutorEngine engine = ApiExecutorEngineFactory
                     .getExecutor(request.getEngine(), dataSource, dataSourceEntity.getType(), true);
             engine.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
+            if (null != session) {
+                // the debug compilation's step calls come back here, and the executor hands the future over
+                engine.setDebugHook(session);
+            }
             List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(),
                             SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
             // what the script decided about the response through resp: the drawer's Response tab shows it
@@ -390,6 +426,7 @@ public class ApiAssignmentService {
             // and leave the editor without a ResultEntity
             log.warn("Failed to debug for error:{}", e.getMessage(), e);
             errorMessage = ExceptionUtil.getMessage(e);
+            lastMessage = e.getMessage();
             // the failure the script engine placed at a line (a module's failure has none); and the records
             // written before it, so the panel shows what ran up to the failure
             ErrorRecord placed = DebugExecuteLogger.lastError();
@@ -402,6 +439,12 @@ public class ApiAssignmentService {
             entity = new ResultEntity<>(ResponseErrorCode.ERROR_INTERNAL_ERROR.getCode(), errorMessage, failedData);
         } finally {
             DebugExecuteLogger.clear();
+            if (null != session) {
+                // the run is over: the session's terminal state and event, then it stops listening
+                boolean stopped = STOPPED_MESSAGE.equals(lastMessage);
+                com.cs.core.exec.debug.DebugSessionRegistry.getInstance().end(session, stopped, !success && !stopped,
+                        startedAt);
+            }
         }
 
         postProcessors.postDebug(ApiDebugPostContext.builder()

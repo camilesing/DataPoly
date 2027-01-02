@@ -1,0 +1,219 @@
+// Copyright tang.  All rights reserved.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+package com.cs.core.exec.debug;
+
+import com.cs.common.service.DisplayRecord;
+import com.cs.core.dto.ErrorRecord;
+import com.cs.core.dto.ExecuteSqlRecord;
+import com.cs.core.dto.ScripDebugRecord;
+import com.cs.core.exec.engine.impl.DebugHook;
+import com.cs.core.exec.logger.DebugExecuteLogger;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * A debug run's trace (B2): the events the script produces while it runs, kept for the browser to read in
+ * order. Implements {@link DebugHook} — the debug compilation calls {@link #step} in front of every statement —
+ * and, through {@link DebugExecuteLogger#feed}, receives the sql and print records the db and log modules write
+ * into the debug list, so the trace shows a step and the SQL that ran after it in one sequence. No script text
+ * is ever kept: a step is a line number, a print is what the script printed.
+ *
+ * <p>The buffer is a ring (2000 events): a long loop overwrites its oldest events, and the reader is told so
+ * ({@link #wasTruncated}) — the trace is for watching a run, not for replaying a million iterations. The
+ * session is not a thread and does not pause the script: the script runs under the API's timeout, the session
+ * only records; {@link #stop} cancels the execution's future, which the ThreadInterrupt transform turns into
+ * an interruption of the script thread.
+ *
+ * <p>Not a cache entry and not keyed by a token: {@link DebugSessionRegistry} holds the sessions of the JVM,
+ * and the endpoints hand one out only to the user who opened it.
+ */
+public final class DebugSession implements DebugHook, com.cs.core.exec.logger.DebugExecuteLogger.Listener,
+        com.cs.core.exec.logger.DebugExecuteLogger.DebugSessionAware {
+
+    /** The most events a session keeps; beyond, the oldest are overwritten. */
+    public static final int MAX_EVENTS = 2000;
+
+    public enum State { RUNNING, DONE, STOPPED, FAILED }
+
+    private final String id;
+    private final String user;
+    private final long createdAt = System.currentTimeMillis();
+    private final AtomicLong seq = new AtomicLong();
+    private final Deque<DebugEvent> events = new ArrayDeque<>(MAX_EVENTS);
+    private volatile boolean truncated;
+    private volatile State state = State.RUNNING;
+    private volatile long endedAt;
+    /** The execution's future, bound by the executor when it submits the script; cancelled by {@link #stop}. */
+    private final AtomicReference<Future<?>> future = new AtomicReference<>();
+
+    DebugSession(String id, String user) {
+        this.id = id;
+        this.user = user;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public String getUser() {
+        return user;
+    }
+
+    public State getState() {
+        return state;
+    }
+
+    public long getCreatedAt() {
+        return createdAt;
+    }
+
+    public long getEndedAt() {
+        return endedAt;
+    }
+
+    /** Whether events were overwritten since the session began (the ring overflowed). */
+    public boolean wasTruncated() {
+        return truncated;
+    }
+
+    /** The last seq handed out; a reader starts after it. */
+    public long lastSeq() {
+        return seq.get();
+    }
+
+    /** Whether the session reached a terminal state. */
+    public boolean isTerminal() {
+        return state != State.RUNNING;
+    }
+
+    // ------------------------------------------------------------------ the hook
+
+    @Override
+    public void step(int line) {
+        add(DebugEvent.builder().kind(DebugEvent.STEP).line(line).build());
+    }
+
+    /** The executor binds the execution's future here once it submitted the script. */
+    @Override
+    public void bound(Future<?> execution) {
+        future.set(execution);
+    }
+
+    /** The executor hands the records over: this session is the logger's listener from here on (the script thread adopts it). */
+    @Override
+    public void listens(com.cs.core.exec.logger.DebugExecuteLogger.Listener listener) {
+        // the session installs itself through install(); the executor's call confirms the hand-over, nothing to keep
+    }
+
+    /**
+     * Stops the run: cancels the execution (the ThreadInterrupt transform interrupts the script thread at its
+     * next loop or sleep). The executor marks the session stopped when the execution ends; a session that is
+     * already over is left as it is.
+     */
+    public boolean stop() {
+        Future<?> execution = future.get();
+        if (null == execution || isTerminal()) {
+            return false;
+        }
+        return execution.cancel(true);
+    }
+
+    // ------------------------------------------------------------------ the events
+
+    /** What the debug list receives, the session receives too: installed on the request thread by the service. */
+    @Override
+    public void accept(DisplayRecord record) {
+        if (record instanceof ExecuteSqlRecord) {
+            ExecuteSqlRecord sql = (ExecuteSqlRecord) record;
+            add(DebugEvent.builder().kind(DebugEvent.SQL).text(sql.getSql()).params(sql.getParameter())
+                    .costs(sql.getCosts()).build());
+        } else if (record instanceof ScripDebugRecord) {
+            add(DebugEvent.builder().kind(DebugEvent.PRINT).text(((ScripDebugRecord) record).getDisplayText()).build());
+        } else if (record instanceof ErrorRecord) {
+            ErrorRecord error = (ErrorRecord) record;
+            add(DebugEvent.builder().kind(DebugEvent.ERROR).line(error.getLine()).message(error.getMessage()).build());
+        }
+    }
+
+    /** A log.info/warn/error line of the script's log module, as the trace shows it. */
+    public void log(String level, String text) {
+        add(DebugEvent.builder().kind(DebugEvent.LOG).level(level).text(text).build());
+    }
+
+    /** The session is fed by the logger from now on, until {@link DebugExecuteLogger#unfeed}. */
+    public void install() {
+        DebugExecuteLogger.feed(this);
+        add(DebugEvent.builder().kind(DebugEvent.START).build());
+    }
+
+    void uninstall() {
+        DebugExecuteLogger.unfeed(this);
+    }
+
+    /** The run is over: the terminal event, and the state a reader sees. */
+    void end(boolean stopped, boolean failed, long startedAt) {
+        if (isTerminal()) {
+            return;
+        }
+        this.endedAt = System.currentTimeMillis();
+        this.state = stopped ? State.STOPPED : failed ? State.FAILED : State.DONE;
+        add(DebugEvent.builder().kind(DebugEvent.DONE).stopped(stopped).elapsedMs(endedAt - startedAt).build());
+    }
+
+    private void add(DebugEvent event) {
+        event.setSeq(seq.incrementAndGet());
+        event.setAt(System.currentTimeMillis());
+        synchronized (events) {
+            if (events.size() >= MAX_EVENTS) {
+                events.pollFirst();
+                truncated = true;
+            }
+            events.addLast(event);
+        }
+    }
+
+    /** The events after {@code afterSeq}, in order; at most {@code limit} of them. */
+    public List<DebugEvent> eventsAfter(long afterSeq, int limit) {
+        List<DebugEvent> found = new ArrayList<>();
+        synchronized (events) {
+            for (DebugEvent event : events) {
+                if (event.getSeq() > afterSeq) {
+                    found.add(event);
+                    if (found.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /** How many events the ring holds right now. */
+    public int size() {
+        synchronized (events) {
+            return events.size();
+        }
+    }
+
+    /** The ring's contents as a list, for a test. */
+    public List<DebugEvent> snapshot() {
+        List<DebugEvent> copy = new ArrayList<>();
+        synchronized (events) {
+            copy.addAll(events);
+        }
+        return Collections.unmodifiableList(copy);
+    }
+
+    @Override
+    public String toString() {
+        return "DebugSession{" + id + ", " + state + ", events=" + size() + (truncated ? ", truncated" : "") + "}";
+    }
+}

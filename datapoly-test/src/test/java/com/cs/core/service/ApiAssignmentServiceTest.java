@@ -2639,6 +2639,124 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * B2: a debug run into a session feeds the session its steps, SQL and print events and ends it DONE; a
+     * session of someone else's, or one that already ran, is refused before anything runs; without a session
+     * nothing changes.
+     */
+    @Test
+    public void debugExecuteFeedsTheSessionItIsGivenAndEndsIt() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSources.h2(4261L, "h2-session", "1", "jdbc:h2:mem:assignmentDebugSession;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        harness.dataSource.byId = entity;
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(), org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+        com.cs.core.exec.debug.DebugSessionRegistry registry = com.cs.core.exec.debug.DebugSessionRegistry.getInstance();
+        registry.clear();
+        try (Registration ignored = environmentOnly()) {
+            com.cs.core.exec.debug.DebugSession session = registry.open("alice");
+            ApiDebugExecuteRequest request = debugRequest();
+            request.setEngine(ExecuteEngineEnum.SCRIPT);
+            request.setDebugSessionId(session.getId());
+            request.setContextList(Collections.singletonList(
+                    "def n = db.selectInt('select 1')\nreturn n + 1"));
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response, "alice");
+
+            Assert.assertEquals(200, response.status());
+            Assert.assertTrue(response.body(), response.body().contains("\"answer\":2"));
+            Assert.assertEquals("the run is over for the session", com.cs.core.exec.debug.DebugSession.State.DONE, session.getState());
+            List<String> kinds = new ArrayList<>();
+            for (com.cs.core.exec.debug.DebugEvent event : session.snapshot()) {
+                kinds.add(event.getKind());
+            }
+            Assert.assertEquals(Arrays.asList("start", "step", "sql", "step"), kinds.subList(0, 4));
+            Assert.assertEquals(com.cs.core.exec.debug.DebugEvent.DONE, kinds.get(kinds.size() - 1));
+            Assert.assertEquals("the first step is the first line", 1, session.snapshot().get(1).getLine());
+            Assert.assertEquals("select 1", session.snapshot().get(2).getText());
+            // the same response shape as without a session: answer, logs, types (and no session fields)
+            Assert.assertTrue(response.body(), response.body().contains("\"logs\"") && response.body().contains("\"types\""));
+            Assert.assertFalse(response.body(), response.body().contains("sessionId"));
+
+            // a session is for one run: refused like a bad format, before anything runs (an exception, not a
+            // failed answer — nothing was executed)
+            try {
+                harness.service.debugExecute(request, response().response, "alice");
+                Assert.fail("a used session must be refused");
+            } catch (CommonException refused) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, refused.getCode());
+                Assert.assertTrue(refused.getMessage(), refused.getMessage().contains("api.debug.session.used"));
+            }
+            // someone else's session is not found — and nothing runs
+            com.cs.core.exec.debug.DebugSession mallorys = registry.open("mallory");
+            ApiDebugExecuteRequest stolen = debugRequest();
+            stolen.setDebugSessionId(mallorys.getId());
+            try {
+                harness.service.debugExecute(stolen, response().response, "alice");
+                Assert.fail("another user's session must not be found");
+            } catch (CommonException refused) {
+                Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, refused.getCode());
+                Assert.assertTrue(refused.getMessage(), refused.getMessage().contains("api.debug.session.not.found"));
+            }
+            Assert.assertEquals("the stolen session never ran", 0, mallorys.lastSeq());
+            Assert.assertEquals(com.cs.core.exec.debug.DebugSession.State.RUNNING, mallorys.getState());
+
+            // without a session the run is as it always was
+            ApiDebugExecuteRequest plain = debugRequest();
+            plain.setEngine(ExecuteEngineEnum.SCRIPT);
+            plain.setContextList(Collections.singletonList("return 'plain'"));
+            RecordingResponse plainResponse = response();
+            harness.service.debugExecute(plain, plainResponse.response, "alice");
+            Assert.assertTrue(plainResponse.body(), plainResponse.body().contains("\"answer\":\"plain\""));
+            Assert.assertEquals(registry.size(), 2);
+        } finally {
+            datasourceMap.remove(entity.getId());
+            h2.close();
+            registry.clear();
+        }
+    }
+
+    /** B2: a failing run into a session ends it FAILED with the error event at its line. */
+    @Test
+    public void debugExecuteEndsTheSessionFailedWithTheErrorEvent() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSources.h2(4262L, "h2-session-fail", "1", "jdbc:h2:mem:assignmentDebugSessionFail;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        harness.dataSource.byId = entity;
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(), org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+        com.cs.core.exec.debug.DebugSessionRegistry registry = com.cs.core.exec.debug.DebugSessionRegistry.getInstance();
+        registry.clear();
+        try (Registration ignored = environmentOnly()) {
+            com.cs.core.exec.debug.DebugSession session = registry.open("alice");
+            ApiDebugExecuteRequest request = debugRequest();
+            request.setEngine(ExecuteEngineEnum.SCRIPT);
+            request.setDebugSessionId(session.getId());
+            request.setContextList(Collections.singletonList("def n = 1\nthrow new IllegalStateException('boom')"));
+            RecordingResponse response = response();
+            harness.service.debugExecute(request, response.response, "alice");
+            Assert.assertTrue(response.body(), response.body().contains("boom"));
+            Assert.assertEquals(com.cs.core.exec.debug.DebugSession.State.FAILED, session.getState());
+            com.cs.core.exec.debug.DebugEvent error = session.snapshot().get(session.size() - 2);
+            Assert.assertEquals(com.cs.core.exec.debug.DebugEvent.ERROR, error.getKind());
+            Assert.assertEquals(2, error.getLine());
+            Assert.assertEquals(com.cs.core.exec.debug.DebugEvent.DONE, session.snapshot().get(session.size() - 1).getKind());
+            // the debug listener is gone from the request thread: the next run without a session feeds nothing
+            Assert.assertNull(com.cs.core.exec.logger.DebugExecuteLogger.listener());
+        } finally {
+            datasourceMap.remove(entity.getId());
+            h2.close();
+            registry.clear();
+        }
+    }
+
     @Test
     public void debugExecuteRunsAgainstH2AndWritesSuccessJson() throws Exception {
         Harness harness = new Harness();

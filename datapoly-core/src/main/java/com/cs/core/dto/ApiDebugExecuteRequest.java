@@ -43,4 +43,7 @@ public class ApiDebugExecuteRequest {
 
     @Schema(description = "脚本超时秒数(SCRIPT引擎;null使用全局配置)")
     private Long scriptTimeoutSeconds;
+
+    @Schema(description = "调试会话ID(可选):传了则本次执行的语句轨迹与SQL/print事件进入该会话,由 GET /debug/session/{id}/events 轮询读取;不传则不建会话、不注入钩子,与现状一致")
+    private String debugSessionId;
 }

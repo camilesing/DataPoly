@@ -419,6 +419,51 @@ public class ScriptExecutorServiceTest {
         Assert.assertEquals("no step heard", Arrays.asList(1, 2), steps);
     }
 
+    /** B2: a debug session stops the run — the cancellation reaches the script thread and the loop ends. */
+    @Test
+    public void aDebugSessionStopsTheRunningScript() throws Exception {
+        com.cs.core.exec.debug.DebugSessionRegistry registry = com.cs.core.exec.debug.DebugSessionRegistry.getInstance();
+        registry.clear();
+        com.cs.core.exec.debug.DebugSession session = registry.open("alice");
+        CountDownLatch stepping = new CountDownLatch(3);
+        engine.setDebugHook(new com.cs.core.exec.engine.impl.DebugHook() {
+            @Override
+            public void step(int line) {
+                session.step(line);
+                stepping.countDown();
+            }
+
+            @Override
+            public void bound(java.util.concurrent.Future<?> execution) {
+                session.bound(execution);
+            }
+        });
+        Thread stopper = new Thread(() -> {
+            try {
+                stepping.await(5, TimeUnit.SECONDS);
+                Assert.assertTrue("the future is bound: the stop cancels it", session.stop());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (AssertionError e) {
+                throw e;
+            }
+        }, "debug-stop-test-stopper");
+        stopper.setDaemon(true);
+        stopper.start();
+        long startedAt = System.currentTimeMillis();
+        try {
+            // a loop with a statement in its body: the body's step is heard once per iteration
+            engine.execute(Collections.singletonList(script("while (true) { def x = 1 }")), Collections.emptyMap(),
+                    NamingStrategyEnum.CAMEL_CASE, true);
+            Assert.fail("a stopped run must not answer");
+        } catch (CommonException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("stopped"));
+        }
+        stopper.join(5000);
+        Assert.assertTrue("far under the global timeout of 60 s", System.currentTimeMillis() - startedAt < 30_000);
+        Assert.assertTrue("the steps were heard before the stop", session.lastSeq() >= 3);
+    }
+
     /** A3: the resp module records into the engine's response override; exit throws nothing. */
     @Test
     public void respRecordsIntoTheEnginesOverrideAndExitThrowsNothing() {

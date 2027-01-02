@@ -239,6 +239,9 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
             // the debug panel's records live in a ThreadLocal on the request thread; hand the list
             // to the pool thread, otherwise log/db modules append to nothing and the panel stays empty
             final List<DisplayRecord> debugRecords = DebugExecuteLogger.current();
+            // the debug session's listener rides along with the list: the script thread's sql and print
+            // records reach the session's trace the same way they reach the panel
+            final DebugExecuteLogger.Listener debugListener = DebugExecuteLogger.listener();
             // the trace id lives in the MDC of the request thread; handed over the same way, so the
             // script's own log/db lines (ExecuteSQL above all) are filed under the request they belong to
             final String traceId = MDC.get(Constants.TRACE_ID_MDC_KEY);
@@ -250,6 +253,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                 future = scriptExecutor().submit(() -> {
                     try {
                         DebugExecuteLogger.adopt(debugRecords);
+                        DebugExecuteLogger.adoptListener(debugListener);
                         if (null != traceId) {
                             MDC.put(Constants.TRACE_ID_MDC_KEY, traceId);
                         }
@@ -272,12 +276,20 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         TxVarModule.rollbackLeftoversOnCurrentThread();
                         // the request thread's list and id must not leak into this pool thread's next task
                         DebugExecuteLogger.adopt(null);
+                        DebugExecuteLogger.adoptListener(null);
                         MDC.remove(Constants.TRACE_ID_MDC_KEY);
                         MDC.remove(Constants.SCRIPT_API_MDC_KEY);
                     }
                 });
+                if (debug) {
+                    // the session may stop the run: cancelling this future is what interrupts the script thread
+                    debugHook.bound(future);
+                }
                 results.add(future.get(timeoutSeconds, TimeUnit.SECONDS));
                 ScriptMetrics.executed(execution);
+            } catch (java.util.concurrent.CancellationException e) {
+                // the run was stopped from its debug session: not a timeout, not a failure of the script
+                throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, "Script execute stopped");
             } catch (RejectedExecutionException e) {
                 ScriptMetrics.rejected();
                 // one line per refusal: the pool is full, the caller got 429 (the trace id is in the log pattern)

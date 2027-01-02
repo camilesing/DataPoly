@@ -24,11 +24,6 @@ public class DebugCompileTest {
 
     private final List<Integer> steps = new ArrayList<>();
 
-    @After
-    public void cleanUp() {
-        
-    }
-
     private Object run(String text) {
         return run(text, Collections.emptyMap());
     }
