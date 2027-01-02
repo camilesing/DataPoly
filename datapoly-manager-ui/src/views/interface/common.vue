@@ -708,6 +708,28 @@
                :with-header="true"
                @close="handleDebugDrawerClose">
       <el-card>
+        <!-- The remembered runs (C3): the last ten, refillable; and the run as a cURL for a real client -->
+        <div class="debug-history-bar">
+          <span class="debug-history-label">{{ $t('common2.debugHistory') }}</span>
+          <el-select v-if="debugHistory.length"
+                     v-model="debugHistoryChoice"
+                     size="mini"
+                     class="debug-history-select"
+                     :placeholder="$t('common2.debugHistoryPick')"
+                     @change="handleDebugHistoryPick">
+            <el-option v-for="(entry, index) in debugHistory"
+                       :key="entry.at"
+                       :value="index"
+                       :label="historyLabel(entry)"></el-option>
+          </el-select>
+          <span v-else
+                class="debug-history-empty">{{ $t('common2.debugHistoryEmpty') }}</span>
+          <el-button type="text"
+                     size="mini"
+                     icon="el-icon-document-copy"
+                     class="debug-curl-button"
+                     @click="handleCopyCurl">{{ $t('common2.debugCopyCurl') }}</el-button>
+        </div>
         <el-row>
           <el-col :span="24">
             <el-table :data="debugParams"
@@ -988,6 +1010,17 @@ import urlencode from "urlencode";
 import qs from "qs";
 import JsonViewer from 'vue-json-viewer';
 import { traceRows, logEntries, paramsText, mergeEvents, isTerminal, POLL_INTERVAL_MS } from '../../utils/debugSession.js'
+import { lastParams, saveParams, history as debugHistoryOf, addHistory, applyLastParams, buildCurl } from '../../utils/debugStorage.js'
+
+// The drawer's memory of an API's runs (C3): the names of the two storage calls the page makes, so a test
+// can hand in its own through the component options
+function rememberDebugRun (rows, apiId) {
+  saveParams(apiId, rows)
+}
+
+function recordDebugRun (apiId, entry) {
+  addHistory(apiId, entry)
+}
 import { fetchAllPages } from '@/utils/pagedFetch';
 import Vue from "vue";
 
@@ -1066,6 +1099,9 @@ export default {
       traceView: 'trace',
       logFilter: 'all',
       traceActiveLine: 0,
+      // the remembered runs of this API (C3): the last ten, newest first
+      debugHistory: [],
+      debugHistoryChoice: null,
       outputParams: [],
       responseNamingStrategy: [],
       responseTypeFormat: [],
@@ -2334,6 +2370,42 @@ export default {
         // the run may be over already: the poll tells
       })
     },
+    /** A history entry as the dropdown reads: when, how long, how it ended (and where, when it failed). */
+    historyLabel: function (entry) {
+      const when = new Date(entry.at)
+      const pad = n => (n < 10 ? '0' + n : '' + n)
+      const time = pad(when.getHours()) + ':' + pad(when.getMinutes()) + ':' + pad(when.getSeconds())
+      const outcome = entry.ok
+        ? this.$t('common2.debugHistoryOk', { ms: entry.elapsedMs })
+        : this.$t('common2.debugHistoryFailed', { ms: entry.elapsedMs, line: entry.errorLine || 0 })
+      return time + ' · ' + outcome
+    },
+    /** A history entry picked: its parameters refill the rows (a row the API no longer has is dropped). */
+    handleDebugHistoryPick: function (index) {
+      const entry = this.debugHistory[index]
+      if (!entry || !entry.params) {
+        return
+      }
+      // a row by name: the stored shape is the drawer's own, so it can replace the row wholesale
+      const byName = new Map(entry.params.map(row => [row.name, row]))
+      this.debugParams = this.debugParams.map(row => byName.has(row.name) ? Object.assign({}, row, byName.get(row.name), { id: row.id }) : row)
+    },
+    /** The run as a cURL, on the clipboard; the application token stays a placeholder. */
+    handleCopyCurl: function () {
+      const curl = buildCurl({
+        prefix: this.gatewayApiPrefix,
+        path: this.createParam.path,
+        method: this.createParam.method,
+        params: this.debugParams,
+        contentType: this.createParam.contentType
+      })
+      const done = () => this.$message(this.$t('common2.debugCurlCopied'))
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(curl).then(done, () => this.$alert(curl, this.$t('common2.debugCopyCurl')))
+      } else {
+        this.$alert(curl, this.$t('common2.debugCopyCurl'))
+      }
+    },
     /** Closing the drawer: a run still going is stopped, the poll ends, the mark goes. */
     handleDebugDrawerClose: function () {
       if (this.debugSessionId && this.traceState === 'RUNNING') {
@@ -2431,6 +2503,10 @@ export default {
             )
           })
         }
+        // the values of the last run fill the rows the API had then (C3); the rows it gained since keep theirs
+        applyLastParams(this.createParam.id, this.debugParams)
+        this.debugHistory = debugHistoryOf(this.createParam.id)
+        this.debugHistoryChoice = null
         this.showDebugDrawer = true
         // a session for this run (SCRIPT only), opened now so the run can feed it
         this.openDebugSession()
@@ -2457,6 +2533,13 @@ export default {
       const startRun = () => {
       this.traceState = this.debugSessionId ? 'RUNNING' : null
       this.pollTrace()
+      // the run is remembered (C3): its parameters now, its outcome when it answers
+      const runStartedAt = Date.now()
+      const runParams = JSON.parse(JSON.stringify(this.debugParams.map(row => ({
+        id: row.id, name: row.name, type: row.type, isArray: row.isArray, required: row.required,
+        defaultValue: row.defaultValue, remark: row.remark, value: row.value, arrayValues: row.arrayValues, children: row.children
+      }))))
+      rememberDebugRun(this.debugParams, this.createParam.id)
       this.$http({
         method: "POST",
         headers: {
@@ -2479,7 +2562,13 @@ export default {
         res => {
           // the run is over: whatever the poll has not read yet, the final page has — one last read, then stop
           this.pollTraceFinal()
-          if (0 === res.data.code) {
+          const runOk = 0 === res.data.code
+          const failure = runOk ? {} : (res.data.data || {})
+          recordDebugRun(this.createParam.id, {
+            elapsedMs: Date.now() - runStartedAt, ok: runOk, errorLine: runOk ? 0 : (failure.errorLine || 0), params: runParams
+          })
+          this.debugHistory = debugHistoryOf(this.createParam.id)
+          if (runOk) {
             this.debugResponse = res.data.data.answer;
             this.debugConsoleLog = res.data.data.logs;
             // the resp module's decision (A3): only a SCRIPT run that touched resp carries it
@@ -2526,7 +2615,6 @@ export default {
           } else {
             // a run-time failure the backend placed at a script line (SCRIPT engine): the editor marks that
             // line like a compile error, through the lint facet; the alert stays for the message
-            const failure = res.data.data || {}
             if (failure.logs) {
               this.debugConsoleLog = failure.logs;
             }
@@ -2839,6 +2927,32 @@ export default {
   background-color: var(--dp-primary);
   border-color: var(--dp-border-strong);
 }
+
+.debug-history-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.debug-history-label {
+  color: var(--dp-text-secondary);
+  margin-right: 8px;
+}
+
+.debug-history-select {
+  width: 320px;
+}
+
+.debug-history-empty {
+  color: var(--dp-text-secondary);
+}
+
+.debug-curl-button {
+  margin-left: auto;
+  padding: 0;
+}
+
 .debug-trace-state {
   margin: 0 10px;
   line-height: 28px;

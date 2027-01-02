@@ -5,9 +5,14 @@ import { readFileSync } from 'node:fs'
 // jsdom replaces the global URL with its own class, which node:fs refuses
 import { URL as NodeURL } from 'node:url'
 import { loadViewOptions } from './helpers/sfcScript'
+import * as debugSessionUtils from '../src/utils/debugSession'
+import * as debugStorage from '../src/utils/debugStorage'
 
 const source = readFileSync(new NodeURL('../src/views/interface/common.vue', import.meta.url), 'utf8')
-const common = loadViewOptions('../../src/views/interface/common.vue')
+const common = loadViewOptions('../../src/views/interface/common.vue', {
+  '../../utils/debugSession.js': debugSessionUtils,
+  '../../utils/debugStorage.js': debugStorage
+})
 
 /** The page as handleDebug / handleExecuteDebug see it: a SCRIPT API with the drawer's state. */
 function page () {
