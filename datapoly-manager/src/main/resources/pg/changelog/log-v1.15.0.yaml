@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - changeSet:
+      id: 1.15.0-api-assignment-post-script-ddl
+      author: datapoly
+      runOnChange: false
+      changes:
+        - sqlFile:
+            encoding: UTF-8
+            path: pg/migration/V1_15_0__api-assignment-post-script.sql

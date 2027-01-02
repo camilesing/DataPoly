@@ -291,7 +291,8 @@ public class McpAdminTools {
                 .property("cacheKeyType", T_STRING, "缓存键类型,枚举: NONE, AUTO, SPEL", false)
                 .property("cacheKeyExpr", T_STRING, "SPEL缓存键表达式(cacheKeyType=SPEL时必填)", false)
                 .property("cacheExpireSeconds", T_INTEGER, "缓存过期秒数(启用缓存时必填>0)", false)
-                .property("scriptTimeoutSeconds", T_INTEGER, "脚本超时秒数(SCRIPT引擎,1~86400;省略用全局配置)", false);
+                .property("scriptTimeoutSeconds", T_INTEGER, "脚本超时秒数(SCRIPT引擎,1~86400;省略用全局配置)", false)
+                .property("postScript", T_STRING, "后置脚本(SQL/GRAPHQL引擎):引擎拿到结果后运行,非null返回值替换结果(result 绑定引擎结果);空=无", false);
         Schema apiUpdateSchema = apiSaveSchema.copy().property("id", T_INTEGER, "API ID", true);
 
         return Lists.newArrayList(

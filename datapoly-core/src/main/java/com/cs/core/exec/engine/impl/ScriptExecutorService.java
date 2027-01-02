@@ -228,6 +228,8 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
         for (ApiContextEntity entity : scripts) {
             Binding binding = new Binding();
             params.forEach((k, v) -> binding.setProperty(k, v));
+            // the post script's extras (result) are script variables only: bound, never request parameters
+            bindingExtras.forEach((k, v) -> binding.setProperty(k, v));
             varModuleList.forEach(m -> binding.setProperty(getModuleVarName(m), m));
             // a debug run binds the step hook under __dp and compiles the text with the step calls (its own
             // cache); without a hook nothing changes: the production compilation, the production cache
@@ -276,7 +278,7 @@ public class ScriptExecutorService extends AbstractExecutorEngine {
                         // placed at the script's line when the failure came out of the script itself; the debug
                         // list is the request thread's (adopted above), so the editor sees it
                         DebugExecuteLogger.addError(scriptLineOf(t, compiledClass.get()), t.toString(),
-                                ErrorRecord.SOURCE_SCRIPT);
+                                null == scriptSource ? ErrorRecord.SOURCE_SCRIPT : scriptSource);
                         throw t;
                     } finally {
                         // same thread that began the transaction: releases pooled connections of

@@ -505,6 +505,28 @@
                     </el-form-item>
                   </el-col>
                 </el-row>
+                <!-- The post script (F4): on the SQL and GraphQL engines, a Groovy body that runs after the engine
+                     answered — result is the answer, a non-null return replaces it. The SCRIPT engine's editor
+                     again, as its own instance: the lint, completion and snippets are the same. -->
+                <el-row v-if="createParam.engine==='SQL' || createParam.engine==='GRAPHQL'">
+                  <el-col :span="24">
+                    <el-form-item label-width="120px">
+                      <span slot="label"
+                            style="display:inline-block;">
+                        {{ $t('common2.postScript') }}
+                        <el-tooltip effect="dark"
+                                    :content="$t('common2.postScriptTip')"
+                                    placement="top">
+                          <i class='el-icon-question' />
+                        </el-tooltip>
+                      </span>
+                      <script-editer ref="postScriptEditer"
+                                     :input-params="inputParams"
+                                     :editorHeightNum="postScriptEditorHeight"
+                                     :content="createParam.postScript || ''"></script-editer>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
                 <el-row>
                   <el-col :span="24">
                     <el-form-item :label="$t('common2.allowDollarSubstitution')"
@@ -1037,6 +1059,8 @@ export default {
       cacheKeyTypeList: [],
       showTree: true,
       editorHeightNum: 300,
+      // the post script's editor (F4) is shorter: a transformation, not the query
+      postScriptEditorHeight: 200,
       createParam: {
         id: null,
         name: null,
@@ -1057,6 +1081,7 @@ export default {
         alarm: false,
         dollarAllowed: false,
         scriptTimeoutSeconds: null,
+        postScript: null,
         flowStatus: false,
         flowGrade: 1,
         flowCount: 5,
@@ -1198,8 +1223,45 @@ export default {
       return !this.isOnlyShowDetail && !this.isUpdatePage();
     }
   },
+  watch: {
+    // the post script's editor is unmounted on the SCRIPT engine: its text is kept before that, so a switch
+    // back to SQL or GraphQL finds it again (the watcher runs before the row leaves the page)
+    'createParam.engine': function () {
+      const editor = this.$refs.postScriptEditer
+      if (editor) {
+        this.createParam.postScript = editor.queryContent()[0] || null
+      }
+    }
+  },
   components: { multiSqlEditer, scriptEditer, graphqlEditer, JsonViewer },
   methods: {
+    /**
+     * The post script as the page hands it on (F4): the editor's text on the SQL and GraphQL engines, trimmed to
+     * null when blank; on the SCRIPT engine the stored text as it is — the column is never run there, so the page
+     * neither clears nor rewrites it.
+     */
+    postScriptText: function () {
+      if (this.createParam.engine === 'SCRIPT') {
+        return this.createParam.postScript || null
+      }
+      const editor = this.$refs.postScriptEditer
+      const text = editor ? editor.queryContent()[0] : this.createParam.postScript
+      return text && text.trim() ? text : null
+    },
+    /**
+     * Marks a debug run's failure at its script line in the editor that holds that script: the post script's
+     * editor when the backend names the post script (F4), else the SCRIPT engine's own. False when there is no
+     * such editor to mark.
+     */
+    markRuntimeErrorAt: function (errorSource, line, message) {
+      const editor = errorSource === 'post' ? this.$refs.postScriptEditer
+        : (this.createParam.engine === 'SCRIPT' ? this.$refs.scriptEditer : null)
+      if (line > 0 && editor && editor.markRuntimeError) {
+        editor.markRuntimeError(line, message)
+        return true
+      }
+      return false
+    },
     initParamTypeList () {
       this.paramTypeList = [
         { name: this.$t('common2.integer'), value: "LONG" },
@@ -1259,6 +1321,7 @@ export default {
         alarm: detail.alarm,
         dollarAllowed: detail.dollarAllowed === true,
         scriptTimeoutSeconds: detail.scriptTimeoutSeconds || null,
+        postScript: detail.postScript || null,
         flowStatus: detail.flowStatus,
         flowGrade: detail.flowGrade,
         flowCount: detail.flowCount,
@@ -1276,6 +1339,11 @@ export default {
         }
       }
       this.outputParams = detail.outputs || [];
+      // the post script's editor (F4): mounted already when the engine is SQL, and then reset; mounted by the
+      // engine switch above otherwise, reading content at that time
+      if (this.$refs.postScriptEditer) {
+        this.$refs.postScriptEditer.resetEditor(this.createParam.postScript || '')
+      }
 
       if (detail.sqlList && detail.sqlList.length > 0) {
         if (this.createParam.engine === 'SQL') {
@@ -2008,6 +2076,7 @@ export default {
           alarm: this.createParam.alarm,
           dollarAllowed: this.createParam.dollarAllowed,
           scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
+          postScript: this.postScriptText(),
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -2064,6 +2133,7 @@ export default {
           alarm: this.createParam.alarm,
           dollarAllowed: this.createParam.dollarAllowed,
           scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
+          postScript: this.postScriptText(),
           flowStatus: this.createParam.flowStatus,
           flowGrade: this.createParam.flowGrade,
           flowCount: this.createParam.flowCount,
@@ -2566,6 +2636,7 @@ export default {
           contextList: sqls,
           dollarAllowed: this.createParam.dollarAllowed,
           scriptTimeoutSeconds: this.createParam.scriptTimeoutSeconds,
+          postScript: this.postScriptText(),
           paramValues: this.debugParams,
           // the debug session of this run (SCRIPT only): fed by the run, read by the poll
           debugSessionId: this.debugSessionId
@@ -2625,15 +2696,13 @@ export default {
               }
             }
           } else {
-            // a run-time failure the backend placed at a script line (SCRIPT engine): the editor marks that
-            // line like a compile error, through the lint facet; the alert stays for the message
+            // a run-time failure the backend placed at a script line: the editor holding that script — the
+            // SCRIPT engine's own, or the post script's when the backend names it (F4) — marks the line like a
+            // compile error, through the lint facet; the alert stays for the message
             if (failure.logs) {
               this.debugConsoleLog = failure.logs;
             }
-            if (this.createParam.engine === 'SCRIPT' && failure.errorLine > 0 &&
-                this.$refs.scriptEditer && this.$refs.scriptEditer.markRuntimeError) {
-              this.$refs.scriptEditer.markRuntimeError(failure.errorLine, res.data.message);
-            }
+            this.markRuntimeErrorAt(failure.errorSource, failure.errorLine, res.data.message);
             if (res.data.message) {
               this.$alert(res.data.message, this.$t('common2.parseError'),
                 {

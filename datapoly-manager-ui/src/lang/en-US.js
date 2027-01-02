@@ -850,6 +850,8 @@ export default {
     lintSandboxOther: 'Allowed spelling: a script sees only the modules and the allowed JDK/Groovy types',
     scriptTimeoutSeconds: 'Script timeout (s)',
     scriptTimeoutPlaceholder: 'empty = the global setting',
+    postScript: 'Post script',
+    postScriptTip: 'Runs after the SQL/GraphQL engine answered: result is the engine\'s answer and every module is at hand (req/resp too); a non-null return replaces the answer, a last statement without a value keeps it (in Groovy def x = 1 has the value 1); resp.exit answers a business code; the cache holds the replaced value',
     dollarNotAllowedTip: 'SQL contains ${} substitution; enable "Allow ${} substitution" first',
     path: 'Path',
     method: 'Method',

@@ -348,6 +348,105 @@ public class ApiExecuteServiceTest {
 
     // ------------------------------------------------------------------ execution flow
 
+    // ------------------------------------------------------------------ the post script (F4)
+
+    /** The engine answers, the post script sees it as `result` and its non-null answer replaces the result. */
+    @Test
+    public void aPostScriptTransformsTheEnginesAnswer() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setPostScript("return [masked: result == 'from-engine' ? '***' : result, seen: req.hasParam('result')]");
+        Map<String, Object> params = new HashMap<>();
+        params.put("q", "v");
+        ResultEntity<Object> result = service.execute(config, params, false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        Assert.assertEquals("***", data.get("masked"));
+        Assert.assertEquals("the engine's answer is bound as result, not as a request parameter", Boolean.FALSE, data.get("seen"));
+        Assert.assertEquals("the request's own map is untouched", "v", params.get("q"));
+        Assert.assertFalse(params.containsKey("result"));
+        // the SQL engine ran once, with the request's parameters as before
+        Assert.assertEquals(1, recordingEngine.paramCalls.size());
+    }
+
+    /** Forgetting the return keeps the result: a null answer (an empty body, a last statement without a value) never replaces it. */
+    @Test
+    public void aPostScriptWithoutAReturnValueKeepsTheEnginesAnswer() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setPostScript("def ignored = String.valueOf(result).toUpperCase(); return null");
+        Assert.assertEquals("from-engine", service.execute(config, Collections.emptyMap(), false).getData());
+        config.setPostScript("");
+        Assert.assertEquals("a blank post script does not run", "from-engine", service.execute(config, Collections.emptyMap(), false).getData());
+        // the SCRIPT engine ignores the column: its own script already answers
+        ApiAssignmentEntity script = config(CacheKeyTypeEnum.NONE);
+        script.setEngine(ExecuteEngineEnum.SCRIPT);
+        script.setContextList(Collections.singletonList(new ApiContextEntity("return 'own'")));
+        script.setPostScript("return 'post-' + result");
+        Assert.assertEquals("own", service.execute(script, Collections.emptyMap(), false).getData());
+    }
+
+    /** The response cache holds the transformed value: a hit answers what the post script made, and runs nothing. */
+    @Test
+    public void theCacheHoldsTheTransformedAnswerAndARawPostScriptStaysOutOfTheCache() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.AUTO);
+        config.setPostScript("return 'masked:' + result");
+        Map<String, Object> params = new HashMap<>();
+        params.put("uid", 7L);
+        Assert.assertEquals("masked:from-engine", service.execute(config, params, false).getData());
+        FakeDistributedCache cache = cacheFactory.caches.get(Constants.CACHE_NAME_API_RESPONSE);
+        Assert.assertEquals(1, cache.store.size());
+        Assert.assertTrue(String.valueOf(cache.store.values().iterator().next()).contains("masked:from-engine"));
+        recordingEngine.response = Collections.singletonList("second-engine-run");
+        Assert.assertEquals("a hit answers the transformed value without running anything",
+                "masked:from-engine", service.execute(config, params, false).getData());
+        Assert.assertEquals(1, recordingEngine.paramCalls.size());
+
+        // a post script that answers a raw body keeps the request out of the cache
+        ApiAssignmentEntity raw = config(CacheKeyTypeEnum.AUTO);
+        raw.setPath("raw");
+        raw.setPostScript("resp.text('<xml>' + result + '</xml>', 'application/xml'); return result");
+        ApiExecuteService.ExecutedResponse executed = service.executeWithResponse(raw, Collections.emptyMap(), false, null, null);
+        Assert.assertTrue(executed.getOverride().isRaw());
+        Assert.assertEquals("the raw body as the post script wrote it (of this run's engine answer)", "<xml>second-engine-run</xml>", executed.getOverride().getTextBody());
+        Assert.assertEquals("still one cached entry: the raw answer was not cached", 1, cache.store.size());
+    }
+
+    /** resp in the post script: exit answers a business code of the script's own, headers and status apply on top. */
+    @Test
+    public void aPostScriptMayExitWithABusinessCodeOrSetHeadersAndStatus() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setPostScript("resp.exit(4001, 'masked away', [was: result])");
+        ResultEntity<Object> exited = service.execute(config, Collections.emptyMap(), false);
+        Assert.assertEquals(Integer.valueOf(4001), exited.getCode());
+        Assert.assertEquals("masked away", exited.getMessage());
+        Assert.assertEquals(Collections.singletonMap("was", "from-engine"), exited.getData());
+
+        config.setPostScript("resp.header('X-Masked', 'yes'); resp.status(202); return result + '!'");
+        ApiExecuteService.ExecutedResponse executed = service.executeWithResponse(config, Collections.emptyMap(), false, null, null);
+        Assert.assertEquals("from-engine!", executed.getEntity().getData());
+        Assert.assertEquals("the post script's header and status ride along", "yes", executed.getOverride().getHeaders().get("X-Masked"));
+        Assert.assertEquals(Integer.valueOf(202), executed.getOverride().getStatus());
+    }
+
+    /** A failing post script fails the request the way the script engine's own failures do, and the engine's answer is not cached. */
+    @Test
+    public void aFailingPostScriptFailsTheRequest() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.AUTO);
+        config.setPostScript("throw new IllegalStateException('post boom')");
+        try {
+            service.execute(config, Collections.emptyMap(), false);
+            Assert.fail("a failing post script must fail the request");
+        } catch (IllegalStateException e) {
+            Assert.assertEquals("post boom", e.getMessage());
+        }
+        FakeDistributedCache cache = cacheFactory.caches.get(Constants.CACHE_NAME_API_RESPONSE);
+        Assert.assertTrue("nothing was cached", null == cache || cache.store.isEmpty());
+    }
+
     @Test
     public void noCacheConfigDelegatesToEngineWithMergedParams() throws Exception {
         useRecordingEngine();

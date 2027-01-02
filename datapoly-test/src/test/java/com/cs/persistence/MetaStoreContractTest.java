@@ -310,6 +310,12 @@ public abstract class MetaStoreContractTest {
         seedBusinessRows();
         ApiAssignmentDao assignmentDao = store.dao(ApiAssignmentDao.class);
         assertEquals("order book", assignmentDao.getById(seeded.assignmentId, false).getDescription());
+        ApiAssignmentEntity scripted = new ApiAssignmentEntity();
+        scripted.setId(seeded.assignmentId);
+        scripted.setPostScript("return result");
+        assignmentDao.update(scripted);
+        assertEquals("the post script round-trips on this engine", "return result",
+                assignmentDao.getById(seeded.assignmentId, false).getPostScript());
 
         ApiAssignmentEntity emptied = new ApiAssignmentEntity();
         emptied.setId(seeded.assignmentId);
@@ -317,6 +323,7 @@ public abstract class MetaStoreContractTest {
 
         ApiAssignmentEntity stored = assignmentDao.getById(seeded.assignmentId, false);
         assertNull("the description the request left null is cleared", stored.getDescription());
+        assertNull("the post script the request left null is cleared", stored.getPostScript());
         assertNull(stored.getCacheKeyExpr());
         assertEquals("a NOT_NULL column is untouched by the update", "/orders", stored.getPath());
 

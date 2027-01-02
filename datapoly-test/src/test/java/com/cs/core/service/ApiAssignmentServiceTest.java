@@ -277,6 +277,88 @@ public class ApiAssignmentServiceTest {
     }
 
     /** The structured half of the catalog: what a completion needs to answer after a module's dot. */
+    /** F4: the post script is validated on the SQL and GraphQL engines at save and update, ignored on SCRIPT, and a blank clears it. */
+    @Test
+    public void thePostScriptIsValidatedForSqlAndGraphqlAndClearedWhenBlank() {
+        // a SQL API with a compiling post script: saved, trimmed
+        CreateHarness ok = wireCreateService();
+        ApiAssignmentSaveRequest valid = validCreateRequest();
+        valid.setEngine(ExecuteEngineEnum.SQL);
+        valid.setPostScript("  return result  ");
+        ok.service.createAssignment(valid);
+        Assert.assertEquals("return result", ok.inserted.get(0).getPostScript());
+        // a post script the sandbox refuses: refused with the first diagnostic's position
+        CreateHarness bad = wireCreateService();
+        ApiAssignmentSaveRequest refused = validCreateRequest();
+        refused.setEngine(ExecuteEngineEnum.SQL);
+        refused.setPostScript("return 'x'.class");
+        try {
+            bad.service.createAssignment(refused);
+            Assert.fail("a sandbox refusal in the post script must refuse the save");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.script.invalid"));
+        }
+        Assert.assertTrue(bad.inserted.isEmpty());
+        // one that does not parse
+        CreateHarness broken = wireCreateService();
+        ApiAssignmentSaveRequest syntax = validCreateRequest();
+        syntax.setEngine(ExecuteEngineEnum.GRAPHQL);
+        syntax.setContextList(Collections.singletonList(VALID_SDL));
+        syntax.setParams(graphqlSubmittedParams());
+        syntax.setPostScript("def broken = (");
+        try {
+            broken.service.createAssignment(syntax);
+            Assert.fail("a syntax error in the post script must refuse the save");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+        // the SCRIPT engine ignores the column: an uncompilable post script does not refuse the save
+        CreateHarness script = wireCreateService();
+        ApiAssignmentSaveRequest own = validCreateRequest();
+        own.setEngine(ExecuteEngineEnum.SCRIPT);
+        own.setContextList(Collections.singletonList("return 1"));
+        own.setPostScript("return System.exit(0)");
+        script.service.createAssignment(own);
+        Assert.assertEquals("stored as given, never validated on SCRIPT", "return System.exit(0)", script.inserted.get(0).getPostScript());
+        // blank clears
+        CreateHarness blank = wireCreateService();
+        ApiAssignmentSaveRequest none = validCreateRequest();
+        none.setEngine(ExecuteEngineEnum.SQL);
+        none.setPostScript("   ");
+        blank.service.createAssignment(none);
+        Assert.assertNull(blank.inserted.get(0).getPostScript());
+    }
+
+    /** F4: an update replaces the whole row, so a request without the post script clears the stored one. */
+    @Test
+    public void anUpdateWithoutThePostScriptClearsIt() {
+        ApiAssignmentEntity stored = ApiAssignments.stored(1L, HttpMethodEnum.GET, "/demo");
+        stored.setPostScript("return result");
+        UpdateHarness harness = wireUpdateService(stored);
+        ApiAssignmentSaveRequest request = validUpdateRequest();
+        request.setPostScript(null);
+        harness.service.updateAssignment(request);
+        Assert.assertEquals("the whole row is replaced: a missing post script comes back null",
+                null, harness.updated.get(0).getPostScript());
+        // and one that carries it keeps it
+        UpdateHarness kept = wireUpdateService(stored);
+        ApiAssignmentSaveRequest with = validUpdateRequest();
+        with.setPostScript("return 'x'");
+        kept.service.updateAssignment(with);
+        Assert.assertEquals("return 'x'", kept.updated.get(0).getPostScript());
+        // a refused one refuses the update
+        UpdateHarness refused = wireUpdateService(stored);
+        ApiAssignmentSaveRequest bad = validUpdateRequest();
+        bad.setPostScript("return 'x'.class");
+        try {
+            refused.service.updateAssignment(bad);
+            Assert.fail();
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+        }
+    }
+
     /** D5: the catalog carries the shared functions the registry holds, broken ones left out, with their id for the link. */
     @Test
     public void completionsCarryTheSharedFunctionsOfTheRegistry() {
@@ -1609,6 +1691,30 @@ public class ApiAssignmentServiceTest {
         assertEquals(1, harness.versionCommit.created.size());
     }
 
+    /** F4: the post script is compiled at publish like the SCRIPT engine's own script, whatever wrote the row. */
+    @Test
+    public void publishRejectsAPostScriptThatDoesNotCompile() {
+        Harness harness = new Harness();
+        ApiAssignmentEntity entity = assignmentEntityWithFullState();
+        entity.setEngine(ExecuteEngineEnum.SQL);
+        entity.setContextList(new ArrayList<>(Collections.singletonList(new ApiContextEntity("select 1"))));
+        entity.setPostScript("return System.exit(0)");
+        harness.assignment.byId = entity;
+        AssignmentPublishRequest request = new AssignmentPublishRequest();
+        request.setId(1L);
+        try {
+            harness.service.publish(request);
+            Assert.fail("a post script the sandbox refuses must be rejected at publish");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.script.invalid"));
+        }
+        assertEquals(0, harness.versionCommit.created.size());
+
+        entity.setPostScript("return result");
+        harness.service.publish(request);
+        assertEquals(1, harness.versionCommit.created.size());
+    }
     @Test
     public void publishAllowsDollarSubstitutionWhenOptedIn() {
         Harness harness = new Harness();
@@ -2851,6 +2957,63 @@ public class ApiAssignmentServiceTest {
         }
     }
 
+    /**
+     * F4: the debug run applies the post script as the gateway does — a non-null return replaces the engine's answer
+     * and its resp decisions reach the summary, a last statement without a value keeps the answer, and a failure is
+     * placed at the post script's line and named as the post script's, so the drawer marks the right editor.
+     */
+    @Test
+    public void debugExecuteRunsThePostScriptOverTheSqlAnswer() throws Exception {
+        Harness harness = new Harness();
+        DataSourceEntity entity = DataSources.h2(4263L, "h2-post-script", "1", "jdbc:h2:mem:assignmentDebugPostScript;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        harness.dataSource.byId = entity;
+
+        HikariDataSource h2 = new HikariDataSource();
+        h2.setJdbcUrl(entity.getUrl());
+        h2.setUsername("sa");
+        h2.setPassword("");
+        Map<Long, Object> datasourceMap = staticMap(DataSourceUtilsHolder.datasourceMapField());
+        datasourceMap.put(entity.getId(),
+                org.apache.commons.lang3.tuple.Pair.of((Object) entity, (Object) h2));
+        try (Registration ignored = environmentOnly()) {
+            ApiDebugExecuteRequest masked = debugRequest();
+            masked.setPostScript("resp.header('X-Masked', '1')\nreturn [masked: true]");
+            RecordingResponse maskedResponse = response();
+            harness.service.debugExecute(masked, maskedResponse.response);
+            Assert.assertEquals(200, maskedResponse.status());
+            Assert.assertTrue("the post script's header is in the response summary",
+                    maskedResponse.body().contains("X-Masked"));
+            Assert.assertEquals("the hook sees the post script's answer", Collections.singletonMap("masked", true),
+                    harness.debugHooks.get(0).getAnswer());
+
+            ApiDebugExecuteRequest plain = debugRequest();
+            RecordingResponse plainResponse = response();
+            harness.service.debugExecute(plain, plainResponse.response);
+            Object engineAnswer = harness.debugHooks.get(1).getAnswer();
+
+            ApiDebugExecuteRequest kept = debugRequest();
+            // a statement without a value: Groovy answers a declaration with its initializer (def ignored = 1 would
+            // replace the answer with 1), a loop with nothing
+            kept.setPostScript("for (row in result) { }");
+            RecordingResponse keptResponse = response();
+            harness.service.debugExecute(kept, keptResponse.response);
+            Assert.assertEquals(200, keptResponse.status());
+            Assert.assertEquals("a last statement without a value keeps the engine's answer as it is",
+                    engineAnswer, harness.debugHooks.get(2).getAnswer());
+
+            ApiDebugExecuteRequest broken = debugRequest();
+            broken.setPostScript("def a = null\nreturn a.length()");
+            RecordingResponse failedResponse = response();
+            harness.service.debugExecute(broken, failedResponse.response);
+            String failed = failedResponse.body().replaceAll("\\s", "");
+            Assert.assertTrue(failed, failed.contains("\"errorLine\":2"));
+            Assert.assertTrue("the drawer marks the post script's editor", failed.contains("\"errorSource\":\"post\""));
+            Assert.assertFalse("a failed post script is a failed run", harness.debugHooks.get(3).isSuccess());
+        } finally {
+            datasourceMap.remove(entity.getId());
+            h2.close();
+        }
+    }
     // ------------------------------------------------------------------ remaining branch corners
 
     @Test

@@ -26,11 +26,28 @@ public interface ApiExecutorEngine {
     }
 
     /**
+     * What a run-time failure of this engine's script is recorded as ({@code ErrorRecord.source}): the API's own
+     * script ({@code script}, the default) or its post script ({@code post}) — the debug editor marks the one
+     * that failed. The script engine alone uses it.
+     */
+    default void setScriptSource(String scriptSource) {
+        // not a script engine
+    }
+
+    /**
      * What the request carried (method, headers, client address) and its parsed body, for the script's {@code req}
      * module; the script engine alone uses it. The SQL and GraphQL engines ignore it, which is why the default
      * does nothing.
      */
     default void setRequestContext(com.cs.core.exec.module.RequestView view, Object rawBody) {
+        // not a script engine
+    }
+
+    /**
+     * Extra script variables beyond the request parameters and the modules — the post script's {@code result}; the
+     * script engine alone binds them, and they are not request parameters (req never sees them).
+     */
+    default void setBindingExtras(Map<String, Object> extras) {
         // not a script engine
     }
 

@@ -427,14 +427,10 @@ public class ApiAssignmentService {
                 engine.setDebugHook(session);
             }
             engine.setFunctionRegistry(functionRegistry);
-            List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(),
-                            SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
+            boolean dollarAllowed = SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed());
+            List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(), dollarAllowed);
             // what the script decided about the response through resp: the drawer's Response tab shows it
             com.cs.core.exec.module.ScriptResponseOverride override = engine.getResponseOverride();
-            if (null != override && (override.isExit() || override.isRaw()
-                    || null != override.getStatus() || !override.getHeaders().isEmpty())) {
-                responseSummary = override.summary();
-            }
             if (null != override && override.isExit()) {
                 // the executor answers the script's entity; the debug panel shows it in the same shape
                 answer = com.cs.common.dto.ResultEntity.of(override.getExitCode(), override.getExitMessage(),
@@ -444,6 +440,27 @@ public class ApiAssignmentService {
                 if (ProductTypeEnum.HTTP == dataSourceEntity.getType() && answer instanceof List) {
                     answer = ((List) answer).get(0);
                 }
+            }
+            // the post script (F4) runs as it does online: after the engine's answer, the answer bound as result and
+            // the body's resp decisions on top — the drawer shows the answer the gateway would give
+            if (com.cs.core.exec.PostScriptRunner.applies(request.getEngine(), request.getPostScript())) {
+                ApiExecutorEngine postEngine = ApiExecutorEngineFactory
+                        .getExecutor(ExecuteEngineEnum.SCRIPT, dataSource, dataSourceEntity.getType(), true);
+                postEngine.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
+                postEngine.setScriptApiRef("debug#post");
+                postEngine.setScriptSource(com.cs.core.dto.ErrorRecord.SOURCE_POST);
+                if (null != session) {
+                    postEngine.setDebugHook(session);
+                }
+                postEngine.setFunctionRegistry(functionRegistry);
+                com.cs.core.exec.PostScriptRunner.Outcome outcome = com.cs.core.exec.PostScriptRunner.run(postEngine,
+                        request.getPostScript(), params, request.getNamingStrategy(), dollarAllowed, answer, override);
+                answer = outcome.getOverride().isExit() ? outcome.getEntity() : outcome.getEntity().getData();
+                override = outcome.getOverride();
+            }
+            if (null != override && (override.isExit() || override.isRaw()
+                    || null != override.getStatus() || !override.getHeaders().isEmpty())) {
+                responseSummary = override.summary();
             }
             types = JacksonUtils.parseFiledTypesAndFillNullAsString(Collections.singletonList(answer));
             logs = Optional.ofNullable(DebugExecuteLogger.get())
@@ -472,8 +489,13 @@ public class ApiAssignmentService {
             errorLine = null == placed ? 0 : placed.getLine();
             logs = Optional.ofNullable(DebugExecuteLogger.get()).orElseGet(ArrayList::new).stream()
                     .map(DisplayRecord::getDisplayText).collect(Collectors.joining("\n\n"));
-            Map<String, Object> failedData = new HashMap<>(2);
+            Map<String, Object> failedData = new HashMap<>(3);
             failedData.put("errorLine", errorLine);
+            if (null != placed && null != placed.getSource()) {
+                // which script failed at that line: the API's own (script) or its post script (post) — the drawer
+                // marks the matching editor
+                failedData.put("errorSource", placed.getSource());
+            }
             failedData.put("logs", logs);
             entity = new ResultEntity<>(ResponseErrorCode.ERROR_INTERNAL_ERROR.getCode(), errorMessage, failedData);
         } finally {
@@ -577,6 +599,7 @@ public class ApiAssignmentService {
                 request.getDollarAllowed(), request.getContextList());
         validateScripts("create", request.getName(), request.getEngine(), request.getContextList());
         validateScriptTimeout(request.getScriptTimeoutSeconds());
+        validatePostScript("create", request.getName(), request.getEngine(), request.getPostScript());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -591,6 +614,8 @@ public class ApiAssignmentService {
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
         assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
         assignmentEntity.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
+        // blank clears: the whole row is replaced on update (updateStrategy ALWAYS)
+        assignmentEntity.setPostScript(StringUtils.trimToNull(request.getPostScript()));
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -684,6 +709,7 @@ public class ApiAssignmentService {
                 request.getDollarAllowed(), request.getContextList());
         validateScripts("update", request.getName(), request.getEngine(), request.getContextList());
         validateScriptTimeout(request.getScriptTimeoutSeconds());
+        validatePostScript("update", request.getName(), request.getEngine(), request.getPostScript());
         List<ApiContextEntity> contextList = getContextListEntity(request.getContextList());
 
         ApiAssignmentEntity assignmentEntity = new ApiAssignmentEntity();
@@ -699,6 +725,8 @@ public class ApiAssignmentService {
         assignmentEntity.setAlarm(Optional.ofNullable(request.getAlarm()).orElse(false));
         assignmentEntity.setDollarAllowed(Optional.ofNullable(request.getDollarAllowed()).orElse(false));
         assignmentEntity.setScriptTimeoutSeconds(request.getScriptTimeoutSeconds());
+        // blank clears: the whole row is replaced on update (updateStrategy ALWAYS)
+        assignmentEntity.setPostScript(StringUtils.trimToNull(request.getPostScript()));
         assignmentEntity.setContentType(request.getContentType());
         assignmentEntity.setParams(request.getParams());
         assignmentEntity.setOutputs(request.getOutputs());
@@ -820,6 +848,29 @@ public class ApiAssignmentService {
         }
     }
 
+    /**
+     * The post script's contract at save and publish time (F4): on the SQL and GraphQL engines a non-blank post
+     * script compiles under the sandbox — the same check as the SCRIPT engine's own script, with the same refusal
+     * naming the first error's position and reason; the SCRIPT engine ignores the column (its script already
+     * answers), so a post script there is neither validated nor run. An update replaces the whole row, so the
+     * column goes back as the request gives it: blank clears it.
+     */
+    private static void validatePostScript(String action, String apiName, ExecuteEngineEnum engine, String postScript) {
+        if (ExecuteEngineEnum.SCRIPT == engine || StringUtils.isBlank(postScript)) {
+            return;
+        }
+        List<ScriptDiagnostic> diagnostics = ScriptCompiler.check(postScript);
+        if (diagnostics.isEmpty()) {
+            return;
+        }
+        ScriptDiagnostic first = diagnostics.get(0);
+        log.warn("API [{}] on {}: post script does not compile at line {}, column {}{}", apiName, action,
+                position(first.getLine()), position(first.getColumn()),
+                first.isSandbox() ? " (sandbox refusal)" : "");
+        throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.script.invalid",
+                position(first.getLine()), position(first.getColumn()), first.getMessage());
+    }
+
     private static String position(int value) {
         return value > 0 ? String.valueOf(value) : "?";
     }
@@ -901,6 +952,9 @@ public class ApiAssignmentService {
                 sqlTexts(assignmentEntity.getContextList()));
         validateScripts("publish", assignmentEntity.getName(), assignmentEntity.getEngine(),
                 sqlTexts(assignmentEntity.getContextList()));
+        // the post script beside it (F4): a row written before the check, or by hand, is compiled before it is frozen into a version
+        validatePostScript("publish", assignmentEntity.getName(), assignmentEntity.getEngine(),
+                assignmentEntity.getPostScript());
         String content = JsonUtils.toJsonString(assignmentEntity);
         versionCommitDao.createVersion(assignmentEntity.getId(), description, content);
     }

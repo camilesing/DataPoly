@@ -38,6 +38,9 @@ public class ExpImpAssignmentModel {
 
     private Long scriptTimeoutSeconds;
 
+    /** The post script of a SQL / GraphQL API; null = none (the export/import file carries it beside the script timeout). */
+    private String postScript;
+
     private String contentType;
 
     private ExecuteEngineEnum engine;

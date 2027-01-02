@@ -724,6 +724,7 @@ public class McpAdminToolsTest {
         args.put("namingStrategy", "CAMEL_CASE");
         args.put("params", Arrays.asList(param, objectParam));
         args.put("formatMap", Collections.singletonList(format));
+        args.put("postScript", "return result");
 
         CallToolResult result = call(findTool(specs, "dp_api_create"), args);
         assertFalse(result.getIsError());
@@ -740,6 +741,8 @@ public class McpAdminToolsTest {
         assertEquals(1, request.getParams().get(1).getChildren().size());
         assertEquals(com.cs.common.enums.NamingStrategyEnum.CAMEL_CASE, request.getNamingStrategy());
         assertEquals(com.cs.common.enums.DataTypeFormatEnum.DATE, request.getFormatMap().get(0).getKey());
+        assertEquals("the post script reaches the service as given (the service validates it)",
+                "return result", request.getPostScript());
     }
 
     @Test
@@ -817,11 +820,14 @@ public class McpAdminToolsTest {
         updateArgs.put("alarm", false);
         updateArgs.put("flowStatus", false);
         updateArgs.put("scriptTimeoutSeconds", 12);
+        updateArgs.put("postScript", "return result");
         CallToolResult updated = callTool(tools, "dp_api_update", updateArgs);
         assertFalse(updated.getIsError());
         assertEquals(Long.valueOf(9), assignmentService.updated.getId());
         assertEquals("the per-API script timeout reaches the service", Long.valueOf(12L),
                 assignmentService.updated.getScriptTimeoutSeconds());
+        assertEquals("the post script reaches the update as given", "return result",
+                assignmentService.updated.getPostScript());
 
         CallToolResult deleted = callTool(tools, "dp_api_delete", Collections.singletonMap("id", 9));
         assertFalse(deleted.getIsError());

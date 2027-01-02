@@ -9,6 +9,7 @@ import com.cs.cache.*;
 import com.cs.common.consts.Constants;
 import com.cs.common.dto.*;
 import com.cs.common.enums.*;
+import com.cs.persistence.entity.ApiContextEntity;
 import com.cs.common.exception.*;
 import com.cs.common.util.I18nUtils;
 import com.cs.core.driver.DriverLoadService;
@@ -239,7 +240,40 @@ public class ApiExecuteService {
             // row is an empty answer, not an IndexOutOfBoundsException
             answer = rows.isEmpty() ? new ArrayList<>() : rows.get(0);
         }
+        // the post script (F4): on the SQL and GraphQL engines, after the engine answered and before the cache is
+        // written, a Groovy body sees the answer as `result` with every module at hand; its non-null answer replaces
+        // the answer, null keeps it — forgetting the return never turns the result into null
+        if (PostScriptRunner.applies(config.getEngine(), config.getPostScript())) {
+            return runPostScript(dsEntity, config, paramValues, printSqlLog, requestView, rawBody, answer, override);
+        }
         return new ExecutedResponse(ResultEntity.success(answer), override);
+    }
+
+    /**
+     * The post script's run (F4), online: the same script path an API's own script takes — the script engine, the
+     * pool, the API's timeout, the request's req/resp context, the API ref with a {@code #post} suffix in its log
+     * lines. What the body answers is {@link PostScriptRunner}'s, the one place; a raw body or a redirect in the
+     * outcome's override keeps the answer out of the response cache, which the caller reads off that override.
+     */
+    private ExecutedResponse runPostScript(DataSourceEntity dsEntity, ApiAssignmentEntity config,
+                                           Map<String, Object> paramValues, boolean printSqlLog,
+                                           com.cs.core.exec.module.RequestView requestView, Object rawBody,
+                                           Object answer, com.cs.core.exec.module.ScriptResponseOverride override) {
+        File driverPath = driverLoadService.getVersionDriverFile(dsEntity.getType(), dsEntity.getVersion());
+        HikariDataSource dataSource = DataSourceUtils.getHikariDataSource(dsEntity, driverPath.getAbsolutePath());
+        boolean dollarSubstitutionAllowed = SqlTemplateGuard.isDollarSubstitutionAllowed(
+                config.getOpen(), config.getDollarAllowed());
+        ApiExecutorEngine engine = ApiExecutorEngineFactory
+                .getExecutor(ExecuteEngineEnum.SCRIPT, dataSource, dsEntity.getType(), printSqlLog);
+        engine.setScriptTimeoutSeconds(config.getScriptTimeoutSeconds());
+        engine.setScriptApiRef(config.getId() + "/" + config.getName() + "#post");
+        engine.setRequestContext(requestView, rawBody);
+        engine.setFunctionRegistry(functionRegistry);
+        // a failure of the body is recorded as the post script's, so the debug editor marks the right one
+        engine.setScriptSource(com.cs.core.dto.ErrorRecord.SOURCE_POST);
+        PostScriptRunner.Outcome outcome = PostScriptRunner.run(engine, config.getPostScript(), paramValues,
+                config.getNamingStrategy(), dollarSubstitutionAllowed, answer, override);
+        return ExecutedResponse.of(outcome.getEntity(), outcome.getOverride());
     }
 
     private String convertInvalidArgs(List<ItemParam> invalidArgs) {

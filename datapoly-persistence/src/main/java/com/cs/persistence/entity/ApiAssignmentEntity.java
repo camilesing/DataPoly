@@ -69,6 +69,14 @@ public class ApiAssignmentEntity {
     @TableField(value = "script_timeout_seconds", updateStrategy = FieldStrategy.ALWAYS)
     private Long scriptTimeoutSeconds;
 
+    /**
+     * The post script of a SQL / GraphQL API (V1_15_0): runs after the engine answered, before the response cache is
+     * written; its non-null answer replaces the result. Nullable, and an update replaces the whole row — so the
+     * strategy is ALWAYS: a request that leaves it out clears it.
+     */
+    @TableField(value = "post_script", updateStrategy = FieldStrategy.ALWAYS)
+    private String postScript;
+
     @TableField("content_type")
     private String contentType;
 

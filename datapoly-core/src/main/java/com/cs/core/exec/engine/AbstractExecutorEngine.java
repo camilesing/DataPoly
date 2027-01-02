@@ -6,6 +6,9 @@ package com.cs.core.exec.engine;
 import com.cs.common.enums.ProductTypeEnum;
 import com.zaxxer.hikari.HikariDataSource;
 
+import java.util.Collections;
+import java.util.Map;
+
 public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
 
     protected HikariDataSource dataSource;
@@ -15,6 +18,8 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected Long scriptTimeoutSeconds;
     /** The API the execution belongs to, for the script's own log lines; read by the script engine only. */
     protected String scriptApiRef;
+    /** What a failure of this engine's script is recorded as (ErrorRecord.source); the API's own script by default. */
+    protected String scriptSource = com.cs.core.dto.ErrorRecord.SOURCE_SCRIPT;
     /** What the request carried, for the script's req module; null for a run without a request (debug). */
     protected com.cs.core.exec.module.RequestView requestView;
     /** The body as the extractor parsed it; for a debug run the parameter table. */
@@ -25,6 +30,13 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     protected com.cs.core.exec.engine.impl.DebugHook debugHook;
     /** The shared script functions ({@code fn}); null where the service wired none. Read by the script engine only. */
     protected com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
+    /** Extra script variables (the post script's result); empty when none. Read by the script engine only. */
+    protected Map<String, Object> bindingExtras = Collections.emptyMap();
+
+    @Override
+    public void setBindingExtras(Map<String, Object> extras) {
+        this.bindingExtras = null == extras ? Collections.emptyMap() : extras;
+    }
 
     @Override
     public void setFunctionRegistry(com.cs.core.exec.module.ScriptFunctionRegistry registry) {
@@ -60,6 +72,11 @@ public abstract class AbstractExecutorEngine implements ApiExecutorEngine {
     @Override
     public void setScriptApiRef(String scriptApiRef) {
         this.scriptApiRef = scriptApiRef;
+    }
+
+    @Override
+    public void setScriptSource(String scriptSource) {
+        this.scriptSource = scriptSource;
     }
 
     @Override

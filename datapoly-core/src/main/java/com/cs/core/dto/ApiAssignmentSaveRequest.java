@@ -65,6 +65,10 @@ public class ApiAssignmentSaveRequest {
     @Schema(description = "脚本超时秒数(SCRIPT引擎,1~86400;null使用全局配置)")
     private Long scriptTimeoutSeconds;
 
+    @Schema(description = "后置脚本(SQL/GRAPHQL引擎):引擎拿到结果后、写响应缓存前运行,非null返回值替换结果;SCRIPT引擎忽略;空=无")
+    private String postScript;
+
+
     @NotNull(message = "engine不能为null")
     @Schema(description = "执行引擎:SQL, SCRIPT")
     private ExecuteEngineEnum engine;

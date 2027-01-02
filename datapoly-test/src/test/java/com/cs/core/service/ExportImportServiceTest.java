@@ -52,6 +52,7 @@ public class ExportImportServiceTest {
         Harness harness = new Harness();
         ApiAssignmentEntity exported = assignment();
         exported.setScriptTimeoutSeconds(9L);
+        exported.setPostScript("return result");
         harness.assignment.byId = exported;
         harness.dataSource.all = Collections.singletonList(dataSource());
         harness.group.all = Collections.singletonList(ApiGroupEntity.builder().id(10L).name("core").build());
@@ -70,6 +71,7 @@ public class ExportImportServiceTest {
                 json.contains("\"url\":\"jdbc:mysql://localhost:3306/x\""));
         assertTrue("SQL text travels with the assignment", json.contains("\"contextList\":[\"select 1\"]"));
         assertTrue("the script timeout travels with the assignment", json.contains("\"scriptTimeoutSeconds\":9"));
+        assertTrue("the post script travels with the assignment", json.contains("\"postScript\":\"return result\""));
         assertFalse("plaintext password must never leave the box while encryption is disabled",
                 json.contains("secret-pw"));
     }
@@ -162,6 +164,7 @@ public class ExportImportServiceTest {
         assertEquals(NamingStrategyEnum.CAMEL_CASE, request.getNamingStrategy());
         assertEquals(Boolean.TRUE, request.getDollarAllowed());
         assertEquals("the script timeout is handed to createAssignment", Long.valueOf(9L), request.getScriptTimeoutSeconds());
+        assertEquals("the post script is handed to createAssignment", "return result", request.getPostScript());
         assertEquals(CacheKeyTypeEnum.NONE, request.getCacheKeyType());
         assertEquals(1, request.getFormatMap().size());
         assertEquals(DataTypeFormatEnum.DATE, request.getFormatMap().get(0).getKey());
@@ -403,6 +406,7 @@ public class ExportImportServiceTest {
         model.setNamingStrategy(NamingStrategyEnum.CAMEL_CASE);
         model.setDollarAllowed(Boolean.TRUE);
         model.setScriptTimeoutSeconds(9L);
+        model.setPostScript("return result");
         model.setCacheKeyType(CacheKeyTypeEnum.NONE);
         Map<DataTypeFormatEnum, String> formats = new EnumMap<>(DataTypeFormatEnum.class);
         formats.put(DataTypeFormatEnum.DATE, "yyyy-MM-dd");

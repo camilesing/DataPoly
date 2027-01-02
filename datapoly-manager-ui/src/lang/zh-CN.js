@@ -850,6 +850,8 @@ export default {
     lintSandboxOther: '兼容写法：脚本只能使用模块与白名单内的 JDK/Groovy 类型',
     scriptTimeoutSeconds: '脚本超时(秒)',
     scriptTimeoutPlaceholder: '留空使用全局配置',
+    postScript: '后置脚本',
+    postScriptTip: 'SQL/GraphQL 引擎拿到结果后运行：result 为引擎结果，可用全部模块（req/resp 等）；return 非 null 值替换结果，末尾语句无值则保持原结果（注意 Groovy 里 def x = 1 的值是 1）；resp.exit 可返回业务码；缓存保存的是替换后的值',
     dollarNotAllowedTip: 'SQL 中包含 ${} 替换，请先开启「允许 ${} 替换」',
     path: '路径',
     method: '方法',
