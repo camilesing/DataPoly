@@ -155,6 +155,58 @@ public class ReqVarModuleTest {
         Assert.assertEquals(1, params.get("derived"));
     }
 
+    /** F3: the files of a multipart body reach getFile / getFiles by part name; every other request and a debug run answer nothing. */
+    @Test
+    public void uploadedFilesAreReadByPartNameAndAbsentOnOtherRequests() throws Exception {
+        byte[] content = "x,y".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        ScriptUploadedFile first = new ScriptUploadedFile("f", "a.csv", "text/csv", content);
+        ScriptUploadedFile second = new ScriptUploadedFile("f", "b.csv", "text/csv", new byte[0]);
+        Map<String, List<ScriptUploadedFile>> files = new LinkedHashMap<>();
+        files.put("f", Arrays.asList(first, second));
+        ReqVarModule upload = new ReqVarModule(new HashMap<>(),
+                RequestView.of("POST", "multipart/form-data; boundary=x", headers, "10.0.0.7", null, files), true,
+                Collections.emptyMap());
+
+        Assert.assertSame(first, upload.getFile("f"));
+        Assert.assertEquals(Arrays.asList(first, second), upload.getFiles("f"));
+        Assert.assertNull("no file under that part name", upload.getFile("missing"));
+        Assert.assertTrue(upload.getFiles("missing").isEmpty());
+        // the file itself: the size, the display name, the content type, the bytes as a copy, the text
+        ScriptUploadedFile file = upload.getFile("f");
+        Assert.assertEquals(3L, file.getSize());
+        Assert.assertEquals("a.csv", file.getFilename());
+        Assert.assertEquals("text/csv", file.getContentType());
+        Assert.assertEquals("f", file.getName());
+        Assert.assertArrayEquals(content, file.bytes());
+        Assert.assertEquals("x,y", file.text());
+        Assert.assertEquals("x,y", file.text("UTF-8"));
+        byte[] copy = file.bytes();
+        copy[0] = 'z';
+        Assert.assertEquals("a copy: what the script holds cannot change the file", "x,y", file.text());
+        Assert.assertEquals("", second.text());
+        Assert.assertEquals(0, second.bytes().length);
+        try {
+            file.text("no-such-charset");
+            Assert.fail("an unknown charset is an argument error");
+        } catch (IllegalArgumentException expected) {
+            // Charset.forName's own refusal
+        }
+        Assert.assertFalse("the content never reaches the log or the debug panel", file.toString().contains("x,y"));
+        // nothing of the servlet part survives: no stream, no transferTo, no write, no delete
+        for (java.lang.reflect.Method method : ScriptUploadedFile.class.getMethods()) {
+            Assert.assertFalse("no file system, no stream: " + method.getName(),
+                    method.getName().equals("transferTo") || method.getName().equals("getInputStream")
+                            || method.getName().equals("write") || method.getName().equals("delete"));
+        }
+
+        // a request that is not multipart, and a debug run: nothing
+        ReqVarModule plain = served(new HashMap<>(), null);
+        Assert.assertNull(plain.getFile("f"));
+        Assert.assertTrue(plain.getFiles("f").isEmpty());
+        ReqVarModule debug = new ReqVarModule(new HashMap<>());
+        Assert.assertNull(debug.getFile("f"));
+        Assert.assertTrue(debug.getFiles("f").isEmpty());
+    }
     @Test
     public void theConfiguredDenylistExtendsTheFixedOneAndIsReadOnce() {
         // the list is JVM-level state loaded on first read: reload under this test's container, restore after

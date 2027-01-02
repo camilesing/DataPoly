@@ -17,6 +17,7 @@ import com.cs.core.exec.engine.ApiExecutorEngine;
 import com.cs.core.exec.engine.ApiExecutorEngineFactory;
 import com.cs.core.exec.extractor.FormHttpRequestBodyExtractor;
 import com.cs.core.exec.extractor.JsonHttpRequestBodyExtractor;
+import com.cs.core.exec.extractor.MultipartRequestBody;
 import com.cs.core.exec.logger.RequestParamLogger;
 import com.cs.core.util.DataSourceUtils;
 import com.cs.persistence.dao.DataSourceDao;
@@ -31,12 +32,16 @@ import com.cs.testing.HutoolSpringStub;
 import com.cs.testing.HutoolSpringStub.Registration;
 import com.cs.testing.ServletTestSupport;
 import com.cs.testing.StubMappers;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockPart;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.*;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Part;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -853,6 +858,120 @@ public class ApiExecuteServiceTest {
         Assert.assertEquals(Collections.emptyMap(),
                 service.getRequestBodyMap(request("POST", "application/json", utf8("42"),
                         Collections.emptyMap(), Collections.emptyMap(), false)));
+    }
+
+    // ------------------------------------------------------------------ multipart (F3)
+
+    /** A multipart request: a field part under "name", two file parts under "f", a text file under "note". */
+    private static MockHttpServletRequest multipartRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/x");
+        request.setContentType("multipart/form-data; boundary=xyz");
+        request.addPart(new MockPart("name", utf8("alice")));
+        request.addPart(new MockPart("f", "a.csv", utf8("x,y"), MediaType.TEXT_PLAIN));
+        request.addPart(new MockPart("f", "b.csv", new byte[]{1, 2, 3}, MediaType.APPLICATION_OCTET_STREAM));
+        request.addPart(new MockPart("note", "note.txt", utf8("héllo"),
+                MediaType.parseMediaType("text/plain;charset=UTF-8")));
+        return request;
+    }
+
+    @Test
+    public void multipartFieldsJoinTheParametersAndTheFilesReachTheScriptThroughReq() throws Exception {
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        config.setEngine(ExecuteEngineEnum.SCRIPT);
+        config.setParams(Collections.singletonList(
+                param("name", ParamTypeEnum.STRING, ParamLocationEnum.REQUEST_BODY, false, true, null)));
+        config.setContextList(Collections.singletonList(new ApiContextEntity(
+                "return [name: name, size: req.getFile('f').bytes().length, count: req.getFiles('f').size(),\n"
+              + "  first: req.getFile('f').filename, type: req.getFile('f').contentType, third: req.getFiles('f')[1].bytes()[2],\n"
+              + "  note: req.getFile('note').text(), other: req.getFile('missing'), others: req.getFiles('missing').size(),\n"
+              + "  body: req.body.keySet().sort(), fileIsParam: req.hasParam('f')]")));
+
+        ApiExecuteService.ExecutedResponse executed = service.executeWithResponse(config, multipartRequest(), false);
+
+        Map<?, ?> answer = (Map<?, ?>) executed.getEntity().getData();
+        Assert.assertEquals("a field part is a parameter, the way a form field is", "alice", answer.get("name"));
+        Assert.assertEquals(3, answer.get("size"));
+        Assert.assertEquals(2, answer.get("count"));
+        Assert.assertEquals("a.csv", answer.get("first"));
+        Assert.assertEquals("text/plain", answer.get("type"));
+        Assert.assertEquals(3, ((Number) answer.get("third")).intValue());
+        Assert.assertEquals("héllo", answer.get("note"));
+        Assert.assertNull("no file under that part name", answer.get("other"));
+        Assert.assertEquals(0, answer.get("others"));
+        Assert.assertEquals("the body the script sees holds the fields only, never the files",
+                Collections.singletonList("name"), answer.get("body"));
+        Assert.assertEquals("a file is not a parameter", Boolean.FALSE, answer.get("fileIsParam"));
+    }
+
+    @Test
+    public void filesOverTheLimitAreRefusedBeforeTheEngineRuns() throws Exception {
+        useRecordingEngine();
+        ApiAssignmentEntity config = config(CacheKeyTypeEnum.NONE);
+        setField(service, "maxFileBytes", 5L);
+        try {
+            service.executeWithResponse(config, multipartRequest(), false);
+            Assert.fail("the files come to 12 bytes, over a limit of 5");
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains("api.body.file.too_large"));
+        }
+        Assert.assertTrue("refused before anything ran", recordingEngine.paramCalls.isEmpty());
+        // a limit of 0 or less is no limit of the script's own: the container's limits still apply
+        setField(service, "maxFileBytes", 0L);
+        Assert.assertEquals("from-engine", service.executeWithResponse(config, multipartRequest(), false).getEntity().getData());
+        Assert.assertEquals(1, recordingEngine.paramCalls.size());
+    }
+
+    /** The message of the refusal the service answers for the request. */
+    private String refusedBy(MockHttpServletRequest request) throws Exception {
+        try {
+            service.executeWithResponse(config(CacheKeyTypeEnum.NONE), request, false);
+            return null;
+        } catch (CommonException e) {
+            Assert.assertEquals(ResponseErrorCode.ERROR_INVALID_ARGUMENT, e.getCode());
+            return e.getMessage();
+        }
+    }
+
+    @Test
+    public void aMultipartRequestTheContainerRefusesIsAnArgumentError() throws Exception {
+        useRecordingEngine();
+        MockHttpServletRequest unconfigured = new MockHttpServletRequest("POST", "/x") {
+            @Override
+            public Collection<Part> getParts() throws IOException, ServletException {
+                throw new ServletException("no MultipartConfigElement on the servlet");
+            }
+        };
+        unconfigured.setContentType("multipart/form-data; boundary=xyz");
+        MockHttpServletRequest oversized = new MockHttpServletRequest("POST", "/x") {
+            @Override
+            public Collection<Part> getParts() throws IOException {
+                throw new IllegalStateException("Maximum upload size exceeded");
+            }
+        };
+        oversized.setContentType("multipart/form-data; boundary=xyz");
+        Assert.assertTrue(String.valueOf(refusedBy(unconfigured)), String.valueOf(refusedBy(unconfigured)).contains("api.body.multipart.unsupported"));
+        Assert.assertTrue(String.valueOf(refusedBy(oversized)), String.valueOf(refusedBy(oversized)).contains("api.body.file.too_large"));
+        Assert.assertTrue("nothing ran for either", recordingEngine.paramCalls.isEmpty());
+    }
+
+    @Test
+    public void multipartIsRecognizedByTheMediaTypeAlone() throws Exception {
+        Assert.assertTrue(MultipartRequestBody.isMultipart(
+                request("POST", "multipart/form-data; boundary=xyz", new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        Assert.assertTrue(MultipartRequestBody.isMultipart(
+                request("POST", "MULTIPART/FORM-DATA", new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        Assert.assertFalse("only form-data is parsed by the container", MultipartRequestBody.isMultipart(
+                request("POST", "multipart/mixed; boundary=xyz", new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        Assert.assertFalse(MultipartRequestBody.isMultipart(
+                request("POST", "application/json", new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        Assert.assertFalse("a malformed content type is the body reader's to refuse by name", MultipartRequestBody.isMultipart(
+                request("POST", "not a media type", new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        Assert.assertFalse(MultipartRequestBody.isMultipart(
+                request("POST", null, new byte[0], Collections.emptyMap(), Collections.emptyMap(), false)));
+        // the body reader alone leaves a multipart body to the multipart branch: no extractor claims it
+        Assert.assertEquals(Collections.emptyMap(), service.getRequestBodyMap(
+                request("POST", "multipart/form-data; boundary=xyz", utf8("--xyz--"), Collections.emptyMap(), Collections.emptyMap(), false)));
     }
 
     // ---------------------------------------- values the declared type cannot hold

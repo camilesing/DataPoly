@@ -197,6 +197,22 @@ public class ReqVarModule implements VarModuleInterface {
     }
 
     /**
+     * The first file a {@code multipart/form-data} request submitted under the part name (F3): read into memory
+     * whole, with its name, content type, size, bytes and text — no stream, no file system. Null when the request
+     * was not multipart or carried no file under the name; null for a debug run.
+     */
+    @Comment("comment.req.getFile")
+    public ScriptUploadedFile getFile(@Comment("comment.param.paramName") String name) {
+        return hasRequest ? view.getFile(name) : null;
+    }
+
+    /** Every file the request submitted under the part name, in order; empty when there was none or on a debug run. */
+    @Comment("comment.req.getFiles")
+    public List<ScriptUploadedFile> getFiles(@Comment("comment.param.paramName") String name) {
+        return hasRequest ? view.getFiles(name) : Collections.emptyList();
+    }
+
+    /**
      * The HTTP method of the request in upper case (GET, POST, ...); null for a debug run. Spelled
      * {@code getHttpMethod} because {@code getMethod} is a reflection entry point the sandbox refuses by name,
      * whatever the receiver — a script module cannot carry it.

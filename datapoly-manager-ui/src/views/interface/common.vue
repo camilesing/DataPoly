@@ -1055,7 +1055,8 @@ export default {
       moduleList: [],
       connectionList: [],
       paramTypeList: [],
-      contentTypes: ['application/x-www-form-urlencoded', 'application/json'],
+      // multipart/form-data (F3): form fields + files, read by the script through req.getFile / req.getFiles
+      contentTypes: ['application/x-www-form-urlencoded', 'application/json', 'multipart/form-data'],
       cacheKeyTypeList: [],
       showTree: true,
       editorHeightNum: 300,

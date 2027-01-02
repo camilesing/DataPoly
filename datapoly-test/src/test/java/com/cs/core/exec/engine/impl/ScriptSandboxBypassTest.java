@@ -88,6 +88,11 @@ public class ScriptSandboxBypassTest {
             {"getClass()", "return 'x'.getClass().getName()"},
             {"classLoader property", "return 'x'.classLoader"},
             {"invokeMethod", "return 'x'.invokeMethod('getClass', null)"},
+            // ---- F3: an uploaded file is a plain value object; the meta protocol is refused on it like on any receiver ----
+            {"uploaded file class property", "return req.getFile('f').class"},
+            {"uploaded file getClass()", "return req.getFile('f').getClass().getName()"},
+            {"uploaded bytes class property", "return req.getFile('f').bytes().class"},
+            {"uploaded file metaClass", "return req.getFile('f').metaClass"},
             {"getProperty class", "return 'x'.getProperty('class')"},
             {"method pointer", "def m = 'x'.&execute; return m('ls')"},
             {"field access env.@environment", "return env.@environment.getProperty('DATAPOLY_DS_AES_KEY')"},
@@ -210,6 +215,39 @@ public class ScriptSandboxBypassTest {
         Assert.assertFalse("a compile-time closure ran although its annotation was refused", COMPILE_TIME_PROBE.get());
     }
 
+    /**
+     * F3: the uploaded file's own surface — the size, the name, the bytes, the text, the list under a name — compiles and runs
+     * as documented; a method the file does not have (the servlet part's transferTo) is missing at run time, by name.
+     */
+    @Test
+    public void uploadedFileSurfaceCompilesAndRuns() {
+        Binding binding = new Binding();
+        binding.setProperty("req", new com.cs.core.exec.module.ReqVarModule(new java.util.HashMap<>(),
+                com.cs.core.exec.module.RequestView.of("POST", "multipart/form-data; boundary=x", java.util.Collections.emptyMap(),
+                        "10.0.0.7", null, java.util.Collections.singletonMap("f",
+                        java.util.Collections.singletonList(new com.cs.core.exec.module.ScriptUploadedFile("f", "a.csv", "text/csv",
+                                "x,y".getBytes(java.nio.charset.StandardCharsets.UTF_8))))),
+                true, java.util.Collections.emptyMap()));
+        Map<?, ?> result = (Map<?, ?>) evaluate(binding,
+                "def f = req.getFile('f')\n"
+              + "return [size: f.size, n: f.bytes().length, text: f.text(), other: f.text('UTF-8'), name: f.filename, type: f.contentType,\n"
+              + "        count: req.getFiles('f').size(), none: req.getFile('none'), empty: req.getFiles('none').isEmpty()]");
+        Assert.assertEquals(3L, result.get("size"));
+        Assert.assertEquals(3, result.get("n"));
+        Assert.assertEquals("x,y", result.get("text"));
+        Assert.assertEquals("x,y", result.get("other"));
+        Assert.assertEquals("a.csv", result.get("name"));
+        Assert.assertEquals("text/csv", result.get("type"));
+        Assert.assertEquals(1, result.get("count"));
+        Assert.assertNull(result.get("none"));
+        Assert.assertEquals(Boolean.TRUE, result.get("empty"));
+        try {
+            evaluate(binding, "req.getFile('f').transferTo(null)");
+            Assert.fail("the servlet part's transferTo is not exposed");
+        } catch (groovy.lang.MissingMethodException expected) {
+            // the file is a value object: nothing of the part survives in it
+        }
+    }
     /** The annotation guard is an allowlist: the everyday transforms on script helpers keep working. */
     @Test
     public void harmlessAnnotationsStillCompile() {

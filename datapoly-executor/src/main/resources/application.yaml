@@ -5,6 +5,12 @@ spring:
     include: ${DB_TYPE}
   application:
     name: datapoly-executor
+  servlet:
+    multipart:
+      # 文件上传（F3）：API servlet 自己解析 multipart/form-data（/api/** 不经 DispatcherServlet），单文件 / 单请求上限取这两项，
+      # 超出由容器拒绝、接口回 400；脚本经 req.getFile 读进内存的总量另受 datapoly.script.req.max-file-bytes 限制
+      max-file-size: ${DATAPOLY_UPLOAD_MAX_FILE_SIZE:10MB}
+      max-request-size: ${DATAPOLY_UPLOAD_MAX_REQUEST_SIZE:20MB}
   main:
     allow-bean-definition-overriding: false
     # Boot 2.6+ 默认拒绝循环依赖；先保持 2.5 行为，待全量启动回归后再收紧
@@ -66,6 +72,10 @@ datapoly:
     fetch-size: ${DATAPOLY_DATA_TASK_FETCH_SIZE:1000}
     query-timeout-seconds: ${DATAPOLY_DATA_TASK_QUERY_TIMEOUT_SECONDS:1800}
     max-rows-default: ${DATAPOLY_DATA_TASK_MAX_ROWS_DEFAULT:1000000}
+  # 文件上传（F3）：一次请求里全部文件读进内存的总量上限（字节），超出回 400；0 或负数 = 不设脚本侧上限（仍受容器上限约束）
+  script:
+    req:
+      max-file-bytes: ${DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES:10485760}
   # CORS 缺省关闭：DATAPOLY_CORS_ALLOWED_ORIGINS 未设置或为空时来源列表为空，跨源请求一律 403（与 manager / gateway 同一口径，
   # 见 AGENTS.md）；逗号分隔的精确 origin 才放开，显式白名单时才允许凭据
   cors:

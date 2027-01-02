@@ -63,6 +63,24 @@ public class ExecutorServletConfigTest {
         assertEquals(Boolean.TRUE, ReflectionTestSupport.fieldValue(bean.getServlet(), "printSqlLog"));
     }
 
+    /** F3: the API servlet parses multipart itself, so it carries Spring's multipart configuration with Spring's limits. */
+    @Test
+    public void apiServletCarriesTheMultipartConfigurationWithSpringsLimits() {
+        org.springframework.boot.autoconfigure.web.servlet.MultipartProperties multipart =
+                new org.springframework.boot.autoconfigure.web.servlet.MultipartProperties();
+        multipart.setMaxFileSize(org.springframework.util.unit.DataSize.ofMegabytes(3));
+        multipart.setMaxRequestSize(org.springframework.util.unit.DataSize.ofMegabytes(7));
+        setField(config, "multipartProperties", multipart);
+
+        jakarta.servlet.MultipartConfigElement element =
+                config.apiServletRegistrationBean(new ApiExecuteService()).getMultipartConfig();
+        assertNotNull("no DispatcherServlet on /api/**: the servlet has to carry the multipart configuration", element);
+        assertEquals(3L * 1024 * 1024, element.getMaxFileSize());
+        assertEquals(7L * 1024 * 1024, element.getMaxRequestSize());
+
+        // multipart support switched off in Spring: no configuration, and a multipart request is refused by the reader
+        assertNull(new ExecutorServletConfig().apiServletRegistrationBean(new ApiExecuteService()).getMultipartConfig());
+    }
     @Test
     public void printSqlLogDisabledIsAlsoForwarded() throws Exception {
         ExecutorServletConfig quiet = new ExecutorServletConfig();

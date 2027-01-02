@@ -10,7 +10,9 @@ import com.cs.core.servlet.TraceIdFilter;
 import com.cs.executor.filter.GatewaySourceFilter;
 import com.cs.executor.model.HttpApiServlet;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
 import org.springframework.boot.web.servlet.*;
 import org.springframework.context.annotation.*;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -33,6 +35,13 @@ public class ExecutorServletConfig {
 
     @Resource
     private GatewaySourceFilter gatewaySourceFilter;
+
+    /**
+     * Spring's multipart settings ({@code spring.servlet.multipart.*}); absent when multipart support is switched
+     * off, and then the API servlet carries no multipart configuration either — a multipart request is refused.
+     */
+    @Autowired(required = false)
+    private MultipartProperties multipartProperties;
 
     /**
      * Trace id → MDC: first in the chain, before the source check, so that even a rejected direct
@@ -86,6 +95,15 @@ public class ExecutorServletConfig {
     @Bean
     public ServletRegistrationBean apiServletRegistrationBean(ApiExecuteService apiExecuteService) {
         HttpServlet httpServlet = new HttpApiServlet(apiExecuteService, printSqlLog);
-        return new ServletRegistrationBean(httpServlet, URL_PATH_PATTERN);
+        ServletRegistrationBean registration = new ServletRegistrationBean(httpServlet, URL_PATH_PATTERN);
+        // file uploads (F3): the API servlet parses multipart/form-data itself — no DispatcherServlet on this
+        // path — so it carries the multipart configuration, with Spring's limits (spring.servlet.multipart
+        // .max-file-size / max-request-size); a request beyond them is refused by the container and answered 400
+        if (null != multipartProperties) {
+            registration.setMultipartConfig(multipartProperties.createMultipartConfig());
+            log.info("API servlet accepts multipart uploads up to {} per file and {} per request",
+                    multipartProperties.getMaxFileSize(), multipartProperties.getMaxRequestSize());
+        }
+        return registration;
     }
 }

@@ -55,6 +55,14 @@ public class ApiExecuteService {
     /** The shared script functions ({@code fn}); optional so a context without the bean still executes SQL and GraphQL. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
+    /** Default of {@code datapoly.script.req.max-file-bytes}: the files of one request, altogether, a script may read into memory. */
+    static final long DEFAULT_MAX_FILE_BYTES = 10L * 1024 * 1024;
+    /**
+     * The uploaded files of one request altogether, in bytes (F3); the initializer is the default, Spring
+     * overwrites it from {@code datapoly.script.req.max-file-bytes} (0 or less: no limit of the script's own).
+     */
+    @org.springframework.beans.factory.annotation.Value("${datapoly.script.req.max-file-bytes:10485760}")
+    private long maxFileBytes = DEFAULT_MAX_FILE_BYTES;
 
     private DistributedCache getDistributedCache() {
         return cacheFactory.getDistributedCache(Constants.CACHE_NAME_API_RESPONSE);
@@ -129,14 +137,21 @@ public class ApiExecuteService {
         String resourceName = Constants.getResourceName(config.getMethod().name(), config.getPath());
         try {
             List<ItemParam> invalidArgs = new ArrayList<>();
-            Map<String, Object> bodyMap = getRequestBodyMap(request);
+            // a multipart/form-data body (F3): its form fields join the parameters the way a form body's do, its
+            // files go to the request view for req.getFile / getFiles and never into the parameters — read here,
+            // once: the stream cannot be read twice, and a file over the limit is refused before anything runs
+            com.cs.core.exec.extractor.MultipartRequestBody multipart =
+                    com.cs.core.exec.extractor.MultipartRequestBody.isMultipart(request)
+                            ? com.cs.core.exec.extractor.MultipartRequestBody.read(request, maxFileBytes) : null;
+            Map<String, Object> bodyMap = null == multipart ? getRequestBodyMap(request) : multipart.getFields();
             Map<String, Object> paramValues = mergeParameters(request, config.getParams(), invalidArgs, bodyMap);
             RequestParamLogger.set(paramValues);
             if (invalidArgs.size() > 0) {
                 throw new CommonException(ResponseErrorCode.ERROR_INVALID_ARGUMENT, convertInvalidArgs(invalidArgs));
             }
             return executeWithResponse(config, paramValues, printSqlLog,
-                    com.cs.core.exec.module.RequestView.of(request), bodyMap);
+                    null == multipart ? com.cs.core.exec.module.RequestView.of(request)
+                            : com.cs.core.exec.module.RequestView.of(request, multipart.getFiles()), bodyMap);
         } catch (IOException e) {
             log.warn("Failed read input body parameters for {}, error:{}", resourceName, e.getMessage());
             throw new CommonException(ResponseErrorCode.ERROR_INTERNAL_ERROR, e);
