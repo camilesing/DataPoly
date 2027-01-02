@@ -188,13 +188,38 @@ def names   = fn.names()           // 可调用的函数名
 | `req.getHeaderValues(name)` | 请求头的全部值（同名多值按顺序），没带或被拒绝则为空列表 |
 | `req.hasHeader(name)` | 是否带了该头；被拒绝的头恒为 `false`（名单不可探测） |
 | `req.getHeaderNames()` | 可读的请求头名列表（按顺序；拒绝名单里的不在其中） |
-| `req.getBody()` | 请求体按 Content-Type 解析出的**原始** Map / List（声明的入参挑值之前）；GET 或无可解析体为 `null`；**调试时**等于参数表 |
+| `req.getBody()` | 请求体按 Content-Type 解析出的**原始** Map / List（声明的入参挑值之前）；GET 或无可解析体为 `null`；**调试时**等于参数表；multipart 请求下是**字段表**（不含文件） |
+| `req.getFile(name)` | `multipart/form-data` 请求里该字段名下的**第一个文件**（见下文「文件上传」），没有则 `null`；非 multipart 请求与调试时恒 `null` |
+| `req.getFiles(name)` | 该字段名下的全部文件（按上传顺序），没有则空列表；非 multipart 请求与调试时为空 |
 | `req.getHttpMethod()` | HTTP 方法（大写 `GET` / `POST` …）；调试时 `null`。叫 `getHttpMethod` 而不是 `getMethod`——后者是沙箱按名拒绝的反射入口 |
 | `req.getContentType()` | 请求的 Content-Type，没带为 `null`；调试时 `null` |
 | `req.getClientIp()` | 客户端地址：经网关时取网关写入的 `X-DATAPOLY-Client-IP`，否则是对端地址；调试时 `null`。**只作展示/审计，不作访问控制**（直连 executor 的请求可以随便写这个头） |
 | `req.getRemoteAddr()` | 对端地址（经网关时是网关自身）；调试时 `null` |
 
 拒绝名单缺省：`Authorization`、`Cookie`、`X-DATAPOLY-*`（覆盖 Trace-Id / Client-IP / Gateway-Token）。可用 `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔）追加，支持 `name` 精确与 `prefix*` 前缀两种写法、大小写不敏感。凭证只留在网关与过滤器之间，脚本读不到。
+
+**文件上传**：接口的 Content-Type 选 `multipart/form-data` 时，表单字段与 `application/x-www-form-urlencoded` 一样进参数表（按声明的入参绑定），文件 part **不进参数表**，脚本经 `req.getFile(name)` / `req.getFiles(name)` 读：
+
+```groovy
+def f = req.getFile('f')                       // 该字段名下的第一个文件；没有则 null
+if (f == null) { resp.exit(4000, '缺少文件 f'); return }
+def n = req.getFiles('f').size()                 // 同名字段上传了几个
+return [name: f.name, filename: f.filename, type: f.contentType, size: f.size,
+        n: f.bytes().length, text: f.text(), gbk: f.text('GBK')]
+```
+
+| 属性 / 方法 | 说明 |
+|---|---|
+| `name` / `filename` / `contentType` / `size` | 字段名、客户端提交的文件名（只作展示，不作路径）、类型、字节数 |
+| `bytes()` | 全部内容（副本，改它不影响文件） |
+| `text()` / `text(charset)` | UTF-8 或指定字符集的文本（未知字符集报参数错误） |
+
+文件在解析请求时**一次性读进内存**：没有流、没有 `transferTo`、不碰文件系统，`toString()` 不带内容（它会进调试面板与日志）。**两级上限**：容器级取 executor 的 `spring.servlet.multipart.max-file-size` / `max-request-size`（缺省 10MB / 20MB，环境变量 `DATAPOLY_UPLOAD_MAX_FILE_SIZE` / `DATAPOLY_UPLOAD_MAX_REQUEST_SIZE`），超出由容器拒绝、接口回 400；脚本级是全部文件读进内存的总量 `DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES`（缺省 10MB，≤0 不设脚本侧上限），超出同样回 400，且**在接口逻辑运行之前**拒绝。调试抽屉没有上传（经网关 curl 验证）：
+
+```bash
+curl -X POST "$GATEWAY/api/demo" -H "Authorization: Bearer <APP_TOKEN>" -F 'name=alice' -F 'f=@a.csv'
+```
+
 
 ### `resp`——脚本决定响应
 
@@ -294,6 +319,22 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | `log.print(message)` / `log.print(message, args…)` | 写进**调试面板**的输出记录；线上请求里不做任何事 |
 | `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | 写**服务端日志**（不进调试面板），`{}` 占位；行首带 `[script <接口id/名称>]`，日志里同时有请求的 trace id。末尾的 Throwable 作为异常附上、不进消息文本。口令类入参不要顺手写进去 |
 
+## 后置脚本（SQL / GraphQL 接口）
+
+SQL 与 GraphQL 引擎的接口可以配一段 Groovy「后置脚本」（「接口配置」页签，仅这两个引擎显示；与 SCRIPT 引擎同一套编辑器：校验、补全、片段）：引擎拿到结果之后、**写响应缓存之前**运行，拿得到全部模块（`req`/`resp`/`db`/`fn`…）与请求参数，引擎结果绑定在变量 `result` 上——它是脚本变量而不是请求参数，`req.hasParam('result')` 为 `false`，请求里真有叫 `result` 的参数也不受影响。
+
+```groovy
+// 脱敏：返回非 null 值就替换结果
+return result.collect { row -> row + [phone: String.valueOf(row.phone).replaceAll('(\\d{3})\\d{4}(\\d{4})', '$1****$2')] }
+```
+
+- **替换语义**：脚本**返回值非 `null` 则替换结果，`null` 则保持原结果**——忘写 `return` 不会把结果变成 `null`。注意 Groovy 的口径：**声明的值是初始化式**，末行写 `def x = 1` 会把结果替换成 `1`；末行是循环、裸 `return`、未命中的 `if` 才是「无值」。
+- **`resp` 决定响应**：`resp.exit(code, message[, data])` 以业务码结束（「余额不足」一类校验），`resp.text` / `resp.redirect` 用原始体或重定向替代结果，`resp.status` / `resp.header` 叠加在引擎结果之上——与 SCRIPT 引擎同一套含义；SQL/GraphQL 引擎本身不会产生这些决定，所以不存在冲突。
+- **缓存**：响应缓存保存的是**替换后**的值（命中即脱敏值）；`resp.exit` 与原始体 / 重定向的响应不进缓存。
+- **校验**：保存、更新、导入、发布都在沙箱下编译后置脚本（与 SCRIPT 引擎同一判据，拒绝时带行列）；SCRIPT 引擎的接口忽略该列（它的结果本来就是脚本给的，不校验也不运行）。
+- **调试**：调试抽屉把编辑器里的后置脚本一并带上（`postScript`），结果与线上一致；运行时失败落在后置脚本的行时，响应的 `errorSource` 为 `post`，页面把该行标在**后置脚本编辑器**里。执行轨迹不覆盖后置脚本（候选）。
+- **传递**：随保存、详情、导入导出与管理 MCP `dp_api_create/update` 的 `postScript` 一起传递；整行替换，留空即清空。
+
 ## 执行轨迹（调试）
 
 调试抽屉对 SCRIPT 接口多一个「轨迹」页签：执行时脚本**每条语句执行前**都会记一条 `step{行号}`，SQL/`print`/`log` 记录按顺序夹在其中，所以能看到脚本走了哪些行、每行几次、每一步跑了什么 SQL——**脚本不会暂停**（没有断点、没有变量快照，那是下个版本的事），按接口超时跑完。
@@ -301,7 +342,7 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 - **怎么开**：打开调试抽屉时自动建一个调试会话（`POST {V1}/assignment/debug/session`），执行请求带上 `debugSessionId`，抽屉每 500 ms 读一次 `GET …/debug/session/{id}/events?seq=N`；不传 id 的调试与现状完全一致（不建会话、不注入钩子）。一个会话只服务一次运行；会话只对打开它的用户可见。
 - **能看什么**：按时间顺序的行号列表，**连续同一行聚合为「第 N 行 ×M」**（循环次数一眼可见）；点一条在编辑器里高亮该行（带底色的行标记，随文本编辑移动）；运行中编辑器跟着最后一步走，结束后停在最后一步（失败则停在出错行）；日志视图按 SQL / 输出 / log / 错误筛选，SQL 带参数与耗时。事件环缓冲 2000 条，超出时最早的被覆盖、顶部提示。
 - **停止**：运行中点「停止」取消该次执行（脚本线程在下个循环/休眠处被中断），响应是 `Script execute stopped`，状态显示「已停止」。关闭抽屉等同停止。
-- **它是什么**：钩子只在**调试编译**里——`ScriptCompiler.compile(text, true)` 在每条语句前注入 `__dp.step(line)`，产物进独立缓存（`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`，缺省 32，key 前缀 `D`），生产编译与生产缓存不受影响；沙箱对调试编译的拒绝与生产完全一致（同一套检查看到注入后的 AST）。脚本声明的类内部不注入（它们看不到脚本的 binding，在轨迹里如模块调用一样不可见）。轨迹跑的是调试执行的那份文本（编辑器里的），事件不含脚本文本，SQL 参数与 `print` 内容与调试日志同一敏感级别，**不落服务端日志**。
+- **它是什么**：钩子只在**调试编译**里——`ScriptCompiler.compile(text, true)` 在每条语句前注入 `__dp.step(line)`，产物进独立缓存（`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`，缺省 32，key 前缀 `D`），生产编译与生产缓存不受影响；沙箱对调试编译的拒绝与生产完全一致（同一套检查看到注入后的 AST）。脚本声明的类内部不注入（它们看不到脚本的 binding，在轨迹里如模块调用一样不可见）。**范围**：只有 SCRIPT 引擎的接口开调试会话；SQL/GraphQL 接口的后置脚本不进轨迹（候选）。轨迹跑的是调试执行的那份文本（编辑器里的），事件不含脚本文本，SQL 参数与 `print` 内容与调试日志同一敏感级别，**不落服务端日志**。
 - **指标与日志**：`datapoly.script.debug.session{result=done|stopped|failed}`、`datapoly.script.debug.steps`（钩子触发次数）；会话开始/结束各一行 DEBUG（会话 id、状态、事件数、耗时，不含用户与内容）。
 
 
@@ -329,11 +370,11 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 
 ## 校验、保存与错误读法
 
-- **保存即校验**：保存、更新、导入、发布都会在沙箱下编译脚本；编译不过或被沙箱拒绝，操作被拒绝（参数错误），消息带**行、列与原因**。更新是整行替换，所以存量脚本已不能编译的接口，必须先修好脚本才能做别的修改。
+- **保存即校验**：保存、更新、导入、发布都会在沙箱下编译脚本（SQL/GraphQL 接口的**后置脚本**同样编译，同一判据）；编译不过或被沙箱拒绝，操作被拒绝（参数错误），消息带**行、列与原因**。更新是整行替换，所以存量脚本已不能编译的接口，必须先修好脚本才能做别的修改。
 - **校验按钮 / `POST {V1}/assignment/script/validate`**：只编译不执行，返回 `ok` 与诊断列表（行、列、原因、是否沙箱拒绝）。管理 MCP 的 `dp_api_validate_script` 相同。
 - **拒绝的文本**形如 `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts`，方括号里是被拒绝的表达式，前面的词是拒绝的类别（type / method / property / receiver type … / annotation / import）。
 - **长度上限**：脚本以 UTF-8 字节计不得超过 `DATAPOLY_SCRIPT_MAX_LENGTH`（缺省 65,535，即 `DATAPOLY_API_CONTEXT.sql_text` 这一 MySQL `text` 列的宽度——再长也存不进去）。超限的脚本在编译入口就拒绝（参数错误，消息带字节数与上限），编辑器 lint 显示为一条诊断；超过上限的文本连解析都不会解析，以免每次保存、调试、调用都在编译上被拖垮。0 = 不限。
-- **运行时失败的行号**：脚本在跑的时候抛了异常（或某个模块调用失败），调试响应里带 `errorLine`——失败来自脚本类（含闭包，闭包是脚本类的内部类）的第一个堆栈帧所在的行；模块内部失败（如 SQL 语法错）落在**调用它的那一行**。编辑器把该行标成错误（与编译诊断同一条渲染链，`source: runtime`，下一次校验替换）。服务端日志同时 WARN 一行 `Script failed at run time (api=…, line=N): 异常类名`，不带脚本文本。线上响应的 message 不变（仍是通用码）。
+- **运行时失败的行号**：脚本在跑的时候抛了异常（或某个模块调用失败），调试响应里带 `errorLine`——失败来自脚本类（含闭包，闭包是脚本类的内部类）的第一个堆栈帧所在的行；模块内部失败（如 SQL 语法错）落在**调用它的那一行**。编辑器把该行标成错误（与编译诊断同一条渲染链，`source: runtime`，下一次校验替换）；响应里的 `errorSource`（`script` / `post`）说明失败来自接口脚本还是后置脚本，标在对应的那一个编辑器里。服务端日志同时 WARN 一行 `Script failed at run time (api=…, line=N): 异常类名`，不带脚本文本。线上响应的 message 不变（仍是通用码）。
 - **内容检索**：接口列表的搜索区多了「按脚本/SQL 内容检索」输入与引擎下拉，`POST {V1}/assignment/search-content {keyword, engine?}` 对 `DATAPOLY_API_CONTEXT.sql_text` 做字面 `LIKE`（`%` / `_` 按字面；转义符是 `!`，MySQL 与 PG 读法一致），命中按接口列出首处匹配所在行与前 80 字符，点一条打开接口详情。
 - **超时**：`Script execute timeout after [N] seconds`，脚本被中断。
 - **池满**：HTTP 429 `Script execute rejected: too many concurrent scripts`——并发脚本超过线程池与队列，稍后重试或调池参数。
@@ -351,6 +392,9 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | 脚本长度上限 | 65,535 字节 | `DATAPOLY_SCRIPT_MAX_LENGTH`（UTF-8 字节），0 = 不限 |
 | 函数重载间隔 | 10 秒 | `DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`：manager/executor 各自重载共享函数（`fn` 模块）的间隔 |
 | `req` 拒绝名单 | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS`（逗号分隔，`name` 或 `prefix*`），在缺省之上追加 |
+| 上传上限（容器级） | 10MB / 20MB | executor `spring.servlet.multipart.max-file-size` / `max-request-size`（env `DATAPOLY_UPLOAD_MAX_FILE_SIZE` / `DATAPOLY_UPLOAD_MAX_REQUEST_SIZE`）；超出由容器拒绝、接口回 400 |
+| 上传上限（脚本级） | 10MB 总量 | `DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES`：一次请求里全部文件读进内存的总量，超出回 400 且在接口逻辑之前拒绝；≤0 不设脚本侧上限 |
+| 后置脚本 | 无 | SQL/GraphQL 接口「接口配置」页签的「后置脚本」：引擎出结果后、写缓存前运行，非 null 返回值替换结果 |
 | 指标 | — | executor 管理端口 `/actuator/metrics`：`datapoly.script.compile{result=hit\|miss\|rejected}`、`datapoly.script.execute`（计时）、`datapoly.script.rejected`（池满 429）、`datapoly.script.timeout`、`datapoly.script.debug.session{result=done\|stopped\|failed}`、`datapoly.script.debug.steps`；标签里没有脚本文本、参数值、接口名或会话 id |
 
 脚本按文本只编译一次：之后的执行直接用缓存的编译产物，改了脚本文本就是另一个条目，回滚到旧版本无需任何失效处理。脚本在独立线程池里执行，超时取消、事务清理都在线程池线程上完成；trace id 随请求带进日志。

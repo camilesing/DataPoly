@@ -15,7 +15,7 @@ DataPoly provides the following features:
 - **GraphQL API Support**: Define APIs with GraphQL SDL (root fields of `type Query` carry their SQL template via the `@sql` directive); the schema is assembled at runtime and clients choose fields and arguments with a standard `{query, variables}` request body.
 - **Multi-Database Support**: Supports 20+ common databases, including several domestic Chinese databases.
 - **MyBatis Syntax Support**: Supports MyBatis dynamic SQL syntax.
-- **Groovy Script Support**: Supports Groovy syntax for building complex interface logic — see the [Groovy script API guide](script.md) for the modules (`db`/`req`/`resp`/`http`/`cache`/`json`/`log`/`env`, with the single-table DSL and stored procedures), the sandbox allowlist and the runtime settings.
+- **Groovy Script Support**: Supports Groovy syntax for building complex interface logic — see the [Groovy script API guide](script.md) for the modules (`db`/`req`/`resp`/`http`/`cache`/`json`/`log`/`env`/`fn`, with the single-table DSL, stored procedures and file uploads), the shared function library, the post script of SQL / GraphQL APIs, the sandbox allowlist and the runtime settings.
 - **Parameter Type Support**: Supports integer, float, time, date, boolean, string, object, and more.
 - **ContentType Support**: Supports application/x-www-form-urlencoded, application/json, and other request formats.
 - **Authentication Support**: Provides token-based authentication to secure APIs.

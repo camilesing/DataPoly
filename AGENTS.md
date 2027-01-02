@@ -27,7 +27,7 @@ Boot 3.5.x/Cloud 2025.0.x（jakarta）；执行引擎三选一 SQL/SCRIPT/GRAPHQ
 
 ## 二、脚本沙箱
 
-Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler（调试用 `compile(text,true)`）、产物只经 ScriptClassCache。
+Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给不可信用户，编译期白名单与运行时守卫双层拦截勿削弱。脚本编译只经 ScriptCompiler（调试用 `compile(text,true)`）、产物只经 ScriptClassCache；后置脚本语义只经 `PostScriptRunner`、multipart 解析只经 `MultipartRequestBody`（容器级 + 脚本级两级上限）。
 
 ## 三、凭据外部化
 
@@ -48,12 +48,12 @@ Groovy 沙箱默认启用但不是 JVM 隔离：勿把脚本编写权开放给�
 
 - 新增 JDBC 代码资源必须 try-with-resources；firewall 规则行被删时网关按"全拒绝"处理（fail-closed）。
 - PostgreSQL 的 `update_time` 由触发器 `datapoly_touch_update_time` 刷新；新表带 `update_time` 就挂同一个触发器。Liquibase：引用自增主键不要写死 id，写 `INSERT ... SELECT id FROM … WHERE name = …`；已执行过的 changeSet 不能改；PL/pgSQL 迁移标 `splitStatements: false`。
-- `ApiAssignmentEntity` / `DataTaskDefEntity` 的更新是**整行替换**（可空列为 `updateStrategy = ALWAYS`，请求里为 null 即清空）：调 `updateById` 必须回传完整行。
+- `ApiAssignmentEntity` / `DataTaskDefEntity` 的更新是**整行替换**（可空列 `updateStrategy = ALWAYS`，null 即清空）：调 `updateById` 必须回传完整行。
 - 模板表达式（`${}`/OGNL）里属性**只能按字面量名读取**（`x.name`、`x['name']`、`x[0]`），`x[someVar]`、`x['a'+'bs']` 这类非常量属性名在保存时即拒绝，误伤 `map[key]` 属已知取舍；字面量里的 `</` 要写成 `&lt;/`。
 - 模板 SQL 的**书写**对 XML 无色：比较符与 `&` 直接写（`amount <= 100`），不要求 `&lt;`/CDATA。用户 SQL 唯一进 XML 的地方是 `XmlSqlTemplate.parseXml`，转义判据只有 `SqlXmlTexts` 一份，**别在别处再写一套**；动态标签名单唯一来源是 `XmlScriptBuilder.DYNAMIC_TAGS`。
 - Redis 缓存后端的值经 `RedisCodec`（Java 序列化 + 类白名单）存取，保留 Timestamp/BigDecimal/Long 等类型；连接池 `max-wait` 缺省 2s，`connect-timeout` 未配置时跟随 `timeout`。
-- 告警：失败告警按接口路径节流（同路径 60s 内只发一条）；webhook 在**连接层**再判一次——`AlarmHttpRequestFactory.forWebhook()` 把 DNS 解析出的每个地址过 `AlarmEndpointGuard`，回环/私网/链路本地直接拒绝。详情接口对非管理员脱敏 query（`maskQuery`），回写脱敏值只在等于已存地址的脱敏形式时沿用已存地址。
-- 访问记录的日清理是分批删除（`AccessRecordMapper.deleteHistoryBatch`，批大小 `access.log.clean.batch-size`）；别改回单条无界 DELETE。
+- 告警：失败告警按接口路径节流（同路径 60s 内只发一条）；webhook 在**连接层**再判一次——`AlarmHttpRequestFactory.forWebhook()` 把 DNS 解析出的每个地址过 `AlarmEndpointGuard`，回环/私网/链路本地直接拒绝。
+- 访问记录的日清理是分批删除（批大小 `access.log.clean.batch-size`）；别改回单条无界 DELETE。
 - 数据源凭据加密失败即拒绝保存（`DataSourceUtils.encrypt` 抛错）；解密仍容忍失败（兼容明文行）。
 - 接口调试恒把 SQL 与参数明文写进 manager 日志（不读 `print-sql-log`），日志按敏感数据对待。
 - 需要请求体的认证算法（`requiresRequestBody()`）与 multipart 上传不兼容，`AuthenticationFilter` 对该组合直接 400。

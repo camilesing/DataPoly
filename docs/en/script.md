@@ -189,13 +189,38 @@ def names   = fn.names()           // what may be called
 | `req.getHeaderValues(name)` | every value of a header in order; empty when not carried or denied |
 | `req.hasHeader(name)` | whether the header was carried; always `false` for a denied one (the denylist cannot be probed) |
 | `req.getHeaderNames()` | the names a script may read, in order; the denied ones are left out |
-| `req.getBody()` | the raw Map / List the body was parsed into by its Content-Type, before the declared parameters picked their values; `null` for a GET or an unparsable body; **on a debug run** the parameter table |
+| `req.getBody()` | the raw Map / List the body was parsed into by its Content-Type, before the declared parameters picked their values; `null` for a GET or an unparsable body; **on a debug run** the parameter table; the **fields only** (no files) on a multipart request |
+| `req.getFile(name)` | the **first file** a `multipart/form-data` request submitted under the part name (see "File uploads" below), `null` when there was none; always `null` on a request that is not multipart and on a debug run |
+| `req.getFiles(name)` | every file submitted under the part name, in order; empty when there was none, on a request that is not multipart and on a debug run |
 | `req.getHttpMethod()` | the HTTP method in upper case (`GET` / `POST` …); `null` on a debug run. Spelled `getHttpMethod` because `getMethod` is a reflection entry point the sandbox refuses by name |
 | `req.getContentType()` | the request's Content-Type, `null` when not carried; `null` on a debug run |
 | `req.getClientIp()` | the client address: the gateway's `X-DATAPOLY-Client-IP` behind the gateway, else the peer address; `null` on a debug run. **Display and audit only, never access control** (a request that reaches the executor directly can carry anything) |
 | `req.getRemoteAddr()` | the peer address (the gateway itself behind the gateway); `null` on a debug run |
 
 The default denylist: `Authorization`, `Cookie`, `X-DATAPOLY-*` (trace id, client address, gateway token). `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated) adds to it; a `name` is an exact match and a `prefix*` a prefix, case-insensitively. Credentials stay between the gateway and the filters — a script never reads them.
+
+**File uploads**: with the API's Content-Type set to `multipart/form-data`, the form fields join the parameter table exactly as an `application/x-www-form-urlencoded` body's do (bound by the declared parameters), the file parts **never enter the parameter table**, and the script reads them through `req.getFile(name)` / `req.getFiles(name)`:
+
+```groovy
+def f = req.getFile('f')                       // the first file under that part name; null when none
+if (f == null) { resp.exit(4000, 'file f is missing'); return }
+def n = req.getFiles('f').size()                 // how many files came under the same name
+return [name: f.name, filename: f.filename, type: f.contentType, size: f.size,
+        n: f.bytes().length, text: f.text(), gbk: f.text('GBK')]
+```
+
+| Property / method | Description |
+|---|---|
+| `name` / `filename` / `contentType` / `size` | the part name, the file name the client submitted (display only, never a path), the type, the size in bytes |
+| `bytes()` | the whole content (a copy; changing it does not change the file) |
+| `text()` / `text(charset)` | the content as UTF-8 or as the named charset (an unknown charset is an argument error) |
+
+A file is **read into memory whole** when the request is parsed: no stream, no `transferTo`, no file system, and `toString()` carries no content (it reaches the debug panel and the logs). **Two limits**: the container's from the executor's `spring.servlet.multipart.max-file-size` / `max-request-size` (defaults 10MB / 20MB, env `DATAPOLY_UPLOAD_MAX_FILE_SIZE` / `DATAPOLY_UPLOAD_MAX_REQUEST_SIZE`) — beyond them the container refuses and the API answers 400; the script's own is the total read into memory, `DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES` (default 10MB, 0 or less = no limit of the script's own) — beyond it 400 as well, **before the API's logic runs**. The debug drawer has no upload (verify through the gateway):
+
+```bash
+curl -X POST "$GATEWAY/api/demo" -H "Authorization: Bearer <APP_TOKEN>" -F 'name=alice' -F 'f=@a.csv'
+```
+
 
 ### `resp` — the script decides the response
 
@@ -295,6 +320,22 @@ def user = cache.getOrLoad('user:' + id, 300) { -> db.selectOne('select * from t
 | `log.print(message)` / `log.print(message, args…)` | a record in the **debug panel**; does nothing in an online request |
 | `log.info(message, args…)` / `log.warn(…)` / `log.error(…)` | the **server log** (never the panel) with `{}` placeholders; the line starts with `[script <api id/name>]` and the request's trace id is in the log too. A trailing Throwable is attached as the exception, not formatted into the text. Do not write password-like parameters here in passing |
 
+## Post script (SQL / GraphQL APIs)
+
+An API on the SQL or GraphQL engine can carry a Groovy **post script** (Interface Config tab; shown for those two engines only, in the same editor as the SCRIPT engine's script: validation, completion, snippets). It runs after the engine answered and **before the response cache is written**, with every module at hand (`req`/`resp`/`db`/`fn`…) and the request parameters; the engine's answer is bound as the variable `result` — a script variable, not a request parameter: `req.hasParam('result')` is `false`, and a request parameter really named `result` keeps its own value.
+
+```groovy
+// masking: a non-null return replaces the answer
+return result.collect { row -> row + [phone: String.valueOf(row.phone).replaceAll('(\\d{3})\\d{4}(\\d{4})', '$1****$2')] }
+```
+
+- **Replacement**: **a non-null return replaces the answer, `null` keeps it** — forgetting the `return` never turns the result into `null`. Mind Groovy's own rule: **a declaration's value is its initializer**, so a last line `def x = 1` replaces the answer with `1`; a loop, a bare `return` or an `if` not taken is what has no value.
+- **`resp` decides the response**: `resp.exit(code, message[, data])` ends with a business code (an "insufficient balance" kind of check), `resp.text` / `resp.redirect` replace the answer with a raw body or a redirect, `resp.status` / `resp.header` layer onto the engine's answer — the same meanings as on the SCRIPT engine; the SQL and GraphQL engines make no such decisions of their own, so nothing conflicts.
+- **Cache**: the response cache holds the **replaced** value (a hit answers the masked one); an `exit`, a raw body or a redirect is never cached.
+- **Validation**: save, update, import and publish compile the post script under the sandbox (the same check as the SCRIPT engine's script, refused with line and column); an API on the SCRIPT engine ignores the column (its script already answers: neither validated nor run).
+- **Debug**: the debug drawer sends the editor's post script along (`postScript`), so the answer is the gateway's; a run-time failure on a post-script line answers `errorSource: post` and the page marks the line in the **post script editor**. The execution trace does not cover the post script (a candidate).
+- **Carried**: with save, detail, export/import and the admin MCP's `dp_api_create/update` (`postScript`); an update replaces the whole row, so blank clears it.
+
 ## Execution trace (debug)
 
 The debug drawer of a SCRIPT API has a **Trace** tab: while the script runs, every statement reports a `step{line}` just before it executes, and the SQL/`print`/`log` records sit between those steps — so the drawer shows which lines ran, how many times each, and what SQL each step ran. **The script does not pause** (no breakpoints, no variable snapshots — a later version's feature); it runs to the API's timeout as always.
@@ -302,7 +343,7 @@ The debug drawer of a SCRIPT API has a **Trace** tab: while the script runs, eve
 - **How it starts**: opening the drawer opens a debug session (`POST {V1}/assignment/debug/session`), the run request carries its `debugSessionId`, and the drawer reads `GET …/debug/session/{id}/events?seq=N` every 500 ms. A debug run without an id is exactly what it always was (no session, no hook). A session is for one run and answers to the user who opened it only.
 - **What you see**: the lines in execution order, **consecutive steps on one line folded into "line N ×M"** (a loop's iterations at a glance); a click marks the line in the editor (a tinted line mark that follows the text through edits); while the run goes the editor follows the last step, when it ends the mark stays on the last step (or the failing line); a Log view of the same events filterable by SQL / print / log / error, SQL with its parameters and cost. The ring holds 2000 events; beyond, the oldest are overwritten and the tab says so at the top.
 - **Stop**: the Stop button cancels the run (the script thread is interrupted at its next loop or sleep), the answer is `Script execute stopped`, the state reads Stopped. Closing the drawer does the same.
-- **What it is**: the hook lives in the **debug compilation** only — `ScriptCompiler.compile(text, true)` puts `__dp.step(line)` in front of every statement, and the classes go to their own cache (`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`, 32, key prefix `D`), the production compilation and cache untouched; the sandbox refuses under the debug compilation exactly what it refuses in production (the same checks see the AST the step calls leave). The classes a script declares are not instrumented (they cannot see the script's binding; they run outside the trace like a module call). The trace shows the text the debug run executes (the editor's), events carry no script text, SQL parameters and `print` text carry the same sensitivity as the debug log, and **none of it reaches the server log**.
+- **What it is**: the hook lives in the **debug compilation** only — `ScriptCompiler.compile(text, true)` puts `__dp.step(line)` in front of every statement, and the classes go to their own cache (`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`, 32, key prefix `D`), the production compilation and cache untouched; the sandbox refuses under the debug compilation exactly what it refuses in production (the same checks see the AST the step calls leave). The classes a script declares are not instrumented (they cannot see the script's binding; they run outside the trace like a module call). **Scope**: only SCRIPT APIs open a debug session; the post script of a SQL / GraphQL API is not traced (a candidate). The trace shows the text the debug run executes (the editor's), events carry no script text, SQL parameters and `print` text carry the same sensitivity as the debug log, and **none of it reaches the server log**.
 - **Metrics and logs**: `datapoly.script.debug.session{result=done|stopped|failed}` and `datapoly.script.debug.steps` (the hook's calls); one DEBUG line when a session starts and one when it ends (the session id, the state, the event count, the elapsed time — no user, no content).
 
 
@@ -330,11 +371,11 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 
 ## Validation, saving and reading errors
 
-- **Saving validates**: save, update, import and publish compile the script under the sandbox; one that does not compile or that the sandbox refuses is rejected as an invalid argument with **line, column and reason**. An update replaces the whole row, so an API whose stored script no longer compiles has to be fixed in the script before anything else about it can be edited.
+- **Saving validates**: save, update, import and publish compile the script under the sandbox (the **post script** of a SQL / GraphQL API too, by the same check); one that does not compile or that the sandbox refuses is rejected as an invalid argument with **line, column and reason**. An update replaces the whole row, so an API whose stored script no longer compiles has to be fixed in the script before anything else about it can be edited.
 - **Validate button / `POST {V1}/assignment/script/validate`**: compiles without running and answers `ok` plus the diagnostics (line, column, reason, sandbox flag). The admin MCP tool `dp_api_validate_script` is the same check.
 - **A refusal reads** `Script sandbox rejected method ['ls'.execute()]: only the script modules and the allowed JDK/Groovy types are available to scripts` — the brackets hold the refused expression, the word before them the rule (type / method / property / receiver type … / annotation / import).
 - **Length limit**: a script may be at most `DATAPOLY_SCRIPT_MAX_LENGTH` UTF-8 bytes (default 65,535 — the width of the `DATAPOLY_API_CONTEXT.sql_text` MySQL `text` column, so a longer script could not be stored anyway). A longer script is refused at the compile entry (an argument error naming its size and the limit; one diagnostic in the editor's lint) and is never parsed — megabytes of text compiled on every save, debug and call is the denial of service the limit rules out. 0 = no limit.
-- **The line a run-time failure came from**: when a script throws while it runs (or a module call fails), the debug answer carries `errorLine` — the line of the first stack frame of the script's own class (a closure's frames count: the compiler makes them inner classes of the script); a failure inside a module (a SQL syntax error, say) lands on **the line that called it**. The editor marks that line as an error (the same rendering chain as the compile diagnostics, `source: runtime`, replaced by the next validation). The server log gets one WARN line `Script failed at run time (api=…, line=N): exception class`, never the script text. The online response message stays the generic one.
+- **The line a run-time failure came from**: when a script throws while it runs (or a module call fails), the debug answer carries `errorLine` — the line of the first stack frame of the script's own class (a closure's frames count: the compiler makes them inner classes of the script); a failure inside a module (a SQL syntax error, say) lands on **the line that called it**. The editor marks that line as an error (the same rendering chain as the compile diagnostics, `source: runtime`, replaced by the next validation); the answer's `errorSource` (`script` / `post`) says whether the API's own script or its post script failed, and the line is marked in that editor. The server log gets one WARN line `Script failed at run time (api=…, line=N): exception class`, never the script text. The online response message stays the generic one.
 - **Content search**: the interface list's search bar gains a "search script / SQL content" input and an engine select; `POST {V1}/assignment/search-content {keyword, engine?}` runs a literal `LIKE` over `DATAPOLY_API_CONTEXT.sql_text` (`%` and `_` literal; the escape is `!`, which MySQL and PostgreSQL read the same way) and lists, per API, the first matching line and its first 80 characters; a row opens the API's detail.
 - **Timeout**: `Script execute timeout after [N] seconds`; the script is interrupted.
 - **Pool full**: HTTP 429 `Script execute rejected: too many concurrent scripts` — more concurrent scripts than the pool and its queue take; retry later or size the pool.
@@ -352,6 +393,9 @@ Script authors are trusted: the sandbox is not an isolation boundary for untrust
 | script length limit | 65,535 bytes | `DATAPOLY_SCRIPT_MAX_LENGTH` (UTF-8 bytes), 0 = no limit |
 | function reload interval | 10 s | `DATAPOLY_SCRIPT_FUNCTION_REFRESH_SECONDS`: how long the manager's and the executor's function registries (`fn`) stand before reloading |
 | `req` denylist | `Authorization`, `Cookie`, `X-DATAPOLY-*` | `DATAPOLY_SCRIPT_REQ_BLOCKED_HEADERS` (comma-separated, `name` or `prefix*`), added to the default |
+| upload limits (container) | 10MB / 20MB | executor `spring.servlet.multipart.max-file-size` / `max-request-size` (env `DATAPOLY_UPLOAD_MAX_FILE_SIZE` / `DATAPOLY_UPLOAD_MAX_REQUEST_SIZE`); beyond them the container refuses and the API answers 400 |
+| upload limits (script) | 10MB altogether | `DATAPOLY_SCRIPT_REQ_MAX_FILE_BYTES`: the files of one request read into memory altogether; beyond it 400, refused before the API's logic runs; 0 or less = no limit of the script's own |
+| post script | none | "Post script" in the Interface Config tab of a SQL / GraphQL API: runs after the engine answered and before the cache is written; a non-null return replaces the result |
 | metrics | — | executor management port `/actuator/metrics`: `datapoly.script.compile{result=hit\|miss\|rejected}`, `datapoly.script.execute` (timer), `datapoly.script.rejected` (pool full, 429), `datapoly.script.timeout`, `datapoly.script.debug.session{result=done\|stopped\|failed}`, `datapoly.script.debug.steps`; no script text, parameter value, API name or session id in a tag |
 
 A script is compiled once per text and served from the cache afterwards; an edited script is another entry, and rolling back to an older version needs no invalidation. Scripts run on a dedicated pool where the timeout cancels and transactions are cleaned up, with the request's trace id in the logs.
