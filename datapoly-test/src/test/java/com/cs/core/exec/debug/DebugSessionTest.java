@@ -95,6 +95,51 @@ public class DebugSessionTest {
         Assert.assertEquals("seq still counts every event", DebugSession.MAX_EVENTS + 10L, session.lastSeq());
     }
 
+    /** Round 3, C3: followers hear every event as it is added, are told when the run is over, and a failing one is dropped without a word. */
+    @Test
+    public void followersHearEveryEventAndTheEndAndAFailingOneIsTolerated() {
+        DebugSession session = new DebugSession("s-follower", "alice");
+        List<Long> heard = new java.util.ArrayList<>();
+        List<String> ended = new java.util.ArrayList<>();
+        DebugSession.Follower quiet = new DebugSession.Follower() {
+            @Override
+            public void onEvent(DebugEvent event) {
+                heard.add(event.getSeq());
+            }
+
+            @Override
+            public void onEnd() {
+                ended.add("quiet");
+            }
+        };
+        DebugSession.Follower broken = new DebugSession.Follower() {
+            @Override
+            public void onEvent(DebugEvent event) {
+                throw new IllegalStateException("the reader went away");
+            }
+
+            @Override
+            public void onEnd() {
+                ended.add("broken");
+            }
+        };
+        session.step(1);
+        Assert.assertTrue("not following yet", heard.isEmpty());
+        session.follow(broken);
+        session.follow(quiet);
+        session.step(2);
+        session.log("info", "hi");
+        Assert.assertEquals("every event after following, in order, the failing follower notwithstanding",
+                java.util.Arrays.asList(2L, 3L), heard);
+        session.unfollow(quiet);
+        session.step(3);
+        Assert.assertEquals("unfollowed: hears nothing more", java.util.Arrays.asList(2L, 3L), heard);
+        session.follow(quiet);
+        session.end(false, false, System.currentTimeMillis());
+        Assert.assertEquals("the terminal event reached the follower (seq 5: step 3 took 4 while unfollowed), then the end",
+                java.util.Arrays.asList(2L, 3L, 5L), heard);
+        Assert.assertEquals(java.util.Arrays.asList("broken", "quiet"), ended);
+    }
     @Test
     public void endRecordsTheTerminalStateOnceAndStopCancelsTheBoundFuture() throws Exception {
         DebugSession done = new DebugSession("s4", "alice");

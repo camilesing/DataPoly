@@ -88,7 +88,11 @@ public class SecurityConfiguration {
             "/eureka/**",
             "/error",
             "/error/**",
-            Constants.MANAGER_API_V1 + "/health/**");
+            Constants.MANAGER_API_V1 + "/health/**",
+            // the debug trace's SSE stream (round 3, C3): an EventSource cannot carry the session token as a
+            // header, so the caller fetches a one-shot ticket under API:X and opens the stream with it in the
+            // query; the ticket is the authentication here (30 s, single use, bound to the session and its user)
+            Constants.MANAGER_API_V1 + "/assignment/debug/session/*/events/stream");
 
     /**
      * Whether to map error codes to real HTTP statuses — shared with {@code ExceptionController}

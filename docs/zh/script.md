@@ -360,7 +360,7 @@ return result.collect { row -> row + [phone: String.valueOf(row.phone).replaceAl
 
 调试抽屉对 SCRIPT 接口多一个「轨迹」页签：执行时脚本**每条语句执行前**都会记一条 `step{行号}`，SQL/`print`/`log` 记录按顺序夹在其中，所以能看到脚本走了哪些行、每行几次、每一步跑了什么 SQL——**脚本不会暂停**（没有断点、没有变量快照，那是下个版本的事），按接口超时跑完。
 
-- **怎么开**：打开调试抽屉时自动建一个调试会话（`POST {V1}/assignment/debug/session`），执行请求带上 `debugSessionId`，抽屉每 500 ms 读一次 `GET …/debug/session/{id}/events?seq=N`；不传 id 的调试与现状完全一致（不建会话、不注入钩子）。一个会话只服务一次运行；会话只对打开它的用户可见。
+- **怎么开**：打开调试抽屉时自动建一个调试会话（`POST {V1}/assignment/debug/session`），执行请求带上 `debugSessionId`；事件**优先走 SSE 事件流**（第三轮 C3）——抽屉先取一张一次性票据（`POST …/events/ticket`，30 秒内单次有效），再以 `GET …/events/stream?ticket=…&after=<seq>` 打开 `EventSource`（EventSource 带不了会话头，票据就是它的鉴权；事件即到即推，`id` 为 seq，断线按 `Last-Event-ID`/`after` 续传，每 15 秒一行 keep-alive，终态后服务端结束流）；流打开失败就换票据重开至多两次，再退回每 500 ms 读一次 `GET …/events?seq=N` 的轮询。不传 id 的调试与现状完全一致（不建会话、不注入钩子）。一个会话只服务一次运行；会话只对打开它的用户可见。manager 前的反向代理须对该路径关闭缓冲（见 build-deploy.md）。
 - **能看什么**：按时间顺序的行号列表，**连续同一行聚合为「第 N 行 ×M」**（循环次数一眼可见）；点一条在编辑器里高亮该行（带底色的行标记，随文本编辑移动）；运行中编辑器跟着最后一步走，结束后停在最后一步（失败则停在出错行）；日志视图按 SQL / 输出 / log / 错误筛选，SQL 带参数与耗时。事件环缓冲 2000 条，超出时最早的被覆盖、顶部提示。
 - **停止**：运行中点「停止」取消该次执行（脚本线程在下个循环/休眠处被中断），响应是 `Script execute stopped`，状态显示「已停止」。关闭抽屉等同停止。
 - **它是什么**：钩子只在**调试编译**里——`ScriptCompiler.compile(text, true)` 在每条语句前注入 `__dp.step(line)`，产物进独立缓存（`DATAPOLY_SCRIPT_DEBUG_CACHE_SIZE`，缺省 32，key 前缀 `D`），生产编译与生产缓存不受影响；沙箱对调试编译的拒绝与生产完全一致（同一套检查看到注入后的 AST）。脚本声明的类内部不注入（它们看不到脚本的 binding，在轨迹里如模块调用一样不可见）。**范围**：只有 SCRIPT 引擎的接口开调试会话；SQL/GraphQL 接口的后置脚本不进轨迹（候选）。轨迹跑的是调试执行的那份文本（编辑器里的），事件不含脚本文本，SQL 参数与 `print` 内容与调试日志同一敏感级别，**不落服务端日志**。

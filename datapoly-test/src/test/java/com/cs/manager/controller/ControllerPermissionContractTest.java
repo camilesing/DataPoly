@@ -66,7 +66,10 @@ public class ControllerPermissionContractTest {
             "SystemUserController#getUserById",          // self-service detail lookups
             "SystemUserController#getUserByName",
             "SystemUserController#changeOwnPassword",    // own password only
-            "SystemUserController#selfPermissions"));    // own effective matrix
+            "SystemUserController#selfPermissions",       // own effective matrix
+            // the SSE stream of a debug trace (round 3, C3): permitAll in the chain because an EventSource cannot
+            // carry the session token; a one-shot ticket (POST …/events/ticket under API:X) is its authentication
+            "ApiAssignmentController#debugSessionStream"));
 
     private static final Class<?>[] CONTROLLERS = {
             AliveHealthController.class,

@@ -18,6 +18,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.cs.core.exec.debug.DebugEvent;
 import com.cs.core.exec.debug.DebugSession;
 import com.cs.core.exec.debug.DebugSessionRegistry;
 import jakarta.annotation.Resource;
@@ -166,6 +167,141 @@ public class ApiAssignmentController {
         answer.put("stopping", session.stop());
         answer.put("state", session.getState().name());
         return ResultEntity.success(answer);
+    }
+
+    // ------------------------------------------------------------------ the event stream (round 3, C3, decision ⑥ A)
+
+    /** The stream outlives the script's own bound by a minute: the terminal event is still the stream's to deliver. */
+    @org.springframework.beans.factory.annotation.Value("${datapoly.script.timeout-seconds:60}")
+    private long scriptTimeoutSeconds;
+
+    /** A comment line this often, so proxies and browsers keep an idle stream open (a long step, a slow SQL). */
+    static final long KEEP_ALIVE_MILLIS = 15_000L;
+
+    private static final java.util.concurrent.ScheduledExecutorService KEEP_ALIVE =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "debug-stream-keep-alive");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    @Operation(summary = "取事件流的一次性票据(EventSource 不能带请求头;30 秒内单次有效)")
+    @RequirePermission(module = PermissionModule.API, action = PermissionAction.X)
+    @PostMapping(value = "/debug/session/{id}/events/ticket", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResultEntity debugSessionTicket(@PathVariable("id") String id, HttpServletRequest request) {
+        DebugSession session = own(id, request);
+        String ticket = DebugSessionRegistry.getInstance().issueTicket(id, session.getUser());
+        if (null == ticket) {
+            throw new com.cs.common.exception.CommonException(
+                    com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.debug.session.not.found");
+        }
+        Map<String, Object> answer = new HashMap<>();
+        answer.put("ticket", ticket);
+        answer.put("expiresInSeconds", DebugSessionRegistry.TICKET_MILLIS / 1000);
+        return ResultEntity.success(answer);
+    }
+
+    /**
+     * The trace as a server-sent event stream: every event as it is added, {@code id} its seq (a reconnect's
+     * Last-Event-ID, or {@code after}, resumes after it), a {@code state} event when the run is over, then the
+     * stream ends. Opened with a ticket (single use): the stream path is outside the session token's reach, since
+     * an EventSource sends no headers. A ticket that is unknown, spent, expired or for another session is refused.
+     */
+    @Operation(summary = "调试会话的事件流(SSE;票据在 query;Last-Event-ID 或 after 续传;终态后结束)")
+    @GetMapping(value = "/debug/session/{id}/events/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter debugSessionStream(
+            @PathVariable("id") String id, @RequestParam("ticket") String ticket,
+            @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId,
+            @RequestParam(value = "after", required = false, defaultValue = "0") long after,
+            HttpServletResponse response) {
+        DebugSessionRegistry registry = DebugSessionRegistry.getInstance();
+        DebugSession session = registry.redeemTicket(id, ticket);
+        if (null == session) {
+            throw new com.cs.common.exception.CommonException(
+                    com.cs.common.exception.ResponseErrorCode.ERROR_INVALID_ARGUMENT, "api.debug.ticket.invalid");
+        }
+        // nginx and friends must not buffer the stream (build-deploy.md says so too)
+        response.setHeader("X-Accel-Buffering", "no");
+        long from = Math.max(after, lastEventId == null || lastEventId.isBlank() ? 0L : parseSeq(lastEventId));
+        org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                new org.springframework.web.servlet.mvc.method.annotation.SseEmitter((scriptTimeoutSeconds + 60L) * 1000L);
+        java.util.concurrent.atomic.AtomicBoolean open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        DebugSession.Follower[] holder = new DebugSession.Follower[1];
+        Runnable finish = () -> {
+            if (!open.compareAndSet(true, false)) {
+                return;
+            }
+            session.unfollow(holder[0]);
+            try {
+                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name("state")
+                        .data(com.cs.persistence.util.JsonUtils.toJsonString(Collections.singletonMap("state", session.getState().name())),
+                                MediaType.APPLICATION_JSON));
+            } catch (Exception ignored) {
+                // the reader is gone; completing below is all that is left
+            }
+            emitter.complete();
+        };
+        holder[0] = new DebugSession.Follower() {
+            @Override
+            public void onEvent(DebugEvent event) {
+                send(emitter, event, open, finish);
+            }
+
+            @Override
+            public void onEnd() {
+                finish.run();
+            }
+        };
+        emitter.onCompletion(() -> open.set(false));
+        emitter.onTimeout(() -> {
+            open.set(false);
+            session.unfollow(holder[0]);
+            emitter.complete();
+        });
+        emitter.onError(throwable -> open.set(false));
+        // following first, replaying second: an event that lands in between is sent twice, and the reader
+        // keeps one (it merges by seq)
+        session.follow(holder[0]);
+        for (DebugEvent event : session.eventsAfter(from, DebugSession.MAX_EVENTS)) {
+            send(emitter, event, open, finish);
+        }
+        if (session.isTerminal()) {
+            finish.run();
+            return emitter;
+        }
+        java.util.concurrent.ScheduledFuture<?> keepAlive = KEEP_ALIVE.scheduleAtFixedRate(() -> {
+            try {
+                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().comment("keep-alive"));
+            } catch (Exception e) {
+                finish.run();
+            }
+        }, KEEP_ALIVE_MILLIS, KEEP_ALIVE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        emitter.onCompletion(() -> keepAlive.cancel(false));
+        return emitter;
+    }
+
+    private static long parseSeq(String text) {
+        try {
+            return Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    /** One event as an SSE frame: the seq as id, the kind as the event name, the event as JSON. */
+    private static void send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter, DebugEvent event,
+                             java.util.concurrent.atomic.AtomicBoolean open, Runnable finish) {
+        if (!open.get()) {
+            return;
+        }
+        try {
+            emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+                    .id(String.valueOf(event.getSeq())).name(event.getKind())
+                    .data(com.cs.persistence.util.JsonUtils.toJsonString(event), MediaType.APPLICATION_JSON));
+        } catch (Exception e) {
+            // the reader went away: the stream is over, the session forgets it
+            finish.run();
+        }
     }
 
     /** The session of the caller: not found, gone, or someone else's — all the same refusal. */

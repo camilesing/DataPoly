@@ -317,3 +317,7 @@ manager 才采信它写入的 `X-DATAPOLY-Client-IP` 头，并用这个客户端
 | manager 前面有 Nginx / SLB | 填代理的地址或网段，并确认代理会把真实客户端 IP 写入 `X-DATAPOLY-Client-IP` |
 
 留空（缺省）即不采信该头、恒用对端地址。只应把真正的网关/反向代理所在网段填进来——网段内的任何来源都能借这个头伪造锁定键。
+
+### 调试事件流（SSE）
+
+manager 的调试轨迹以 SSE 推送（`GET /api/v1/assignment/debug/session/{id}/events/stream`，鉴权是 query 里的一次性票据，不在会话头的范围）。manager 前若有反向代理，须对该路径**关闭缓冲**并把读超时设得比脚本超时长——nginx：`proxy_buffering off;`（manager 已发 `X-Accel-Buffering: no`）、`proxy_read_timeout` 大于最长脚本超时；该路径不需要也不能带 `Authorization` 头。

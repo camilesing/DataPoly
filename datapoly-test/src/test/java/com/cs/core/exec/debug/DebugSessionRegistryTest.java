@@ -32,6 +32,29 @@ public class DebugSessionRegistryTest {
         }
     }
 
+    /** Round 3, C3: a stream ticket is the session's user's, lives 30 s, and is spent on first use. */
+    @Test
+    public void aStreamTicketIsBoundToTheSessionItsUserAndOneUse() {
+        DebugSession session = registry.open("alice");
+        DebugSession other = registry.open("alice");
+        Assert.assertNull("no ticket for someone else's session", registry.issueTicket(session.getId(), "mallory"));
+        Assert.assertEquals(0, registry.tickets());
+        String ticket = registry.issueTicket(session.getId(), "alice");
+        Assert.assertNotNull(ticket);
+        Assert.assertEquals(1, registry.tickets());
+        Assert.assertSame("the ticket opens the stream of its own session", session, registry.redeemTicket(session.getId(), ticket));
+        Assert.assertNull("spent on first use: a reconnect fetches a new one", registry.redeemTicket(session.getId(), ticket));
+        Assert.assertEquals(0, registry.tickets());
+        String wrongSession = registry.issueTicket(other.getId(), "alice");
+        Assert.assertNull("a ticket is for one session", registry.redeemTicket(session.getId(), wrongSession));
+        Assert.assertNull(registry.redeemTicket(session.getId(), null));
+        Assert.assertNull(registry.redeemTicket(session.getId(), "forged"));
+        // the bound: the oldest ticket goes first
+        for (int i = 0; i < DebugSessionRegistry.MAX_TICKETS + 5; i++) {
+            registry.issueTicket(session.getId(), "alice");
+        }
+        Assert.assertEquals(DebugSessionRegistry.MAX_TICKETS, registry.tickets());
+    }
     @Test
     public void theBoundEvictsTheOldestThatIsOverAndNeverMoreThanTheBound() {
         DebugSession[] sessions = new DebugSession[DebugSessionRegistry.MAX_SESSIONS];

@@ -54,6 +54,8 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
     private volatile long endedAt;
     /** The execution's future, bound by the executor when it submits the script; cancelled by {@link #stop}. */
     private final AtomicReference<Future<?>> future = new AtomicReference<>();
+    /** The live readers (round 3, C3): every event as it is added; the SSE stream is one, and leaves when it ends. */
+    private final List<Follower> followers = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     DebugSession(String id, String user) {
         this.id = id;
@@ -93,6 +95,24 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
     /** Whether the session reached a terminal state. */
     public boolean isTerminal() {
         return state != State.RUNNING;
+    }
+
+    // ------------------------------------------------------------------ followers (the SSE stream)
+
+    /** A live reader of the trace: called on the script's thread as events are added, so implementations hand off. */
+    public interface Follower {
+        void onEvent(DebugEvent event);
+
+        /** The run is over and the terminal event went out; nothing follows. */
+        void onEnd();
+    }
+
+    public void follow(Follower follower) {
+        followers.add(follower);
+    }
+
+    public void unfollow(Follower follower) {
+        followers.remove(follower);
     }
 
     // ------------------------------------------------------------------ the hook
@@ -168,6 +188,9 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
         this.endedAt = System.currentTimeMillis();
         this.state = stopped ? State.STOPPED : failed ? State.FAILED : State.DONE;
         add(DebugEvent.builder().kind(DebugEvent.DONE).stopped(stopped).elapsedMs(endedAt - startedAt).build());
+        for (Follower follower : followers) {
+            follower.onEnd();
+        }
         DebugSessionMetrics.ended(state.name().toLowerCase(java.util.Locale.ROOT));
         // the id, how it ended, how much it traced: no user, no script, no event text
         log.debug("Debug session {} ended: {} events={} elapsed={}ms truncated={}", id, state, size(),
@@ -183,6 +206,14 @@ public final class DebugSession implements DebugHook, com.cs.core.exec.logger.De
                 truncated = true;
             }
             events.addLast(event);
+        }
+        // outside the ring's lock: a slow reader must not hold the script up, and a failing one is its own problem
+        for (Follower follower : followers) {
+            try {
+                follower.onEvent(event);
+            } catch (RuntimeException e) {
+                log.debug("A trace follower failed on session {}: {}", id, e.toString());
+            }
         }
     }
 

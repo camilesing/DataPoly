@@ -1057,7 +1057,7 @@ import graphqlEditer from '@/components/codeEditer/graphqlEditer'
 import urlencode from "urlencode";
 import qs from "qs";
 import JsonViewer from 'vue-json-viewer';
-import { traceRows, logEntries, paramsText, mergeEvents, isTerminal, POLL_INTERVAL_MS } from '../../utils/debugSession.js'
+import { traceRows, logEntries, paramsText, mergeEvents, isTerminal, openStream, POLL_INTERVAL_MS } from '../../utils/debugSession.js'
 import { lastParams, saveParams, history as debugHistoryOf, addHistory, applyLastParams, buildCurl } from '../../utils/debugStorage.js'
 
 // The drawer's memory of an API's runs (C3): the names of the two storage calls the page makes, so a test
@@ -1148,6 +1148,10 @@ export default {
       traceState: null,
       traceTruncated: false,
       traceTimer: null,
+      // the trace's SSE stream (round 3, C3): open when a ticket could be had, closed on the terminal state;
+      // two failures in a row hand the reading back to the poll
+      traceStream: null,
+      traceStreamErrors: 0,
       traceView: 'trace',
       logFilter: 'all',
       traceActiveLine: 0,
@@ -2344,13 +2348,78 @@ export default {
           this.traceState = null
           this.traceTruncated = false
           this.traceActiveLine = 0
-        } else {
-          this.debugSessionId = null
+          this.traceStreamErrors = 0
+          // the stream is tried first (round 3, C3); resolved once it is open or given up on, so the run
+          // knows whether the poll has to read
+          return this.openTraceStream()
         }
+        this.debugSessionId = null
       }).catch(() => {
         // no session: the run is a plain debug run, the trace tab stays empty
         this.debugSessionId = null
       })
+    },
+    /**
+     * The trace as a stream: a one-shot ticket (the EventSource carries no session token as a header), then
+     * the events as they come. Resolves with the stream, or null when there is none — the poll reads then.
+     * On a failure the stream is reopened with a fresh ticket up to twice (resuming after the last seq), then
+     * the poll takes over; a closed drawer or another session leaves it alone.
+     */
+    openTraceStream: function () {
+      const sessionId = this.debugSessionId
+      if (!sessionId || typeof EventSource !== 'function') {
+        return Promise.resolve(null)
+      }
+      return this.$http({
+        method: 'POST',
+        url: '/datapoly/manager/api/v1/assignment/debug/session/' + sessionId + '/events/ticket'
+      }).then(res => {
+        if (this.debugSessionId !== sessionId) {
+          return null
+        }
+        const ticket = res && res.data && res.data.data && res.data.data.ticket
+        if (!ticket) {
+          return null
+        }
+        this.traceStream = openStream(sessionId, ticket, this.traceSeq, {
+          onEvent: event => {
+            if (this.debugSessionId !== sessionId) {
+              return
+            }
+            const merged = mergeEvents(this.traceEvents, { events: [event], seq: event.seq })
+            this.traceEvents = merged.events
+            this.traceSeq = merged.seq
+            this.markTraceEnd()
+          },
+          onState: state => {
+            if (this.debugSessionId !== sessionId) {
+              return
+            }
+            this.traceState = state
+            this.markTraceEnd()
+            this.closeTraceStream()
+          },
+          onError: () => {
+            if (this.debugSessionId !== sessionId) {
+              return
+            }
+            this.closeTraceStream()
+            this.traceStreamErrors += 1
+            if (this.traceStreamErrors <= 2) {
+              return this.openTraceStream()
+            }
+            this.pollTrace()
+            return null
+          }
+        })
+        return this.traceStream
+      }).catch(() => null)
+    },
+    closeTraceStream: function () {
+      if (this.traceStream) {
+        this.traceStream.close()
+        this.traceStream = null
+      }
     },
     /**
      * The poll: every 500 ms (decision ⑤) while the drawer is open and the run is not over, the events
@@ -2521,6 +2590,7 @@ export default {
         this.handleStopDebug()
       }
       this.stopTracePoll()
+      this.closeTraceStream()
       this.highlightTraceLine(0)
       this.debugSessionId = null
     },
@@ -2644,7 +2714,10 @@ export default {
       // second execution of the drawer gets a new one first)
       const startRun = () => {
       this.traceState = this.debugSessionId ? 'RUNNING' : null
-      this.pollTrace()
+      // the stream reads when it is open; the poll otherwise (decision ⑥ A: the stream first, the poll behind it)
+      if (!this.traceStream) {
+        this.pollTrace()
+      }
       // the run is remembered (C3): its parameters now, its outcome when it answers
       const runStartedAt = Date.now()
       const runParams = JSON.parse(JSON.stringify(this.debugParams.map(row => ({
@@ -2970,6 +3043,8 @@ export default {
   },
   beforeDestroy () {
     document.removeEventListener('keydown', this.handleDebugShortcut)
+    this.stopTracePoll()
+    this.closeTraceStream()
   },
 }
 </script>

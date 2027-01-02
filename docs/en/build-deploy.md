@@ -351,3 +351,7 @@ address.
 
 Empty (the default) means the header is never trusted and the peer address is always used. List only the networks of real
 gateways / reverse proxies: any source inside a listed network can forge a lockout key through this header.
+
+### The debug event stream (SSE)
+
+The manager pushes the debug trace over SSE (`GET /api/v1/assignment/debug/session/{id}/events/stream`; its authentication is a one-shot ticket in the query, outside the session token's reach). A reverse proxy in front of the manager must **not buffer** that path and must read-timeout beyond the script timeout — nginx: `proxy_buffering off;` (the manager already sends `X-Accel-Buffering: no`), `proxy_read_timeout` above the longest script timeout; the path takes no `Authorization` header.

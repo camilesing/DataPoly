@@ -108,3 +108,30 @@ export function mergeEvents (held, answer) {
 
 /** The polling interval (decision ⑤): half a second. */
 export const POLL_INTERVAL_MS = 500
+
+const SESSION_BASE = '/datapoly/manager/api/v1/assignment/debug/session/'
+
+/** The trace's event stream (round 3, C3): the ticket in the query (an EventSource carries no headers), the events after a seq. */
+export function streamUrl (sessionId, ticket, after) {
+  return SESSION_BASE + encodeURIComponent(sessionId) + '/events/stream?ticket=' + encodeURIComponent(ticket) +
+    '&after=' + (after || 0)
+}
+
+/** The event kinds the stream names; each arrives as the event's JSON. */
+export const STREAM_EVENT_KINDS = ['start', 'step', 'sql', 'print', 'log', 'error', 'done']
+
+/**
+ * One EventSource over a session's trace: every event to onEvent as it comes, the terminal state to onState,
+ * any failure to onError — the caller closes the source and decides (a fresh ticket, or the poll). The
+ * browser resumes with Last-Event-ID on its own reconnects; a ticket is spent on first use, so the caller's
+ * reopen passes the last seq as after.
+ */
+export function openStream (sessionId, ticket, after, handlers) {
+  const source = new EventSource(streamUrl(sessionId, ticket, after))
+  for (const kind of STREAM_EVENT_KINDS) {
+    source.addEventListener(kind, message => handlers.onEvent(JSON.parse(message.data)))
+  }
+  source.addEventListener('state', message => handlers.onState(JSON.parse(message.data).state))
+  source.onerror = () => handlers.onError()
+  return source
+}

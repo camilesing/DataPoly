@@ -30,7 +30,26 @@ public final class DebugSessionRegistry {
 
     private static final DebugSessionRegistry INSTANCE = new DebugSessionRegistry();
 
+    /** A stream ticket lives this long (round 3, C3): the time an EventSource needs to come back with it. */
+    public static final long TICKET_MILLIS = 30_000L;
+    /** The most tickets waiting at once; an issuing beyond drops the oldest. */
+    public static final int MAX_TICKETS = 256;
+
     private final Map<String, DebugSession> sessions = new LinkedHashMap<>(16, 0.75f, false);
+    /** Tickets waiting to be redeemed, in issue order: ticket → (session id, user, expires). */
+    private final Map<String, Ticket> tickets = new LinkedHashMap<>(16, 0.75f, false);
+
+    private static final class Ticket {
+        final String sessionId;
+        final String user;
+        final long expiresAt;
+
+        Ticket(String sessionId, String user, long expiresAt) {
+            this.sessionId = sessionId;
+            this.user = user;
+            this.expiresAt = expiresAt;
+        }
+    }
 
     private DebugSessionRegistry() {
     }
@@ -95,6 +114,43 @@ public final class DebugSessionRegistry {
         return dropped;
     }
 
+    /**
+     * Issues a one-shot ticket for the session's event stream (round 3, C3): an {@code EventSource} cannot carry
+     * the session token as a header, so the stream is opened with a ticket the authenticated caller fetched
+     * first. Valid for the session, for its user, for {@value #TICKET_MILLIS} ms, once.
+     */
+    public synchronized String issueTicket(String sessionId, String user) {
+        DebugSession session = get(sessionId, user);
+        if (null == session) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        tickets.values().removeIf(ticket -> ticket.expiresAt < now);
+        if (tickets.size() >= MAX_TICKETS) {
+            tickets.remove(tickets.keySet().iterator().next());
+        }
+        String ticket = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+        tickets.put(ticket, new Ticket(sessionId, user, now + TICKET_MILLIS));
+        return ticket;
+    }
+
+    /** Redeems a ticket: the session it was issued for, or null when it is unknown, spent, expired or for another session. */
+    public synchronized DebugSession redeemTicket(String sessionId, String ticket) {
+        if (null == ticket) {
+            return null;
+        }
+        Ticket held = tickets.remove(ticket);
+        if (null == held || held.expiresAt < System.currentTimeMillis() || !held.sessionId.equals(sessionId)) {
+            return null;
+        }
+        return sessions.get(sessionId);
+    }
+
+    /** Tickets waiting right now; for a test. */
+    public synchronized int tickets() {
+        return tickets.size();
+    }
+
     /** Ends the session's run: the terminal state and event, then the listener is uninstalled. */
     public synchronized void end(DebugSession session, boolean stopped, boolean failed, long startedAt) {
         session.end(stopped, failed, startedAt);
@@ -117,5 +173,6 @@ public final class DebugSessionRegistry {
             session.uninstall();
         }
         sessions.clear();
+        tickets.clear();
     }
 }
