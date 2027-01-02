@@ -51,6 +51,9 @@ public class ApiExecuteService {
     private DriverLoadService driverLoadService;
     @Resource
     private List<HttpRequestBodyExtractor> requestBodyExtractors;
+    /** The shared script functions ({@code fn}); optional so a context without the bean still executes SQL and GraphQL. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
 
     private DistributedCache getDistributedCache() {
         return cacheFactory.getDistributedCache(Constants.CACHE_NAME_API_RESPONSE);
@@ -213,6 +216,7 @@ public class ApiExecuteService {
         engine.setScriptTimeoutSeconds(config.getScriptTimeoutSeconds());
         engine.setScriptApiRef(config.getId() + "/" + config.getName());
         engine.setRequestContext(requestView, rawBody);
+        engine.setFunctionRegistry(functionRegistry);
         List<Object> results = engine
                 .execute(config.getContextList(), paramValues, config.getNamingStrategy(), dollarSubstitutionAllowed);
         com.cs.core.exec.module.ScriptResponseOverride override = engine.getResponseOverride();

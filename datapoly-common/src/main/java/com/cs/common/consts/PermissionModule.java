@@ -51,5 +51,8 @@ public enum PermissionModule {
     ALARM,
 
     /** API version snapshots: list/show and revert. */
-    VERSION
+    VERSION,
+
+    /** Shared script functions (fn): list/detail/usages read, create, update, delete. Calling them from a script needs API:R alone. */
+    SCRIPT_FUNCTION
 }

@@ -75,6 +75,9 @@ public class ApiAssignmentService {
     private DriverLoadService driverLoadService;
     @Autowired(required = false)
     private ApiAssignmentPostProcessors postProcessors = ApiAssignmentPostProcessors.empty();
+    /** The manager's registry of the shared script functions: the debug path executes {@code fn.*} through it. */
+    @Autowired(required = false)
+    private com.cs.core.exec.module.ScriptFunctionRegistry functionRegistry;
 
     /**
      * The script editor's completion catalog: the flat list it has always read (syntax snippets and
@@ -406,6 +409,7 @@ public class ApiAssignmentService {
                 // the debug compilation's step calls come back here, and the executor hands the future over
                 engine.setDebugHook(session);
             }
+            engine.setFunctionRegistry(functionRegistry);
             List<Object> results = engine.execute(scripts, params, request.getNamingStrategy(),
                             SqlTemplateGuard.isDollarSubstitutionAllowed(Boolean.FALSE, request.getDollarAllowed()));
             // what the script decided about the response through resp: the drawer's Response tab shows it

@@ -167,8 +167,8 @@ public class ScriptFunctionRegistry {
         return functions;
     }
 
-    /** The declaration of a row's parameters: the JSON list, or empty when the column is blank or not a list. */
-    static List<FunctionParameter> parametersOf(ScriptFunctionEntity entity) {
+    /** The declaration of a row's parameters: the JSON list, or empty when the column is blank or not a list (public: the management service reads it). */
+    public static List<FunctionParameter> parametersOf(ScriptFunctionEntity entity) {
         String json = entity.getParameters();
         if (null == json || json.trim().isEmpty()) {
             return Collections.emptyList();
